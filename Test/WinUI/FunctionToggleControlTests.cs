@@ -9,18 +9,18 @@ using Moba.MOBAflow.Controls;
 /// here because WinUI controls cannot be created without a XAML runtime.
 /// </summary>
 [TestFixture]
-public sealed class FunctionToggleControlTests
+internal sealed class FunctionToggleControlTests
 {
     [TestCase(null)]
     [TestCase("")]
     [TestCase("  ")]
-    public void BuildAutomationName_WithoutDescription_NamesTheFunctionSlot(string? description)
+    public void BuildAutomationNameWithoutDescriptionNamesTheFunctionSlot(string? description)
     {
         Assert.That(FunctionToggleControl.BuildAutomationName(3, description), Is.EqualTo("Function F3"));
     }
 
     [Test]
-    public void BuildAutomationName_WithDescription_AppendsDescription()
+    public void BuildAutomationNameWithDescriptionAppendsDescription()
     {
         Assert.That(FunctionToggleControl.BuildAutomationName(0, " Headlight "), Is.EqualTo("Function F0, Headlight"));
     }

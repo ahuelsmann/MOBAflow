@@ -8,12 +8,12 @@ using System.Text.RegularExpressions;
 /// narrowly scoped permissions, and an SBOM plus build provenance bound to the shipped assets.
 /// </summary>
 [TestFixture]
-public sealed partial class ReleaseWorkflowArchitectureTests
+internal sealed partial class ReleaseWorkflowArchitectureTests
 {
     private const string WorkflowPath = ".github/workflows/release-studio.yml";
 
     [Test]
-    public void EveryAction_IsPinnedToFullCommitSha()
+    public void EveryActionIsPinnedToFullCommitSha()
     {
         var unpinned = UsesLine().Matches(ReadWorkflow())
             .Select(match => match.Groups["ref"].Value)
@@ -24,7 +24,7 @@ public sealed partial class ReleaseWorkflowArchitectureTests
     }
 
     [Test]
-    public void Permissions_AreReadOnlyByDefault_AndAttestationScopesStayOnTheJob()
+    public void PermissionsAreReadOnlyByDefaultAndAttestationScopesStayOnTheJob()
     {
         var workflow = ReadWorkflow();
         var topLevel = workflow[..workflow.IndexOf("\njobs:", StringComparison.Ordinal)];
@@ -41,7 +41,7 @@ public sealed partial class ReleaseWorkflowArchitectureTests
     }
 
     [Test]
-    public void Provenance_CoversZipAndSbom_AfterValidation_AndBeforeUpload()
+    public void ProvenanceCoversZipAndSbomAfterValidationAndBeforeUpload()
     {
         var workflow = ReadWorkflow();
         var validate = workflow.IndexOf("name: Validate SBOM binding", StringComparison.Ordinal);
@@ -60,7 +60,7 @@ public sealed partial class ReleaseWorkflowArchitectureTests
     }
 
     [Test]
-    public void SbomAndProvenance_AreChecksummedAndAttachedToTheDraftRelease()
+    public void SbomAndProvenanceAreChecksummedAndAttachedToTheDraftRelease()
     {
         var workflow = ReadWorkflow();
         var assets = workflow[workflow.IndexOf("$assets = @(", StringComparison.Ordinal)..];
