@@ -1,7 +1,8 @@
 # GitHub Kanban
 
-MOBAflow uses one public GitHub Project named
-[Kanban](https://github.com/users/ahuelsmann/projects/1). It is a view of work
+MOBAflow uses one private GitHub Project named
+[Kanban](https://github.com/users/ahuelsmann/projects/1); opening it requires a
+signed-in GitHub account with access. It is a view of work
 from this repository, not a second project inside MOBAflow. Issues and pull
 requests remain the work items; the Kanban adds shared fields and useful views.
 
@@ -96,16 +97,23 @@ Rules:
 - Items without an Acceptance value are not shown in the view. Set it for delivery items when they enter
   In progress or are touched by a merge; there is no bulk backfill of old items.
 
-Examples (2026-11-29): #11 is completed infrastructure (Integrated, no release); #343 is on `main` with a red main
-CI run on its head (Implemented); #374 is integrated with manual accessibility acceptance still open
-(Practical/HW pending); #144 still owns MVP, download and release acceptance (Pending).
+Examples (2026-11-29): #343 and #374 are on `main`, but the main CI run on their head is red (Implemented); #11
+stays Implemented because its Release Studio workflow last changed in that red head; #497 and #569 have green
+technical evidence but no dated acceptance record (Tech verified); #382 has a green benchmark baseline on `main`
+while hardware measurements and threshold sign-off are open (Practical/HW pending); #144 still owns MVP, download
+and release acceptance (Pending).
 
 This change affects tracking only, not application behavior, so the user wiki under `docs/wiki/` needs no update.
 
 ## Automation
 
 The enabled GitHub Project workflows automatically add repository issues, react
-to linked and merged pull requests, and keep closed work synchronized. The
+to linked and merged pull requests, and keep closed work synchronized. These
+built-in workflows change only `Status`: linking a pull request moves an item to
+`In progress`, and a merged pull request or a closed issue moves it to `Done`.
+They never set `Acceptance` or `Evidence`; a draft, a merge or an issue close
+leaves `Acceptance` unchanged, and only the manual rules in
+[Delivery and acceptance evidence](#delivery-and-acceptance-evidence) change it. The
 scheduled repository workflow marks inactive issues and pull requests as
 `stale` after 60 days for review, but never closes them automatically.
 
