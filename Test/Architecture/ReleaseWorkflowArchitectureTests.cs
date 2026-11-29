@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 /// narrowly scoped permissions, and an SBOM plus build provenance bound to the shipped assets.
 /// </summary>
 [TestFixture]
-internal sealed partial class ReleaseWorkflowArchitectureTests
+public sealed partial class ReleaseWorkflowArchitectureTests
 {
     private const string WorkflowPath = ".github/workflows/release-studio.yml";
 
@@ -30,14 +30,14 @@ internal sealed partial class ReleaseWorkflowArchitectureTests
         var topLevel = workflow[..workflow.IndexOf("\njobs:", StringComparison.Ordinal)];
         var job = workflow[workflow.IndexOf("\njobs:", StringComparison.Ordinal)..];
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(topLevel, Does.Contain("permissions:\n  contents: read"));
             Assert.That(topLevel, Does.Not.Contain("id-token").And.Not.Contain("attestations"));
             Assert.That(job, Does.Contain("      contents: write"));
             Assert.That(job, Does.Contain("      id-token: write"));
             Assert.That(job, Does.Contain("      attestations: write"));
-        });
+        }
     }
 
     [Test]
@@ -49,14 +49,14 @@ internal sealed partial class ReleaseWorkflowArchitectureTests
         var upload = workflow.IndexOf("actions/upload-artifact@", StringComparison.Ordinal);
         var draft = workflow.IndexOf("name: Create or update draft GitHub Release", StringComparison.Ordinal);
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(validate, Is.GreaterThan(0));
             Assert.That(attest, Is.GreaterThan(validate), "attest after SBOM validation");
             Assert.That(upload, Is.GreaterThan(attest));
             Assert.That(draft, Is.GreaterThan(upload));
             Assert.That(workflow, Does.Contain("artifacts/MOBAflow-${{ inputs.tag }}-win-x64.zip\n            artifacts/MOBAflow-${{ inputs.tag }}-win-x64.spdx.json"));
-        });
+        }
     }
 
     [Test]
@@ -65,14 +65,14 @@ internal sealed partial class ReleaseWorkflowArchitectureTests
         var workflow = ReadWorkflow();
         var assets = workflow[workflow.IndexOf("$assets = @(", StringComparison.Ordinal)..];
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(workflow, Does.Contain("-win-x64.spdx.json\")) {"), "SBOM is part of SHA256SUMS.txt");
             Assert.That(assets, Does.Contain("-win-x64.spdx.json"));
             Assert.That(assets, Does.Contain("-win-x64.provenance.sigstore.json"));
             Assert.That(assets, Does.Contain("SHA256SUMS.txt"));
             Assert.That(workflow, Does.Contain("is already published. Release Studio will not modify it."));
-        });
+        }
     }
 
     private static string ReadWorkflow()

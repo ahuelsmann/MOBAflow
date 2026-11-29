@@ -9,7 +9,7 @@ using Moba.MOBAflow.Controls;
 /// here because WinUI controls cannot be created without a XAML runtime.
 /// </summary>
 [TestFixture]
-internal sealed class FunctionToggleControlTests
+public sealed class FunctionToggleControlTests
 {
     [TestCase(null)]
     [TestCase("")]
