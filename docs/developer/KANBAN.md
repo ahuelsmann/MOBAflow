@@ -98,8 +98,9 @@ Rules:
   In progress or are touched by a merge; there is no bulk backfill of old items.
 
 Examples (2026-11-29): #343 and #374 are on `main`, but the main CI run on their head is red (Implemented); #11
-stays Implemented because its Release Studio workflow last changed in that red head; #497 and #569 have green
-technical evidence but no dated acceptance record (Tech verified); #382 has a green benchmark baseline on `main`
+stays Implemented because its Release Studio workflow last changed in that red head; #569 drops back to
+Implemented because `c5be9a169` changed its UIA runner after the green run on `eaffb8dd6` and that run is red;
+#497 has green technical evidence but no dated acceptance record (Tech verified); #382 has a green benchmark baseline on `main`
 while hardware measurements and threshold sign-off are open (Practical/HW pending); #144 still owns MVP, download
 and release acceptance (Pending).
 
