@@ -20,6 +20,9 @@ internal sealed class AccessibleNameArchitectureTests
         "SelectionToggleButton"
     ];
 
+    private static readonly HashSet<string> IconElements =
+        ["SymbolIcon", "FontIcon", "PathIcon", "BitmapIcon", "ImageIcon", "AnimatedIcon", "Image"];
+
     [Test]
     public void DesktopButtons_HaveAnAccessibleName()
     {
@@ -187,6 +190,112 @@ internal sealed class AccessibleNameArchitectureTests
 
         Assert.That(FindUnnamedButtonsStrictWinUi(xaml), reported ? Has.Count.EqualTo(1) : Is.Empty);
     }
+
+    [Test]
+    public void DesktopIconOnlyButtons_HaveAnExplicitAccessibleName()
+    {
+        var root = FindRepositoryRoot();
+        var desktop = Path.Combine(root, "MOBAflow");
+        var unnamed = Directory.EnumerateFiles(desktop, "*.xaml", SearchOption.AllDirectories)
+            .Where(path => !IsBuildOutput(Path.GetRelativePath(desktop, path)))
+            .SelectMany(path => FindUnnamedIconOnlyButtons(File.ReadAllText(path))
+                .Select(line => $"{Path.GetRelativePath(root, path).Replace('\\', '/')}:{line}"))
+            .ToList();
+
+        Assert.That(unnamed, Is.Empty,
+            "Icon-only buttons need a non-empty AutomationProperties.Name, AutomationProperties.LabeledBy, x:Uid or Label; "
+            + "an icon, a glyph or a tooltip is not an accessible name.");
+    }
+
+    [TestCase("""<Button><SymbolIcon Symbol="Add" /></Button>""", true)]
+    [TestCase("""<Button><FontIcon Glyph="&#xE710;" /></Button>""", true)]
+    [TestCase("""<Button><PathIcon Data="M0,0 L1,1" /></Button>""", true)]
+    [TestCase("""<Button><BitmapIcon UriSource="ms-appx:///Assets/a.png" /></Button>""", true)]
+    [TestCase("""<Button><Button.Content><StackPanel><FontIcon Glyph="&#xE710;" /></StackPanel></Button.Content></Button>""", true)]
+    [TestCase("""<Button Content="&#xE710;" FontFamily="{StaticResource SymbolThemeFontFamily}" />""", true)]
+    [TestCase("""<Button><TextBlock FontFamily="{StaticResource SymbolThemeFontFamily}" Text="&#xE710;" /></Button>""", true)]
+    [TestCase("""<Button ToolTipService.ToolTip="Add"><SymbolIcon Symbol="Add" /></Button>""", true)]
+    [TestCase("""<Button AutomationProperties.Name=""><SymbolIcon Symbol="Add" /></Button>""", true)]
+    [TestCase("""<Button xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" AutomationProperties.Name="{x:Null}"><SymbolIcon Symbol="Add" /></Button>""", true)]
+    [TestCase("""<AppBarButton Icon="Add" />""", true)]
+    [TestCase("""<AppBarButton><AppBarButton.Icon><FontIcon Glyph="&#xE710;" /></AppBarButton.Icon></AppBarButton>""", true)]
+    [TestCase("""<ToggleButton><FontIcon Glyph="&#xE710;" /></ToggleButton>""", true)]
+    [TestCase("""<Button AutomationProperties.Name="Add"><SymbolIcon Symbol="Add" /></Button>""", false)]
+    [TestCase("""<Button AutomationProperties.LabeledBy="{x:Bind AddLabel}"><SymbolIcon Symbol="Add" /></Button>""", false)]
+    [TestCase("""<Button xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Uid="AddButton"><SymbolIcon Symbol="Add" /></Button>""", false)]
+    [TestCase("""<Button AutomationProperties.Name="{x:Bind AddName, Mode=OneWay}"><SymbolIcon Symbol="Add" /></Button>""", false)]
+    [TestCase("""<AppBarButton Icon="Add" Label="Add" />""", false)]
+    [TestCase("""<Button><StackPanel><SymbolIcon Symbol="Add" /><TextBlock Text="Add" /></StackPanel></Button>""", false)]
+    [TestCase("""<Button><StackPanel><SymbolIcon Symbol="Add" /><TextBlock Text="{x:Bind Title}" /></StackPanel></Button>""", false)]
+    [TestCase("""<Button Content="Add" />""", false)]
+    [TestCase("""<Button Content="{x:Bind Title}" />""", false)]
+    [TestCase("""<Button><Button.Flyout><Flyout><FontIcon Glyph="&#xE710;" /></Flyout></Button.Flyout><TextBlock Text="Details" /></Button>""", false)]
+    public void FindUnnamedIconOnlyButtons_ReportsOnlyIconOnlyButtonsWithoutAName(string button, bool reported)
+    {
+        var xaml = $"""
+            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            {button}
+            </UserControl>
+            """;
+
+        Assert.That(FindUnnamedIconOnlyButtons(xaml), reported ? Has.Count.EqualTo(1) : Is.Empty);
+    }
+
+    private static List<int> FindUnnamedIconOnlyButtons(string xaml)
+    {
+        var document = XDocument.Parse(xaml, LoadOptions.SetLineInfo);
+        return document.Descendants()
+            .Where(element => ButtonElements.Contains(element.Name.LocalName)
+                && IsIconOnly(element)
+                && !HasExplicitAccessibleName(element))
+            .Select(element => ((IXmlLineInfo)element).LineNumber)
+            .ToList();
+    }
+
+    private static bool IsIconOnly(XElement button)
+    {
+        var content = ContentElements(button).ToList();
+        var contentAttribute = button.Attribute("Content")?.Value;
+        var hasText = IsReadableText(contentAttribute)
+            || content.Any(element => element.Name.LocalName == "TextBlock" && IsReadableText(TextBlockText(element)));
+        if (hasText)
+        {
+            return false;
+        }
+
+        return button.Attribute("Icon") is not null
+            || button.Elements().Any(child => child.Name.LocalName.EndsWith(".Icon", StringComparison.Ordinal))
+            || IsGlyphOnly(contentAttribute)
+            || content.Any(element => IconElements.Contains(element.Name.LocalName)
+                || (element.Name.LocalName == "TextBlock" && IsGlyphOnly(TextBlockText(element))));
+    }
+
+    // Children of the button content; property elements such as a flyout, tooltip or icon are not content.
+    private static IEnumerable<XElement> ContentElements(XElement button) =>
+        button.Elements()
+            .Where(child => !child.Name.LocalName.Contains('.', StringComparison.Ordinal)
+                || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal))
+            .DescendantsAndSelf();
+
+    private static string? TextBlockText(XElement textBlock) =>
+        textBlock.Attribute("Text")?.Value ?? (textBlock.HasElements ? null : textBlock.Value);
+
+    private static bool HasExplicitAccessibleName(XElement button) =>
+        button.Attributes().Any(attribute =>
+            (attribute.Name.LocalName is "AutomationProperties.Name" or "AutomationProperties.LabeledBy" or "Uid"
+                && IsUsableTextValue(attribute.Value))
+            || (attribute.Name.LocalName == "Label" && IsReadableText(attribute.Value)));
+
+    // A binding or text containing a letter or digit; a private-use glyph such as "&#xE710;" is an icon, not text.
+    private static bool IsReadableText(string? value) =>
+        value is not null && IsUsableTextValue(value)
+        && (value.TrimStart().StartsWith('{') || value.Any(char.IsLetterOrDigit));
+
+    private static bool IsGlyphOnly(string? value) =>
+        value is not null && IsUsableTextValue(value) && !value.TrimStart().StartsWith('{')
+        && value.Where(character => !char.IsWhiteSpace(character)).All(IsPrivateUseGlyph);
+
+    private static bool IsPrivateUseGlyph(char character) => character is >= '' and <= '';
 
     private static List<int> FindUnnamedButtons(string xaml)
     {

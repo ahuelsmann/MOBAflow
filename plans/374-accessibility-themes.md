@@ -138,6 +138,30 @@ The app check on 2026-11-14 (recorded on #374) found two defects, fixed in one f
 Both still need on-screen confirmation in the next app check. Not fixed: the Signal Box and Track Plan toolboxes stay
 drag and drop only until the product decision on a keyboard path.
 
+### Retained evidence matrix
+
+Baseline: `c5be9a169` (recorded on #374). The offline UIA smoke `scripts/Invoke-DesktopUiaSmoke.ps1` (#569) passed
+17 of 17 checks with an empty `$knownAccessibilityGaps` table, so it tolerates no unnamed focusable control. It
+covers the navigation items and the Signal Box, Track Plan and Train Control pages; it never toggles Track Power.
+"Manual" rows need the approved step 6 app check; until then they are open, not passed.
+
+| Workflow | Accessible names | Keyboard and focus | Narrator | 200% text | Light / Dark | High Contrast |
+| --- | --- | --- | --- | --- | --- | --- |
+| Connect, track power, emergency stop | Static guard; UIA: "Track Power", "Emergency Stop" | Pause / Space, Ctrl+P / F10 (Z21, 2026-10-22) | Manual | Manual | UIA theme toggle | Manual |
+| Drive a locomotive | Static guard; UIA 0 unnamed of 64 focusable (Train Control) | UIA accelerator and access key on emergency stop | Manual | Manual | UIA theme toggle | Manual |
+| Operate the signal box | Static guard; UIA 0 unnamed of 57 focusable | UIA focus layer keyboard-focusable | Manual | Manual: aspect tiles | UIA theme toggle | Manual: lit-lamp ring |
+| Edit the track plan | Static guard; UIA 0 unnamed of 57 focusable; canvas landmark peer | No keyboard editing model (Spec Kit decision) | Manual | Manual | UIA theme toggle | Manual: drawing |
+| Run and reset journeys | Static guard | Manual | Manual | Manual | Manual | Manual |
+| Open, save and switch projects | Static guard; UIA 22 of 22 navigation items named | Manual | Manual | Manual | Manual | Manual |
+| Read status and help | Static guard | Manual | Manual | Manual | Manual | Manual |
+| MOBAsmart tabs, engines, signals | `SemanticProperties` (step 5) | Not applicable | Manual: TalkBack | Manual: largest Android font | Manual | Not applicable |
+
+"Static guard" means `AccessibleNameArchitectureTests`: every desktop button and `ToggleSwitch` needs a name, and
+`DesktopIconOnlyButtons_HaveAnExplicitAccessibleName` rejects an icon-only button (`SymbolIcon`, `FontIcon`,
+`PathIcon`, `BitmapIcon`, an `Icon` property or a private-use glyph without readable text) that lacks a non-empty
+`AutomationProperties.Name`, `AutomationProperties.LabeledBy`, `x:Uid` or `Label`; a tooltip does not count.
+The guard found no unnamed icon-only button on its introduction.
+
 ## Validation strategy
 
 - Steps 2-5: compile MOBAflow (and MOBAsmart for step 5), run the Windows suite and the analyzer gates; the step 2 guard
