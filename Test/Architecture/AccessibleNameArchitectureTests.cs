@@ -26,7 +26,7 @@ internal sealed class AccessibleNameArchitectureTests
     [Test]
     public void DesktopButtons_HaveAnAccessibleName()
     {
-        var unnamed = ScanDesktopXaml(FindUnnamedButtons);
+        var unnamed = ScanDesktopXaml(FindUnnamedButtons, CountButtonCandidates, "button or ToggleSwitch");
 
         Assert.That(unnamed, Is.Empty,
             "Add AutomationProperties.Name (the tooltip text is a good start) to these icon-only buttons.");
@@ -189,7 +189,7 @@ internal sealed class AccessibleNameArchitectureTests
     [Test]
     public void DesktopIconOnlyButtons_HaveAnExplicitAccessibleName()
     {
-        var unnamed = ScanDesktopXaml(FindUnnamedIconOnlyButtons);
+        var unnamed = ScanDesktopXaml(FindUnnamedIconOnlyButtons, CountIconOnlyButtonCandidates, "icon-only button");
 
         Assert.That(unnamed, Is.Empty,
             "Icon-only buttons need a non-empty AutomationProperties.Name, AutomationProperties.LabeledBy, x:Uid or Label; "
@@ -234,8 +234,12 @@ internal sealed class AccessibleNameArchitectureTests
         Assert.That(FindUnnamedIconOnlyButtons(xaml), reported ? Has.Count.EqualTo(1) : Is.Empty);
     }
 
-    // Scans every desktop XAML file in a stable order and fails if nothing was scanned, so the guard cannot pass vacuously.
-    private static List<string> ScanDesktopXaml(Func<string, List<int>> findUnnamed)
+    // Scans every desktop XAML file in a stable order and fails if no file or no candidate of the guard's own kind was
+    // evaluated, so the guard cannot pass vacuously.
+    private static List<string> ScanDesktopXaml(
+        Func<string, List<int>> findUnnamed,
+        Func<string, int> countCandidates,
+        string candidateKind)
     {
         var root = FindRepositoryRoot();
         var desktop = Path.Combine(root, "MOBAflow");
@@ -249,7 +253,7 @@ internal sealed class AccessibleNameArchitectureTests
         foreach (var path in files)
         {
             var xaml = File.ReadAllText(path);
-            candidateCount += CountButtonCandidates(xaml);
+            candidateCount += countCandidates(xaml);
             unnamed.AddRange(findUnnamed(xaml)
                 .Select(line => $"{Path.GetRelativePath(root, path).Replace('\\', '/')}:{line}"));
         }
@@ -257,7 +261,7 @@ internal sealed class AccessibleNameArchitectureTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(files, Is.Not.Empty, "No desktop XAML files were scanned.");
-            Assert.That(candidateCount, Is.GreaterThan(0), "No button or ToggleSwitch elements were found to check.");
+            Assert.That(candidateCount, Is.GreaterThan(0), $"No {candidateKind} elements were found to check.");
         }
 
         return unnamed;
@@ -266,6 +270,10 @@ internal sealed class AccessibleNameArchitectureTests
     private static int CountButtonCandidates(string xaml) =>
         XDocument.Parse(xaml).Descendants()
             .Count(element => ButtonElements.Contains(element.Name.LocalName) || element.Name.LocalName == "ToggleSwitch");
+
+    private static int CountIconOnlyButtonCandidates(string xaml) =>
+        XDocument.Parse(xaml).Descendants()
+            .Count(element => ButtonElements.Contains(element.Name.LocalName) && IsIconOnly(element));
 
     private static List<int> FindUnnamedIconOnlyButtons(string xaml)
     {
