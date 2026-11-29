@@ -141,8 +141,11 @@ drag and drop only until the product decision on a keyboard path.
 ### Retained evidence matrix
 
 Baseline: `c5be9a169` (recorded on #374). The offline UIA smoke `scripts/Invoke-DesktopUiaSmoke.ps1` (#569) passed
-17 of 17 checks with an empty `$knownAccessibilityGaps` table, so it tolerates no unnamed focusable control. It
-covers the navigation items and the Signal Box, Track Plan and Train Control pages; it never toggles Track Power.
+17 of 17 checks with an empty `$knownAccessibilityGaps` table. Its name check reads every keyboard-focusable
+element on a page but only judges the visible (on-screen) `Button`, `CheckBox`, `ComboBox` and `Slider` controls
+among them; it tolerates no unnamed control of those types. The 57/57/64 figures below count all focusable elements
+of the page, not just the checked control types; other focusable types (for example list items) are not name-checked.
+It covers the navigation items and the Signal Box, Track Plan and Train Control pages; it never toggles Track Power.
 "Manual" rows need the approved step 6 app check; until then they are open, not passed.
 
 | Workflow | Accessible names | Keyboard and focus | Narrator | 200% text | Light / Dark | High Contrast |

@@ -26,13 +26,7 @@ internal sealed class AccessibleNameArchitectureTests
     [Test]
     public void DesktopButtons_HaveAnAccessibleName()
     {
-        var root = FindRepositoryRoot();
-        var desktop = Path.Combine(root, "MOBAflow");
-        var unnamed = Directory.EnumerateFiles(desktop, "*.xaml", SearchOption.AllDirectories)
-            .Where(path => !IsBuildOutput(Path.GetRelativePath(desktop, path)))
-            .SelectMany(path => FindUnnamedButtons(File.ReadAllText(path))
-                .Select(line => $"{Path.GetRelativePath(root, path).Replace('\\', '/')}:{line}"))
-            .ToList();
+        var unnamed = ScanDesktopXaml(FindUnnamedButtons);
 
         Assert.That(unnamed, Is.Empty,
             "Add AutomationProperties.Name (the tooltip text is a good start) to these icon-only buttons.");
@@ -46,6 +40,7 @@ internal sealed class AccessibleNameArchitectureTests
     [TestCase("""<Button><StackPanel><FontIcon Glyph="&#xE710;" /><TextBlock Text="Add" /></StackPanel></Button>""", false)]
     [TestCase("""<DropDownButton><DropDownButton.Content><TextBlock Text="Export" /></DropDownButton.Content></DropDownButton>""", false)]
     [TestCase("""<Button><Button.Flyout><Flyout><TextBlock Text="Details" /></Flyout></Button.Flyout><FontIcon Glyph="&#xE710;" /></Button>""", true)]
+    [TestCase("""<Button><Grid><SymbolIcon Symbol="Add" /><ToolTipService.ToolTip><TextBlock Text="Add" /></ToolTipService.ToolTip></Grid></Button>""", true)]
     [TestCase("""<ToggleSwitch />""", true)]
     [TestCase("""<ToggleSwitch xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" OnContent="{x:Null}" OffContent="{x:Null}" />""", true)]
     [TestCase("""<ToggleSwitch ToolTipService.ToolTip="Track power" />""", true)]
@@ -194,13 +189,7 @@ internal sealed class AccessibleNameArchitectureTests
     [Test]
     public void DesktopIconOnlyButtons_HaveAnExplicitAccessibleName()
     {
-        var root = FindRepositoryRoot();
-        var desktop = Path.Combine(root, "MOBAflow");
-        var unnamed = Directory.EnumerateFiles(desktop, "*.xaml", SearchOption.AllDirectories)
-            .Where(path => !IsBuildOutput(Path.GetRelativePath(desktop, path)))
-            .SelectMany(path => FindUnnamedIconOnlyButtons(File.ReadAllText(path))
-                .Select(line => $"{Path.GetRelativePath(root, path).Replace('\\', '/')}:{line}"))
-            .ToList();
+        var unnamed = ScanDesktopXaml(FindUnnamedIconOnlyButtons);
 
         Assert.That(unnamed, Is.Empty,
             "Icon-only buttons need a non-empty AutomationProperties.Name, AutomationProperties.LabeledBy, x:Uid or Label; "
@@ -220,6 +209,10 @@ internal sealed class AccessibleNameArchitectureTests
     [TestCase("""<AppBarButton Icon="Add" />""", true)]
     [TestCase("""<AppBarButton><AppBarButton.Icon><FontIcon Glyph="&#xE710;" /></AppBarButton.Icon></AppBarButton>""", true)]
     [TestCase("""<ToggleButton><FontIcon Glyph="&#xE710;" /></ToggleButton>""", true)]
+    [TestCase("""<Button><Grid><SymbolIcon Symbol="Add" /><ToolTipService.ToolTip><TextBlock Text="Add" /></ToolTipService.ToolTip></Grid></Button>""", true)]
+    [TestCase("""<Button><Grid><SymbolIcon Symbol="Add" /><ToolTipService.ToolTip><ToolTip><TextBlock Text="Add" /></ToolTip></ToolTipService.ToolTip></Grid></Button>""", true)]
+    [TestCase("""<Button AutomationProperties.Name="Add"><Grid><SymbolIcon Symbol="Add" /><ToolTipService.ToolTip><TextBlock Text="Add" /></ToolTipService.ToolTip></Grid></Button>""", false)]
+    [TestCase("""<Button xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Uid="AddButton"><Grid><SymbolIcon Symbol="Add" /><ToolTipService.ToolTip><TextBlock Text="Add" /></ToolTipService.ToolTip></Grid></Button>""", false)]
     [TestCase("""<Button AutomationProperties.Name="Add"><SymbolIcon Symbol="Add" /></Button>""", false)]
     [TestCase("""<Button AutomationProperties.LabeledBy="{x:Bind AddLabel}"><SymbolIcon Symbol="Add" /></Button>""", false)]
     [TestCase("""<Button xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Uid="AddButton"><SymbolIcon Symbol="Add" /></Button>""", false)]
@@ -240,6 +233,39 @@ internal sealed class AccessibleNameArchitectureTests
 
         Assert.That(FindUnnamedIconOnlyButtons(xaml), reported ? Has.Count.EqualTo(1) : Is.Empty);
     }
+
+    // Scans every desktop XAML file in a stable order and fails if nothing was scanned, so the guard cannot pass vacuously.
+    private static List<string> ScanDesktopXaml(Func<string, List<int>> findUnnamed)
+    {
+        var root = FindRepositoryRoot();
+        var desktop = Path.Combine(root, "MOBAflow");
+        var files = Directory.EnumerateFiles(desktop, "*.xaml", SearchOption.AllDirectories)
+            .Where(path => !IsBuildOutput(Path.GetRelativePath(desktop, path)))
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var candidateCount = 0;
+        var unnamed = new List<string>();
+        foreach (var path in files)
+        {
+            var xaml = File.ReadAllText(path);
+            candidateCount += CountButtonCandidates(xaml);
+            unnamed.AddRange(findUnnamed(xaml)
+                .Select(line => $"{Path.GetRelativePath(root, path).Replace('\\', '/')}:{line}"));
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(files, Is.Not.Empty, "No desktop XAML files were scanned.");
+            Assert.That(candidateCount, Is.GreaterThan(0), "No button or ToggleSwitch elements were found to check.");
+        }
+
+        return unnamed;
+    }
+
+    private static int CountButtonCandidates(string xaml) =>
+        XDocument.Parse(xaml).Descendants()
+            .Count(element => ButtonElements.Contains(element.Name.LocalName) || element.Name.LocalName == "ToggleSwitch");
 
     private static List<int> FindUnnamedIconOnlyButtons(string xaml)
     {
@@ -270,12 +296,19 @@ internal sealed class AccessibleNameArchitectureTests
                 || (element.Name.LocalName == "TextBlock" && IsGlyphOnly(TextBlockText(element))));
     }
 
-    // Children of the button content; property elements such as a flyout, tooltip or icon are not content.
+    // Children of the button content; property elements such as a flyout, tooltip or icon are not content. A tooltip
+    // nested deeper (for example Grid > ToolTipService.ToolTip > TextBlock) is not content either.
     private static IEnumerable<XElement> ContentElements(XElement button) =>
         button.Elements()
             .Where(child => !child.Name.LocalName.Contains('.', StringComparison.Ordinal)
                 || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal))
-            .DescendantsAndSelf();
+            .SelectMany(ContentSubtree);
+
+    private static IEnumerable<XElement> ContentSubtree(XElement element) =>
+        IsToolTip(element) ? [] : element.Elements().SelectMany(ContentSubtree).Prepend(element);
+
+    private static bool IsToolTip(XElement element) =>
+        element.Name.LocalName == "ToolTip" || element.Name.LocalName.EndsWith(".ToolTip", StringComparison.Ordinal);
 
     private static string? TextBlockText(XElement textBlock) =>
         textBlock.Attribute("Text")?.Value ?? (textBlock.HasElements ? null : textBlock.Value);
@@ -338,11 +371,7 @@ internal sealed class AccessibleNameArchitectureTests
         }
 
         // Text inside the button content names it; text in other property elements such as a flyout or tooltip does not.
-        return button.Elements()
-            .Where(child => !child.Name.LocalName.Contains('.', StringComparison.Ordinal)
-                || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal))
-            .DescendantsAndSelf()
-            .Any(element => element.Name.LocalName == "TextBlock");
+        return ContentElements(button).Any(element => element.Name.LocalName == "TextBlock");
     }
 
     private static bool ToggleSwitchHasAccessibleName(XElement toggleSwitch) =>
