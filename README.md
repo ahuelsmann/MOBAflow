@@ -11,18 +11,14 @@ Built for Roco Z21, with a Windows control center and an Android companion.
 [![Windows](https://img.shields.io/badge/desktop-Windows-0078D4?style=flat-square&logo=windows)](#mobaflow-desktop)
 [![Android](https://img.shields.io/badge/mobile-Android-3DDC84?style=flat-square&logo=android&logoColor=white)](#mobasmart)
 [![Quality](https://github.com/ahuelsmann/MOBAflow/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/ahuelsmann/MOBAflow/actions/workflows/quality.yml)
-[![MOBAdemo](https://img.shields.io/badge/MOBAdemo-coming%20soon-e3008c?style=flat-square)](https://mobaflow-demo.azurewebsites.net/)
+[![MOBAdemo](https://img.shields.io/badge/MOBAdemo-live%20web%20demo-e3008c?style=flat-square)](https://mobaflow-demo.azurewebsites.net/)
 
 [Get started](#get-started) ·
 [Features](#features) ·
-[Screenshots](#screenshots) ·
+[Interactive demo](#interactive-demo-mobademo) ·
 [User guides](docs/wiki/INDEX.md) ·
 [Website](https://ahuelsmann.github.io/MOBAflow/) ·
 [MOBAnews](https://mobaflow-fortschritt.ahuelsmann1177.chatgpt.site)
-
-<a href="docs/images/mobaflow-overview.png">
-  <img src="docs/images/mobaflow-overview.png" alt="MOBAflow desktop application showing live railroad state and journey automation" width="900" />
-</a>
 
 </div>
 
@@ -31,12 +27,11 @@ locomotives from your PC or phone, organize your rolling stock, and define what
 happens when a train reaches a feedback point. Reusable workflows connect those
 events to commands, station announcements, signal changes and journey progress.
 
-**MOBAdemo (coming soon):** A browser-based visual showcase of MOBAflow (Train
-Control, Workflows, Track Plan and Signal Box—no Windows installation or Z21
-hardware required) is being prepared on the live coming-soon page at
-[mobaflow-demo.azurewebsites.net](https://mobaflow-demo.azurewebsites.net/)
-(tracked in [#430](https://github.com/ahuelsmann/MOBAflow/issues/430);
-[specification](specs/020-web-demo/spec.md)).
+**MOBAdemo:** Explore MOBAflow directly in your browser at
+[mobaflow-demo.azurewebsites.net](https://mobaflow-demo.azurewebsites.net/)—a
+live visual showcase of Train Control, Workflows, Track Plan and Signal Box in
+Dark and Light themes, with no Windows installation or Z21 hardware required
+(see [Interactive demo](#interactive-demo-mobademo)).
 
 **Development status:** MOBAflow is working toward its first stable release.
 The current focus is completing and stabilizing the existing features. It is
@@ -126,26 +121,29 @@ standalone hardware color test.
 
 [Display architecture and current limitations](docs/developer/PROJECT-REFERENCE.md#display-pipeline)
 
-## Screenshots
+## Interactive demo (MOBAdemo)
 
-<table>
-  <tr>
-    <td><a href="docs/images/train-control.png"><img src="docs/images/train-control.png" alt="Train Control with locomotive selection, speed and F0-F31 functions" /></a></td>
-    <td><a href="docs/images/journey-management.png"><img src="docs/images/journey-management.png" alt="Journey editor with stations and journey properties" /></a></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Train control</strong></td>
-    <td align="center"><strong>Journey management</strong></td>
-  </tr>
-  <tr>
-    <td><a href="docs/images/trackplan-editor.png"><img src="docs/images/trackplan-editor.png" alt="Visual track plan editor with Piko A track library" /></a></td>
-    <td><a href="docs/images/display-page.png"><img src="docs/images/display-page.png" alt="Remote display configuration and preview" /></a></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Track plan</strong></td>
-    <td align="center"><strong>Remote displays</strong></td>
-  </tr>
-</table>
+Explore the MOBAflow desktop interface directly in your browser at
+[mobaflow-demo.azurewebsites.net](https://mobaflow-demo.azurewebsites.net/)—no
+Windows tooling, account or Z21 hardware required.
+
+**MOBAdemo** reproduces the WinUI 3 shell—navigation sidebar with Preview
+badges, command bar, Messages bar and status bar—using dedicated static example
+data. Switch between **Dark** and **Light** themes, drag the **Train Control**
+speed slider (`0–126`), and inspect four prepared views:
+
+| View | What you can explore |
+| --- | --- |
+| **Train Control** | Preselected `BR 211` locomotive, roster cards, timetable and stops, cab-control tiles, speedometer (`0–400 km/h`) and current gauges, interactive speed slider (`0–126`), and decoder functions `F0–F31` |
+| **Workflows** | Workflow list, node graph connecting trigger, signal, announcement and completion nodes, and read-only node properties |
+| **Track Plan** | Piko A-Track catalogue, editor toolbar, zoom readout, context pane and the sample track layout rendered as SVG |
+| **Signal Box** | Element toolbox, schematic layout canvas with turnouts, detectors and a selected Ks signal, aspect tiles and multiplexer settings |
+
+MOBAdemo is a read-only visual showcase without live railway simulation or
+hardware connections; editing and layout-operation controls remain inert and
+show hints pointing to the MOBAflow desktop app. For local build and hosting
+details, see [MOBAdemo/README.md](MOBAdemo/README.md) and the
+[web demo specification](specs/020-web-demo/spec.md).
 
 ## Get started
 
@@ -219,7 +217,7 @@ client isolation and firewall rules can prevent discovery or communication.
 | Planned work and current status | [Roadmap](plans/ROADMAP.md) · [Public Kanban](https://github.com/users/ahuelsmann/projects/1) · [Issues](https://github.com/ahuelsmann/MOBAflow/issues) |
 | Version history | [Tags](https://github.com/ahuelsmann/MOBAflow/tags) · [Changelog](CHANGELOG.md) |
 | A quick look at recent development | [MOBAnews](https://mobaflow-fortschritt.ahuelsmann1177.chatgpt.site) |
-| MOBAdemo (coming soon) | [Live coming-soon page](https://mobaflow-demo.azurewebsites.net/) · [Specification](specs/020-web-demo/spec.md) · [#430](https://github.com/ahuelsmann/MOBAflow/issues/430) |
+| MOBAdemo | [Interactive web demo](https://mobaflow-demo.azurewebsites.net/) · [MOBAdemo guide](MOBAdemo/README.md) · [Specification](specs/020-web-demo/spec.md) · [#430](https://github.com/ahuelsmann/MOBAflow/issues/430) |
 
 ## Contributing
 
