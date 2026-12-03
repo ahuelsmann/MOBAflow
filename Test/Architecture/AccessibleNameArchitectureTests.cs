@@ -169,15 +169,15 @@ internal sealed class AccessibleNameArchitectureTests
     {
         var root = FindRepositoryRoot();
         var mainWindowXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "View", "MainWindow.xaml"));
-        var appXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "App.xaml"));
         var document = XDocument.Parse(mainWindowXaml, LoadOptions.SetLineInfo);
-        var appDocument = XDocument.Parse(appXaml, LoadOptions.SetLineInfo);
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
         var badge = document.Descendants()
             .FirstOrDefault(e => e.Name.LocalName == "Border"
                 && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateBadge", StringComparison.Ordinal));
-        var badgeIcon = badge?.Descendants().FirstOrDefault(e => e.Name.LocalName == "FontIcon");
+        var badgeIcon = badge?.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "FontIcon"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateBadgeIcon", StringComparison.Ordinal));
         var badgeText = badge?.Descendants()
             .FirstOrDefault(e => e.Name.LocalName == "TextBlock"
                 && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateBadgeText", StringComparison.Ordinal));
@@ -186,11 +186,6 @@ internal sealed class AccessibleNameArchitectureTests
             .FirstOrDefault(e => e.Name.LocalName == "InfoBar"
                 && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateInfoBar", StringComparison.Ordinal));
         var actionButton = infoBar?.Descendants().FirstOrDefault(e => e.Name.LocalName == "Button");
-
-        var registeredConverters = appDocument.Descendants()
-            .Select(e => e.Attribute(x + "Key")?.Value)
-            .Where(key => !string.IsNullOrWhiteSpace(key))
-            .ToHashSet(StringComparer.Ordinal);
 
         using (Assert.EnterMultipleScope())
         {
@@ -202,7 +197,7 @@ internal sealed class AccessibleNameArchitectureTests
             Assert.That(badge?.Attribute("ToolTipService.ToolTip")?.Value,
                 Does.Contain("ViewModel.OperatingStateTooltipText"));
 
-            Assert.That(badgeIcon, Is.Not.Null, "OperatingStateBadge must contain a FontIcon.");
+            Assert.That(badgeIcon, Is.Not.Null, "OperatingStateBadge must contain OperatingStateBadgeIcon FontIcon.");
             Assert.That(badgeIcon?.Attribute("Glyph")?.Value, Does.Contain("ViewModel.OperatingStateIconGlyph"));
             Assert.That(badgeIcon?.Attribute("Foreground")?.Value,
                 Does.Contain("ResolveOperatingStateBadgeForeground(ViewModel.OperatingState)"));
@@ -222,8 +217,7 @@ internal sealed class AccessibleNameArchitectureTests
             Assert.That(infoBar?.Attribute("IsClosable")?.Value, Is.EqualTo("False"));
             Assert.That(infoBar?.Attribute("AutomationProperties.LiveSetting")?.Value, Is.EqualTo("Assertive"));
             Assert.That(infoBar?.Attribute("IsOpen")?.Value, Does.Contain("ViewModel.ShowOperatingStateInfoBar"));
-            Assert.That(infoBar?.Attribute("Visibility")?.Value,
-                Does.Contain("ToVisibility(ViewModel.ShowOperatingStateInfoBar)"));
+            Assert.That(infoBar?.Attribute("Visibility")?.Value, Does.Contain("ViewModel.ShowOperatingStateInfoBar"));
             Assert.That(infoBar?.Attribute("Severity")?.Value,
                 Does.Contain("ResolveOperatingStateSeverity(ViewModel.OperatingState)"));
             Assert.That(infoBar?.Attribute("Title")?.Value, Does.Contain("ViewModel.OperatingStateInfoBarTitle"));
@@ -233,13 +227,7 @@ internal sealed class AccessibleNameArchitectureTests
             Assert.That(actionButton?.Attribute("Content")?.Value, Is.EqualTo("Release Fail-Safe"));
             Assert.That(actionButton?.Attribute("AutomationProperties.Name")?.Value, Is.EqualTo("Release Fail-Safe"));
             Assert.That(actionButton?.Attribute("Command")?.Value, Does.Contain("ViewModel.AcknowledgeOperatingStateCommand"));
-            Assert.That(actionButton?.Attribute("Visibility")?.Value,
-                Does.Contain("ToVisibility(ViewModel.IsFailSafeActive)"));
-
-            Assert.That(registeredConverters, Does.Contain("OperatingStateToInfoBarSeverityConverter"));
-            Assert.That(registeredConverters, Does.Contain("OperatingStateBadgeBackgroundConverter"));
-            Assert.That(registeredConverters, Does.Contain("OperatingStateBadgeBorderConverter"));
-            Assert.That(registeredConverters, Does.Contain("OperatingStateBadgeForegroundConverter"));
+            Assert.That(actionButton?.Attribute("Visibility")?.Value, Does.Contain("ViewModel.IsFailSafeActive"));
         }
     }
 

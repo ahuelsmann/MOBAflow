@@ -267,10 +267,6 @@
             <converter:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
             <converter:StringToVisibilityConverter x:Key="StringToVisibilityConverter" />
             <converter:StringToInfoBarSeverityConverter x:Key="StringToInfoBarSeverityConverter" />
-            <converter:OperatingStateToInfoBarSeverityConverter x:Key="OperatingStateToInfoBarSeverityConverter" />
-            <converter:OperatingStateToBrushConverter x:Key="OperatingStateBadgeBackgroundConverter" Role="Background" />
-            <converter:OperatingStateToBrushConverter x:Key="OperatingStateBadgeBorderConverter" Role="Border" />
-            <converter:OperatingStateToBrushConverter x:Key="OperatingStateBadgeForegroundConverter" Role="Foreground" />
             <converter:NullableConverter x:Key="NullableConverter" />
             <converter:BoolToOpacityConverter x:Key="BoolToOpacityConverter" />
             <converter:HexColorToBrushConverter x:Key="HexColorToBrushConverter" />

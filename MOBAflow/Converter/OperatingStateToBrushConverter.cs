@@ -11,21 +11,17 @@ using Moba.SharedUI.Desktop.ViewModel;
 
 /// <summary>
 /// Converts <see cref="OperatingStateKind"/> values into theme-aware Fluent brushes for the shell status badge.
-/// Set <see cref="Role"/> on the converter resource (<c>Background</c>, <c>Border</c>, or <c>Foreground</c>).
 /// </summary>
 public sealed class OperatingStateToBrushConverter : IValueConverter
 {
-    public string Role { get; set; } = "Foreground";
-
     public object Convert(object value, Type targetType, object parameter, string language)
     {
         var state = value is OperatingStateKind operatingState
             ? operatingState
             : OperatingStateKind.Recovering;
-        var role = parameter as string ?? Role;
-        var element = parameter as FrameworkElement ?? ThemeResourceResolver.GetDefaultThemeRoot();
+        var role = parameter as string;
 
-        return ResolveBrush(role, state, element);
+        return ResolveBrush(role, state, ThemeResourceResolver.GetDefaultThemeRoot());
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)

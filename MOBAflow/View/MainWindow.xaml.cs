@@ -17,6 +17,7 @@ using Service;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using Windows.UI.ViewManagement;
 
 public sealed partial class MainWindow
 {
@@ -36,6 +37,7 @@ public sealed partial class MainWindow
 
     // NEU: Window Activation Service für InputActivationListener
     private readonly WindowActivationService _windowActivationService;
+    private readonly AccessibilitySettings _accessibilitySettings = new();
 
     private const double Z21TrackPowerIconOpacityConnected = 1.0;
     private const double Z21TrackPowerIconOpacityDisconnected = 0.4;
@@ -100,9 +102,10 @@ public sealed partial class MainWindow
             ConfigureWindowChrome();
             ConfigureWindowIconAndSizing();
             windowContext.Initialize(AppWindow.Id, Content.XamlRoot);
-            SubscribeWindowEvents();
             ApplyTheme(ViewModel.SettingsPage.IsDarkMode);
+            ApplyOperatingStateBadgeThemeBrushes();
             ApplyZ21TrackPowerIconConnectedState();
+            SubscribeWindowEvents();
             _logger.LogInformation("[Startup] MainWindow constructor completed in {ElapsedMs}ms", timer.ElapsedMilliseconds);
         }
         catch (Exception ex)
@@ -207,6 +210,7 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.FeatureTogglesChanged += SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated += OnNavigationServiceNavigated;
         RootGrid.ActualThemeChanged += OnRootGridActualThemeChanged;
+        _accessibilitySettings.HighContrastChanged += OnHighContrastChanged;
 
         if (AppWindow is not null)
         {
@@ -274,10 +278,40 @@ public sealed partial class MainWindow
     {
         _ = sender;
         _ = args;
-        if (!_isClosing)
+        ApplyOperatingStateBadgeThemeBrushes();
+    }
+
+    private void OnHighContrastChanged(AccessibilitySettings sender, object args)
+    {
+        _ = sender;
+        _ = args;
+        if (_isClosing || DispatcherQueue is not { } dispatcherQueue)
         {
-            Bindings.Update();
+            return;
         }
+
+        if (!dispatcherQueue.HasThreadAccess)
+        {
+            dispatcherQueue.TryEnqueue(ApplyOperatingStateBadgeThemeBrushes);
+            return;
+        }
+
+        ApplyOperatingStateBadgeThemeBrushes();
+    }
+
+    private void ApplyOperatingStateBadgeThemeBrushes()
+    {
+        if (_isClosing)
+        {
+            return;
+        }
+
+        var state = ViewModel.OperatingState;
+        OperatingStateBadge.Background = ResolveOperatingStateBadgeBackground(state);
+        OperatingStateBadge.BorderBrush = ResolveOperatingStateBadgeBorder(state);
+        var foreground = ResolveOperatingStateBadgeForeground(state);
+        OperatingStateBadgeIcon.Foreground = foreground;
+        OperatingStateBadgeText.Foreground = foreground;
     }
 
     private void SettingsPage_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -337,7 +371,6 @@ public sealed partial class MainWindow
         // The system draws the caption buttons outside XAML; without a preferred theme their glyphs follow the
         // Windows app mode instead of the app toggle and stay white on the light title bar.
         AppWindow.TitleBar.PreferredTheme = isDarkMode ? TitleBarTheme.Dark : TitleBarTheme.Light;
-        Bindings.Update();
     }
 
     internal async Task<bool> PrepareForShutdownAsync()
@@ -366,6 +399,7 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.FeatureTogglesChanged -= SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated -= OnNavigationServiceNavigated;
         RootGrid.ActualThemeChanged -= OnRootGridActualThemeChanged;
+        _accessibilitySettings.HighContrastChanged -= OnHighContrastChanged;
 
         if (AppWindow is not null)
         {
@@ -406,9 +440,6 @@ public sealed partial class MainWindow
 
     internal static InfoBarSeverity ResolveOperatingStateSeverity(OperatingStateKind state) =>
         OperatingStateToInfoBarSeverityConverter.ResolveSeverity(state);
-
-    internal static Visibility ToVisibility(bool isVisible) =>
-        isVisible ? Visibility.Visible : Visibility.Collapsed;
 
     private void NavigationView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {

@@ -120,7 +120,8 @@
                     </CommandBar>
                 </Grid>
 
-                <!--  Contextual shell-wide operating-state banner (Fail-Safe & critical degraded states)  -->
+                <!--  Contextual shell-wide operating-state banner (Fail-Safe & critical degraded states).  -->
+                <!--  Collapse outer Visibility too so Margin="12,4,12,8" takes 0px when IsOpen="False".  -->
                 <InfoBar
                     x:Name="OperatingStateInfoBar"
                     Grid.Row="1"
@@ -132,14 +133,14 @@
                     Message="{x:Bind ViewModel.OperatingStateInfoBarMessage, Mode=OneWay}"
                     Severity="{x:Bind local:MainWindow.ResolveOperatingStateSeverity(ViewModel.OperatingState), Mode=OneWay}"
                     Title="{x:Bind ViewModel.OperatingStateInfoBarTitle, Mode=OneWay}"
-                    Visibility="{x:Bind local:MainWindow.ToVisibility(ViewModel.ShowOperatingStateInfoBar), Mode=OneWay}">
+                    Visibility="{x:Bind ViewModel.ShowOperatingStateInfoBar, Mode=OneWay}">
                     <InfoBar.ActionButton>
                         <Button
                             AutomationProperties.HelpText="Acknowledges the recovered Z21 connection and re-enables operational controls"
                             AutomationProperties.Name="Release Fail-Safe"
                             Command="{x:Bind ViewModel.AcknowledgeOperatingStateCommand}"
                             Content="Release Fail-Safe"
-                            Visibility="{x:Bind local:MainWindow.ToVisibility(ViewModel.IsFailSafeActive), Mode=OneWay}" />
+                            Visibility="{x:Bind ViewModel.IsFailSafeActive, Mode=OneWay}" />
                     </InfoBar.ActionButton>
                 </InfoBar>
 
@@ -276,7 +277,7 @@
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,1,0,0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="120" />
+                <ColumnDefinition Width="*" MinWidth="110" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -328,6 +329,7 @@
                         Orientation="Horizontal"
                         Spacing="6">
                         <FontIcon
+                            x:Name="OperatingStateBadgeIcon"
                             VerticalAlignment="Center"
                             AutomationProperties.AccessibilityView="Raw"
                             FontSize="12"
@@ -353,7 +355,7 @@
                     Opacity="0.4"
                     Source="ms-appx:///Assets/FunctionSymbols/dark/32/track_power.png" />
                 <TextBlock
-                    MaxWidth="120"
+                    MaxWidth="150"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
@@ -396,7 +398,7 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="REST API:" />
                 <TextBlock
-                    MaxWidth="90"
+                    MaxWidth="100"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.SystemStatus.RestApiStatusText, Mode=OneWay}"
@@ -421,7 +423,7 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="Speech:" />
                 <DropDownButton
-                    MaxWidth="108"
+                    MaxWidth="112"
                     Padding="8,4"
                     VerticalAlignment="Center"
                     AutomationProperties.Name="Select speech provider"
@@ -453,7 +455,7 @@
                     Foreground="{ThemeResource AccentFillColorDefaultBrush}"
                     Glyph="{x:Bind ViewModel.SystemStatus.SpeechHealthIcon, Mode=OneWay}" />
                 <TextBlock
-                    MaxWidth="72"
+                    MaxWidth="104"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.SystemStatus.SpeechStatusDisplayText, Mode=OneWay}"
