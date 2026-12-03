@@ -276,4 +276,47 @@ internal static class TrainCardPaginatorTests
             }
         }
     }
+
+    [Test]
+    public static void Paginate_WithContinuationBannerHeight_ReservesBannerSpaceAndFailsIfContinuationFragmentExceedsCapacity()
+    {
+        var snapshot = CreateSnapshot(2);
+        // Usable height = 260 - 40 - 20 = 200; continuation usable height = 200 - 30 = 170.
+        var metrics = new TrainCardPageMetrics(420, 260, 40, 20, 11.0, ContinuationBannerHeight: 30);
+
+        var splitFragments = new List<TrainCardMeasuredFragment>
+        {
+            new(TrainCardFragmentScope.CardHeader, null, null, "Title", 0, 8, "Card Hdr", 60),
+            new(TrainCardFragmentScope.Position, 0, 1, "Summary", 0, 5, "Pos 1", 80)
+        };
+        for (var i = 0; i < 6; i++)
+        {
+            splitFragments.Add(new(TrainCardFragmentScope.Position, 1, 2, "Name", i * 10, 10, $"Pos2-Line-{i}", 50));
+        }
+
+        var splitResult = TrainCardPaginator.Paginate(snapshot, metrics, splitFragments);
+
+        // First fragment fits on normal page (180 <= 200), but second fragment needs a continuation page and is 180 > 170.
+        var impossibleContinuationFragments = new TrainCardMeasuredFragment[]
+        {
+            new(TrainCardFragmentScope.Position, 0, 1, "Line1", 0, 5, "Line1", 180),
+            new(TrainCardFragmentScope.Position, 0, 1, "Line2", 0, 5, "Line2", 180)
+        };
+        var failedResult = TrainCardPaginator.Paginate(snapshot, metrics, impossibleContinuationFragments);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(splitResult.IsSuccess, Is.True);
+            Assert.That(splitResult.Pages, Has.Count.GreaterThanOrEqualTo(3));
+            Assert.That(splitResult.Pages[1].ContinuationBannerText, Is.EqualTo("Position 2 (continued)"));
+            Assert.That(splitResult.Pages[1].UsableBodyHeight, Is.EqualTo(170));
+            Assert.That(splitResult.Pages[1].UsedBodyHeight, Is.LessThanOrEqualTo(170));
+            Assert.That(splitResult.Pages[1].UsedBodyHeight + metrics.ContinuationBannerHeight, Is.LessThanOrEqualTo(metrics.UsableBodyHeight));
+            Assert.That(splitResult.Pages.SelectMany(p => p.Fragments.Select(f => f.Fragment)), Is.EqualTo(splitFragments));
+
+            Assert.That(failedResult.IsSuccess, Is.False);
+            Assert.That(failedResult.Pages, Is.Empty);
+            Assert.That(failedResult.FailureReason, Does.Contain("continuation"));
+        }
+    }
 }

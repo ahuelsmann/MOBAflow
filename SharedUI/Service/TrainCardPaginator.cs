@@ -31,18 +31,28 @@ public sealed record TrainCardMeasuredFragment(
 /// <summary>
 /// Page geometry and reserved header/footer extents in device-independent pixels, plus scaled body font size in points.
 /// </summary>
+/// <param name="PrintableWidth">Imageable page width in DIPs.</param>
+/// <param name="PrintableHeight">Imageable page height in DIPs.</param>
+/// <param name="HeaderHeight">Reserved height for the bounded repeated page header.</param>
+/// <param name="FooterHeight">Reserved height for the page footer.</param>
+/// <param name="BodyFontSizePoints">Scaled body font size in typographic points (must be at least 11 pt).</param>
+/// <param name="ContinuationBannerHeight">Reserved height subtracted from body capacity on continuation pages that display a continuation banner.</param>
 public sealed record TrainCardPageMetrics(
     double PrintableWidth,
     double PrintableHeight,
     double HeaderHeight,
     double FooterHeight,
-    double BodyFontSizePoints)
+    double BodyFontSizePoints,
+    double ContinuationBannerHeight = 0.0)
 {
     /// <summary>Minimum allowed body text size in typographic points for A5 readability.</summary>
     public const double MinBodyFontSizePoints = 11.0;
 
     /// <summary>Gets usable vertical body height after reserving the bounded repeated header and page footer.</summary>
     public double UsableBodyHeight => PrintableHeight - HeaderHeight - FooterHeight;
+
+    /// <summary>Gets usable vertical body height on continuation pages after also reserving <see cref="ContinuationBannerHeight"/>.</summary>
+    public double ContinuationUsableBodyHeight => UsableBodyHeight - ContinuationBannerHeight;
 }
 
 /// <summary>
@@ -122,17 +132,21 @@ public static class TrainCardPaginator
         }
 
         var usableBodyHeight = metrics.UsableBodyHeight;
+        var continuationUsableHeight = metrics.ContinuationUsableBodyHeight;
         var blocks = GroupIntoBlocks(fragments);
         var rawPages = new List<RawPage>();
         var currentFragments = new List<TrainCardPlacedFragment>();
         var currentUsedHeight = 0.0;
         string? currentContinuationBanner = null;
 
+        double CurrentPageCapacity() =>
+            currentContinuationBanner is null ? usableBodyHeight : continuationUsableHeight;
+
         void FlushAndStartNewPage(string? nextBanner)
         {
             if (currentFragments.Count > 0)
             {
-                rawPages.Add(new RawPage(currentContinuationBanner, currentUsedHeight, [.. currentFragments]));
+                rawPages.Add(new RawPage(currentContinuationBanner, currentUsedHeight, CurrentPageCapacity(), [.. currentFragments]));
                 currentFragments.Clear();
                 currentUsedHeight = 0.0;
             }
@@ -148,11 +162,23 @@ public static class TrainCardPaginator
                 var onContinuationPage = false;
                 foreach (var (originalIndex, fragment) in block.Items)
                 {
-                    if (currentFragments.Count > 0 && currentUsedHeight + fragment.Height > usableBodyHeight)
+                    if (currentFragments.Count > 0 && currentUsedHeight + fragment.Height > CurrentPageCapacity())
                     {
                         var banner = placedAnyInHeader ? CardIdentityContinuationText : null;
                         FlushAndStartNewPage(banner);
                         onContinuationPage = placedAnyInHeader;
+                    }
+
+                    if (fragment.Height > CurrentPageCapacity())
+                    {
+                        return new TrainCardPaginationResult(
+                            IsSuccess: false,
+                            Snapshot: snapshot,
+                            Metrics: metrics,
+                            Pages: Array.Empty<TrainCardPrintPage>(),
+                            FailureReason: string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"Measured fragment at index {originalIndex} ('{fragment.Field}', height {fragment.Height:0.##}) exceeds continuation usable page height ({CurrentPageCapacity():0.##})."));
                     }
 
                     var label = onContinuationPage ? CardIdentityContinuationText : null;
@@ -174,7 +200,7 @@ public static class TrainCardPaginator
 
             if (blockHeight <= usableBodyHeight)
             {
-                if (currentFragments.Count > 0 && currentUsedHeight + blockHeight > usableBodyHeight)
+                if (currentFragments.Count > 0 && currentUsedHeight + blockHeight > CurrentPageCapacity())
                 {
                     FlushAndStartNewPage(nextBanner: null);
                 }
@@ -190,7 +216,7 @@ public static class TrainCardPaginator
 
             // Overheight single position: start on a fresh page if even its first line cannot fit in remaining space,
             // then split across pages at fragment boundaries with explicit same-position continuation labels.
-            if (currentFragments.Count > 0 && currentUsedHeight + block.Items[0].Fragment.Height > usableBodyHeight)
+            if (currentFragments.Count > 0 && currentUsedHeight + block.Items[0].Fragment.Height > CurrentPageCapacity())
             {
                 FlushAndStartNewPage(nextBanner: null);
             }
@@ -198,10 +224,22 @@ public static class TrainCardPaginator
             var splitContinuation = false;
             foreach (var (originalIndex, fragment) in block.Items)
             {
-                if (currentFragments.Count > 0 && currentUsedHeight + fragment.Height > usableBodyHeight)
+                if (currentFragments.Count > 0 && currentUsedHeight + fragment.Height > CurrentPageCapacity())
                 {
                     FlushAndStartNewPage(continuationLabel);
                     splitContinuation = true;
+                }
+
+                if (fragment.Height > CurrentPageCapacity())
+                {
+                    return new TrainCardPaginationResult(
+                        IsSuccess: false,
+                        Snapshot: snapshot,
+                        Metrics: metrics,
+                        Pages: Array.Empty<TrainCardPrintPage>(),
+                        FailureReason: string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Measured fragment at index {originalIndex} ('{fragment.Field}', height {fragment.Height:0.##}) exceeds continuation usable page height ({CurrentPageCapacity():0.##})."));
                 }
 
                 var label = splitContinuation ? continuationLabel : null;
@@ -212,7 +250,7 @@ public static class TrainCardPaginator
 
         if (currentFragments.Count > 0)
         {
-            rawPages.Add(new RawPage(currentContinuationBanner, currentUsedHeight, [.. currentFragments]));
+            rawPages.Add(new RawPage(currentContinuationBanner, currentUsedHeight, CurrentPageCapacity(), [.. currentFragments]));
         }
 
         var pageCount = rawPages.Count;
@@ -230,7 +268,7 @@ public static class TrainCardPaginator
                 HeaderReferenceText: headerReference,
                 ContinuationBannerText: raw.ContinuationBanner,
                 UsedBodyHeight: raw.UsedBodyHeight,
-                UsableBodyHeight: usableBodyHeight,
+                UsableBodyHeight: raw.UsableBodyHeight,
                 Fragments: Array.AsReadOnly(raw.Fragments));
         }
 
@@ -256,9 +294,10 @@ public static class TrainCardPaginator
         }
 
         if (!double.IsFinite(metrics.HeaderHeight) || metrics.HeaderHeight < 0
-            || !double.IsFinite(metrics.FooterHeight) || metrics.FooterHeight < 0)
+            || !double.IsFinite(metrics.FooterHeight) || metrics.FooterHeight < 0
+            || !double.IsFinite(metrics.ContinuationBannerHeight) || metrics.ContinuationBannerHeight < 0)
         {
-            return "Reserved page header and footer heights must be non-negative and finite.";
+            return "Reserved page header, continuation banner, and footer heights must be non-negative and finite.";
         }
 
         if (!double.IsFinite(metrics.BodyFontSizePoints)
@@ -273,6 +312,12 @@ public static class TrainCardPaginator
         if (!double.IsFinite(usableBodyHeight) || usableBodyHeight <= 0)
         {
             return "Imageable page area is too small after reserving the bounded header and footer.";
+        }
+
+        var continuationUsableHeight = metrics.ContinuationUsableBodyHeight;
+        if (!double.IsFinite(continuationUsableHeight) || continuationUsableHeight <= 0)
+        {
+            return "Imageable page area is too small after reserving the bounded header, continuation banner, and footer.";
         }
 
         if (fragments.Count == 0)
@@ -356,5 +401,6 @@ public static class TrainCardPaginator
     private sealed record RawPage(
         string? ContinuationBanner,
         double UsedBodyHeight,
+        double UsableBodyHeight,
         TrainCardPlacedFragment[] Fragments);
 }

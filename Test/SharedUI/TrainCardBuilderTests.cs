@@ -284,7 +284,7 @@ internal static class TrainCardBuilderTests
         {
             Assert.That(card.Positions[0].IsValid, Is.False);
             Assert.That(card.Positions[0].Diagnostics[0].Kind, Is.EqualTo(TrainCardDiagnosticKind.MissingReference));
-            Assert.That(card.Positions[0].DccAddressText, Is.EqualTo("DCC not configured"));
+            Assert.That(card.Positions[0].DccAddressText, Is.Null);
 
             Assert.That(card.Positions[1].IsValid, Is.False);
             Assert.That(card.Positions[1].Diagnostics[0].Kind, Is.EqualTo(TrainCardDiagnosticKind.MissingReference));
@@ -369,6 +369,7 @@ internal static class TrainCardBuilderTests
             // Slot 1: empty GUID.
             Assert.That(card.Positions[1].IsValid, Is.False);
             Assert.That(card.Positions[1].VehicleId, Is.EqualTo(Guid.Empty));
+            Assert.That(card.Positions[1].DccAddressText, Is.Null);
             Assert.That(card.Positions[1].Diagnostics[0].Kind, Is.EqualTo(TrainCardDiagnosticKind.InvalidReference));
             Assert.That(card.Positions[1].Diagnostics[0].Location.FieldPath, Is.EqualTo("vehicles[1].vehicleId"));
             Assert.That(card.Positions[1].Diagnostics[0].AssociatedRuleCode, Is.Null);
@@ -381,6 +382,7 @@ internal static class TrainCardBuilderTests
             // Slot 3: duplicate target IDs in Locomotives -> AmbiguousReference, never picks Dup A or Dup B.
             Assert.That(card.Positions[3].IsValid, Is.False);
             Assert.That(card.Positions[3].ConfiguredDccAddress, Is.Null);
+            Assert.That(card.Positions[3].DccAddressText, Is.Null);
             Assert.That(card.Positions[3].Diagnostics[0].Kind, Is.EqualTo(TrainCardDiagnosticKind.AmbiguousReference));
             Assert.That(card.Positions[3].Diagnostics[0].Location.FieldPath, Is.EqualTo("vehicles[3].vehicleId"));
 

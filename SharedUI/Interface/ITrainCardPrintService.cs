@@ -37,6 +37,7 @@ public sealed record TrainCardPrintResult(
 
 /// <summary>
 /// Prints an already materialized immutable <see cref="TrainCardSnapshot"/> without re-reading or mutating edited data.
+/// Implementations return terminal <see cref="TrainCardPrintStatus"/> results rather than throwing unexpected exceptions.
 /// </summary>
 public interface ITrainCardPrintService
 {

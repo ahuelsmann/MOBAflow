@@ -2,6 +2,7 @@
 namespace Moba.SharedUI.Desktop.ViewModel;
 
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -16,7 +17,7 @@ using Moba.SharedUI.ViewModel;
 public sealed partial class TrainCardViewModel : ObservableObject, IDisposable
 {
     private readonly ISolutionSession _session;
-    private readonly TrainCardBuilder _builder;
+    private readonly ITrainCardBuilder _builder;
     private readonly ITrainCardPrintService _printService;
     private readonly TimeProvider _timeProvider;
     private Action? _cancelActivePrint;
@@ -24,7 +25,7 @@ public sealed partial class TrainCardViewModel : ObservableObject, IDisposable
 
     public TrainCardViewModel(
         ISolutionSession session,
-        TrainCardBuilder builder,
+        ITrainCardBuilder builder,
         ITrainCardPrintService printService,
         TimeProvider timeProvider)
     {
@@ -141,33 +142,56 @@ public sealed partial class TrainCardViewModel : ObservableObject, IDisposable
         try
         {
             var result = await _printService.PrintAsync(card, linkedCts.Token).ConfigureAwait(true);
+            if (_disposed)
+            {
+                return;
+            }
+
             LastPrintStatus = result.Status;
             PrintStatusMessage = result.Message;
         }
         catch (OperationCanceledException)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             LastPrintStatus = TrainCardPrintStatus.Cancelled;
             PrintStatusMessage = "Print preparation was cancelled. The planned consist card remains open.";
         }
         catch (NotSupportedException ex)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             LastPrintStatus = TrainCardPrintStatus.Unsupported;
             PrintStatusMessage = ex.Message;
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException
+            or ExternalException
+            or UnauthorizedAccessException
+            or IOException
+            or ArgumentException
+            or TimeoutException)
         {
-            LastPrintStatus = TrainCardPrintStatus.Failed;
-            PrintStatusMessage = $"Print preparation failed: {ex.Message}";
-        }
-        catch (ExternalException ex)
-        {
+            if (_disposed)
+            {
+                return;
+            }
+
             LastPrintStatus = TrainCardPrintStatus.Failed;
             PrintStatusMessage = $"Print preparation failed: {ex.Message}";
         }
         finally
         {
             _cancelActivePrint = null;
-            IsPrinting = false;
+            if (!_disposed)
+            {
+                IsPrinting = false;
+            }
         }
     }
 
@@ -210,8 +234,21 @@ public sealed partial class TrainCardViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         _session.PropertyChanged -= OnSessionPropertyChanged;
-        _cancelActivePrint?.Invoke();
+        try
+        {
+            _cancelActivePrint?.Invoke();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Print CancellationTokenSource already completed and disposed concurrently.
+        }
+        catch (AggregateException)
+        {
+            // Best-effort cancellation on shutdown; disposal proceeds cleanly.
+        }
+
         _cancelActivePrint = null;
+        IsPrinting = false;
         LastPrintStatus = null;
         PrintStatusMessage = null;
         CurrentCard = null;

@@ -243,5 +243,73 @@ internal static class TrainCardViewModelTests
             Assert.That(receivedSnapshots.All(s => ReferenceEquals(s, openedCard)), Is.True);
             Assert.That(receivedSnapshots.All(s => s.CreatedAt == openedCard.CreatedAt), Is.True);
         }
+
+        // 5. Unexpected host exception (e.g. UnauthorizedAccessException) is caught and reported honestly.
+        printService
+            .Setup(p => p.PrintAsync(openedCard, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new UnauthorizedAccessException("Spooler denied"));
+        await vm.PrintCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.LastPrintStatus, Is.EqualTo(TrainCardPrintStatus.Failed));
+            Assert.That(vm.PrintStatusMessage, Does.Contain("Spooler denied"));
+            Assert.That(vm.CurrentCard, Is.SameAs(openedCard));
+        }
+    }
+
+    [Test]
+    public static async Task Dispose_CancelsInFlightPrint_AvoidsPostDisposeStatusUpdates_AndBlocksCommands()
+    {
+        var (session, _, _, trainVm) = CreateStrictSession();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelledObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var printService = new Mock<ITrainCardPrintService>(MockBehavior.Strict);
+        printService
+            .Setup(p => p.PrintAsync(It.IsAny<TrainCardSnapshot>(), It.IsAny<CancellationToken>()))
+            .Returns<TrainCardSnapshot, CancellationToken>(async (_, token) =>
+            {
+                started.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelledObserved.SetResult();
+                    throw;
+                }
+
+                return new TrainCardPrintResult(TrainCardPrintStatus.Cancelled, "Cancelled");
+            });
+
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 10, 17, 21, 0, 0, TimeSpan.FromHours(2)));
+        var vm = new TrainCardViewModel(session.Object, new TrainCardBuilder(), printService.Object, clock);
+        vm.OpenCommand.Execute(trainVm);
+
+        var printTask = vm.PrintCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var postDisposeChanges = new List<string?>();
+        vm.Dispose();
+        vm.PropertyChanged += (_, args) => postDisposeChanges.Add(args.PropertyName);
+
+        await cancelledObserved.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await printTask.ConfigureAwait(false);
+
+        // Session events after Dispose do not trigger notifications or re-enable commands.
+        session.Raise(s => s.PropertyChanged += null, new PropertyChangedEventArgs(nameof(ISolutionSession.SelectedProject)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(postDisposeChanges, Is.Empty);
+            Assert.That(vm.IsOpen, Is.False);
+            Assert.That(vm.IsPrinting, Is.False);
+            Assert.That(vm.LastPrintStatus, Is.Null);
+            Assert.That(vm.PrintStatusMessage, Is.Null);
+            Assert.That(vm.OpenCommand.CanExecute(trainVm), Is.False);
+            Assert.That(vm.PrintCommand.CanExecute(null), Is.False);
+            Assert.That(vm.CloseCommand.CanExecute(null), Is.False);
+        }
     }
 }

@@ -453,7 +453,6 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
         var kindLabel = FormatKindLabel(rawKind);
         var lowerKind = FormatLowerKind(rawKind);
         var fieldPath = string.Create(CultureInfo.InvariantCulture, $"vehicles[{index}].vehicleId");
-        var defaultDccText = rawKind == TrainVehicleKind.Locomotive ? DccNotConfiguredText : null;
 
         if (rawId == Guid.Empty)
         {
@@ -482,7 +481,7 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
                 IdentityText: $"{kindLabel} · ID {rawId:D}",
                 IsReversed: isReversed,
                 ConfiguredDccAddress: null,
-                DccAddressText: defaultDccText,
+                DccAddressText: null,
                 Diagnostics: Array.AsReadOnly([emptyIdDiagnostic]));
         }
 
@@ -554,7 +553,7 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
                 identityText,
                 isReversed,
                 null,
-                DccNotConfiguredText,
+                null,
                 Array.AsReadOnly([unreadable]));
         }
 
@@ -586,7 +585,7 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
                 identityText,
                 isReversed,
                 null,
-                DccNotConfiguredText,
+                null,
                 Array.AsReadOnly([missing]));
         }
 
@@ -610,7 +609,7 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
                 identityText,
                 isReversed,
                 null,
-                DccNotConfiguredText,
+                null,
                 Array.AsReadOnly([ambiguous]));
         }
 
@@ -782,7 +781,7 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
     }
 
     private static string CopyDisplayName(string? rawName, string unnamedFallback) =>
-        string.IsNullOrWhiteSpace(rawName) ? unnamedFallback : new string(rawName);
+        string.IsNullOrWhiteSpace(rawName) ? unnamedFallback : rawName;
 
     private static string FormatKindLabel(TrainVehicleKind kind) => kind switch
     {
