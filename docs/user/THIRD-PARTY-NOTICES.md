@@ -107,7 +107,7 @@ usage can be compared directly with those XML entries. Versions in this section 
 | `Microsoft.Extensions.Logging.Console` | `10.0.15` | `Test` | Console logging output. |
 | `Microsoft.Extensions.Options` | `10.0.15` | `Sound` | Typed configuration options. |
 | `Microsoft.Graphics.Win2D` | `1.4.0` | `MOBAflow` | Windows GPU-accelerated 2D rendering. |
-| `Microsoft.Maui.Controls` | `10.0.120` | `MOBAsmart` | Android MAUI UI framework. |
+| `Microsoft.Maui.Controls` | `10.0.130` | `MOBAsmart` | Android MAUI UI framework. |
 | `Microsoft.NET.Test.Sdk` | `18.12.0` | `MutationTest`, `MutationTest/Api`, `MutationTest/Backend`, `MutationTest/Common`, `MutationTest/Contracts`, `MutationTest/SharedUI`, `MutationTest/Speech.Base`, `MutationTest/TrackPlan.Renderer`, `Test` | Test execution host. |
 | `Microsoft.Windows.SDK.BuildTools` | `10.0.28000.2957` | `MOBAflow` | Windows SDK build tools under Microsoft's SDK license; development only. |
 | `Microsoft.Windows.SDK.BuildTools.MSIX` | `1.7.261119100` | `MOBAflow` | Windows packaging build tools under Microsoft's SDK license; development only. |
@@ -118,7 +118,7 @@ usage can be compared directly with those XML entries. Versions in this section 
 | `NUnit` | `5.0.0` | `MutationTest`, `MutationTest/Api`, `MutationTest/Backend`, `MutationTest/Common`, `MutationTest/Contracts`, `MutationTest/SharedUI`, `MutationTest/Speech.Base`, `MutationTest/TrackPlan.Renderer`, `Test` | Test framework. |
 | `NUnit.Analyzers` | `4.15.0` | `Test` | NUnit analyzer rules. |
 | `NUnit3TestAdapter` | `6.3.1` | `MutationTest`, `MutationTest/Api`, `MutationTest/Backend`, `MutationTest/Common`, `MutationTest/Contracts`, `MutationTest/SharedUI`, `MutationTest/Speech.Base`, `MutationTest/TrackPlan.Renderer`, `Test` | NUnit test discovery and execution. |
-| `Serilog` | `4.4.0` | `Common` | Structured logging. |
+| `Serilog` | `4.4.1` | `Common` | Structured logging. |
 | `Serilog.Enrichers.Environment` | `3.0.1` | `MOBAflow` | Environment log context. |
 | `Serilog.Enrichers.Process` | `3.0.0` | `MOBAflow` | Process log context. |
 | `Serilog.Enrichers.Thread` | `4.0.0` | `MOBAflow` | Thread log context. |
@@ -126,7 +126,7 @@ usage can be compared directly with those XML entries. Versions in this section 
 | `Serilog.Sinks.Async` | `2.1.0` | `MOBAflow` | Asynchronous logging. |
 | `Serilog.Sinks.Debug` | `3.0.0` | `MOBAflow` | Debug logging output. |
 | `Serilog.Sinks.File` | `7.0.0` | `MOBAflow` | File logging output. |
-| `SkiaSharp` | `4.157.0` | `MOBAdisplay`, `MOBAflow` | Display frame and image rendering. |
+| `SkiaSharp` | `4.158.0` | `MOBAdisplay`, `MOBAflow` | Display frame and image rendering. |
 | `System.Drawing.Common` | `10.0.15` | `MOBAdisplay` | Image conversion utilities. |
 | `System.Formats.Nrbf` | `10.0.15` | `MOBAsmart` | Android AOT dependency of the existing sound graph. |
 | `System.Speech` | `10.0.15` | `Speech.SystemSpeech` | Windows text-to-speech. |
@@ -142,7 +142,7 @@ Native assets are tracked separately because their redistribution and platform b
 
 | Component | Version source | License | Distribution context |
 | --- | --- | --- | --- |
-| SkiaSharp native binaries | `SkiaSharp 4.157.0` in `Directory.Packages.props` | MIT | Native graphics binaries used by MOBAdisplay frame and image rendering. |
+| SkiaSharp native binaries | `SkiaSharp 4.158.0` in `Directory.Packages.props` | MIT | Native graphics binaries used by MOBAdisplay frame and image rendering. |
 | Windows App SDK runtime | `Microsoft.WindowsAppSDK 2.7.0` in `Directory.Packages.props` | MIT | Windows desktop runtime and deployment components. |
 | Win2D native components | `Microsoft.Graphics.Win2D 1.4.0` in `Directory.Packages.props` | MIT | GPU-accelerated Windows 2D rendering. |
 | AndroidX Startup runtime | `Xamarin.AndroidX.Startup.StartupRuntime 1.2.0.8` in `Directory.Packages.props` | Apache-2.0 | Android initialization runtime distributed with MOBAsmart. |
