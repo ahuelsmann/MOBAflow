@@ -30,6 +30,7 @@ solution, fleet photos, signal-box data and live desktop runtime state.
 ## Developer documentation
 
 - [Architecture](../developer/ARCHITECTURE.md)
+- [ADR-0001: Modularization and component boundaries](../developer/adr/ADR-0001-modularization-and-component-boundaries.md)
 - [Project reference](../developer/PROJECT-REFERENCE.md)
 - [MOBAflow track plan system](MOBATPS.md)
 - [MOBAsmart technical notes](MOBASMART-WIKI.md)
