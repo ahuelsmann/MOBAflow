@@ -21,6 +21,7 @@
   <ItemGroup>
     <Compile Include="../../Test/Speech/AudioCacheTests.cs" Link="Speech/AudioCacheTests.cs" />
     <Compile Include="../../Test/Speech/CachedSpeechOutputTests.cs" Link="Speech/CachedSpeechOutputTests.cs" />
+    <Compile Include="../../Test/Speech/SpeechFallbackTests.cs" Link="Speech/SpeechFallbackTests.cs" />
     <Compile Include="../../Test/Speech/SpeechOutputTests.cs" Link="Speech/SpeechOutputTests.cs" />
     <Compile Include="../../Test/Speech/WaveAudioTests.cs" Link="Speech/WaveAudioTests.cs" />
     <Compile Include="../../Test/Speech/TestSpeechCache.cs" Link="Speech/TestSpeechCache.cs" />

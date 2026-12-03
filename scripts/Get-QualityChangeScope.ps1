@@ -90,7 +90,7 @@ $mutationLaneInputPatterns = [ordered] @{
         '^MutationTest/stryker-api-config\.json$'
     ) + $commonClosurePatterns
     MutationSpeechBase = $backendClosurePatterns + @(
-        '^Test/Speech/(AudioCacheTests|CachedSpeechOutputTests|SpeechOutputTests|WaveAudioTests|TestSpeechCache)\.cs$',
+        '^Test/Speech/(AudioCacheTests|CachedSpeechOutputTests|SpeechFallbackTests|SpeechOutputTests|WaveAudioTests|TestSpeechCache)\.cs$',
         '^Test/MOBAdisplay/ManualTimeProvider\.cs$',
         '^MutationTest/Speech\.Base/',
         '^MutationTest/stryker-speech-base-config\.json$'
@@ -159,6 +159,7 @@ $knownDotNetPatterns = @(
     '^Contracts/',
     '^Backend/',
     '^SharedUI/',
+    '^Speech\.Azure/',
     '^Speech\.Base/',
     '^Speech\.Piper/',
     '^Speech\.SystemSpeech/',

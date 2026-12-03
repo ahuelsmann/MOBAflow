@@ -31,9 +31,11 @@ using SharedUI.Desktop.Shell;
 using SharedUI.TrainControl;
 using SharedUI.Desktop.ViewModel;
 using Sound;
+using Speech.Azure;
 using Speech.Base;
 using Speech.Piper;
 using Speech.SystemSpeech;
+using System.Net.Http;
 using TrackLibrary.Base;
 using TrackLibrary.PikoA;
 using TrackPlan.Editor;
@@ -86,18 +88,32 @@ public static class MobaWinUiServiceCollectionExtensions
         return services;
     }
 
+    private static readonly HttpClient AzureSpeechHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(20)
+    };
+
     /// <summary>
-    /// Registers local synthesis providers, the shared speech output and the sound-effect player.
+    /// Registers local and cloud synthesis providers, the shared speech output and the sound-effect player.
     /// </summary>
     public static IServiceCollection AddMobaWinUiSpeechServices(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.AddSingleton<ISpeechCredentialStore>(_ => new WindowsSpeechCredentialStore());
         services.AddSingleton<IPiperProcessRunner, PiperProcessRunner>();
         services.AddSingleton<ISpeechProvider, PiperSpeechProvider>();
         services.AddSingleton<ISpeechProvider>(sp => new SystemSpeechProvider(
             sp.GetRequiredService<AppSettings>(),
             SystemSpeechProvider.ReadWindowsDefaultVoice));
+        services.AddSingleton<ISpeechProvider>(sp => new AzureSpeechProvider(
+            sp.GetRequiredService<AppSettings>(),
+            sp.GetRequiredService<ISpeechCredentialStore>(),
+            AzureSpeechHttpClient,
+            sp.GetRequiredService<ILogger<AzureSpeechProvider>>()));
         services.AddSingleton<IWavePlayer>(sp => new CancellableWavePlayer(
             CancellableWavePlayer.CreateNativeSession,
             sp.GetRequiredService<TimeProvider>()));
@@ -109,7 +125,13 @@ public static class MobaWinUiServiceCollectionExtensions
                 () => settings.Speech.CacheSizeLimitMegabytes * 1024L * 1024,
                 sp.GetRequiredService<TimeProvider>());
         });
-        services.AddSingleton<SpeechOutput>();
+        services.AddSingleton(sp => new SpeechOutput(
+            sp.GetRequiredService<AppSettings>(),
+            sp.GetServices<ISpeechProvider>(),
+            sp.GetRequiredService<IWavePlayer>(),
+            sp.GetRequiredService<ILogger<SpeechOutput>>(),
+            sp.GetRequiredService<IAudioCache>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ISpeechOutput>(sp => sp.GetRequiredService<SpeechOutput>());
         // Workflow actions play sound effects next to announcements; both outputs belong to the action context.
         services.AddSingleton<ISoundPlayer, WindowsSoundPlayer>();

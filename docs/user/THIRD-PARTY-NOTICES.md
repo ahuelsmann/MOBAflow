@@ -103,7 +103,7 @@ usage can be compared directly with those XML entries. Versions in this section 
 | `Microsoft.Extensions.DependencyInjection.Abstractions` | `10.0.15` | `Backend` | Dependency injection contracts. |
 | `Microsoft.Extensions.Http` | `10.0.15` | `MOBAsmart` | HTTP client registration. |
 | `Microsoft.Extensions.Logging` | `10.0.15` | `MutationTest/Backend`, `MutationTest/Common`, `MutationTest/SharedUI`, `MutationTest/Speech.Base`, `Test` | Logging services. |
-| `Microsoft.Extensions.Logging.Abstractions` | `10.0.15` | `Backend`, `Common`, `SharedUI`, `Sound`, `Speech.Base`, `Speech.Piper` | Logging contracts. |
+| `Microsoft.Extensions.Logging.Abstractions` | `10.0.15` | `Backend`, `Common`, `SharedUI`, `Sound`, `Speech.Azure`, `Speech.Base`, `Speech.Piper` | Logging contracts. |
 | `Microsoft.Extensions.Logging.Console` | `10.0.15` | `Test` | Console logging output. |
 | `Microsoft.Extensions.Options` | `10.0.15` | `Sound` | Typed configuration options. |
 | `Microsoft.Graphics.Win2D` | `1.4.0` | `MOBAflow` | Windows GPU-accelerated 2D rendering. |

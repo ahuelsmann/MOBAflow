@@ -333,7 +333,7 @@ internal sealed class SpeechOutputTests
         public string DisplayName => id;
         public string OptionsFingerprint { get; set; } = "default";
         PreparedSpeechSynthesis ISpeechProvider.PrepareSynthesis(SpeechRequest request) => new(OptionsFingerprint, token => SynthesizeAsync(request, token));
-        public bool IsLocal => true;
+        public bool IsLocal { get; init; } = true;
         public List<SpeechRequest> Requests { get; } = [];
         public SpeechCapabilities Capabilities { get; init; } = new([], true, true);
         public Func<CancellationToken, Task<SpeechCapabilities>>? CapabilityCheck { get; init; }
