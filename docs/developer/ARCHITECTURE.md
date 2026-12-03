@@ -1152,6 +1152,13 @@ slim snapshot profile, and observability endpoints.
 
 ---
 
+## Architecture Decision Records
+
+- [ADR-0001: Modularization and Swappable Component Boundaries](adr/ADR-0001-modularization-and-component-boundaries.md) — four-tier modularization decision record (`*.Base` contract projects vs neutral role interfaces vs internal seams), explicit DI and `Null*` registration rules, exclusion of dynamic assembly plugins, candidate evaluation, and roadmap for [#141](https://github.com/ahuelsmann/MOBAflow/issues/141), [#142](https://github.com/ahuelsmann/MOBAflow/issues/142), [#140](https://github.com/ahuelsmann/MOBAflow/issues/140), [#136](https://github.com/ahuelsmann/MOBAflow/issues/136), and [#137](https://github.com/ahuelsmann/MOBAflow/issues/137).
+- [Z21 Broadcast vs. MOBAflow Sync](Z21-MOBAFLOW-SYNC.md) — decision record keeping `MOBApi` solution/snapshot/command sync alongside direct Z21 UDP broadcasts.
+
+---
+
 ## 🚀 Future Extensibility
 
 The architecture supports:
