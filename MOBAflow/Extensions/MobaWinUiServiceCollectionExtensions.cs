@@ -90,10 +90,12 @@ public static class MobaWinUiServiceCollectionExtensions
 
     private static readonly HttpClient AzureSpeechHttpClient = new(new SocketsHttpHandler
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(3),
+        AllowAutoRedirect = false
     })
     {
-        Timeout = TimeSpan.FromSeconds(20)
+        Timeout = TimeSpan.FromSeconds(8)
     };
 
     /// <summary>

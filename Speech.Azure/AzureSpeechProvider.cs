@@ -27,6 +27,7 @@ public sealed partial class AzureSpeechProvider(
     /// <summary>Default English neural voice when an English language tag is requested.</summary>
     public const string DefaultEnglishVoice = "en-US-JennyNeural";
     private const int MaximumRegionLength = 64;
+    private const int MaximumAudioBytes = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<SpeechVoice> BuiltInVoices =
     [
         new("de-DE-KatjaNeural", "de-DE"),
@@ -168,7 +169,19 @@ public sealed partial class AzureSpeechProvider(
                 return MapFailureStatus(response.StatusCode);
             }
 
-            var audio = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            if (response.Content.Headers.ContentLength > MaximumAudioBytes)
+            {
+                InvalidWaveReceived(_logger, region);
+                return SpeechResult.Failure(SpeechFailureKind.Failed, "Azure speech audio exceeded the maximum supported size.");
+            }
+
+            using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var audio = await ReadBoundedBytesAsync(responseStream, cancellationToken).ConfigureAwait(false);
+            if (audio is null)
+            {
+                InvalidWaveReceived(_logger, region);
+                return SpeechResult.Failure(SpeechFailureKind.Failed, "Azure speech audio exceeded the maximum supported size.");
+            }
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
@@ -286,10 +299,33 @@ public sealed partial class AzureSpeechProvider(
         return true;
     }
 
+    private static async Task<byte[]?> ReadBoundedBytesAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return buffer.ToArray();
+            }
+
+            total += read;
+            if (total > MaximumAudioBytes)
+            {
+                return null;
+            }
+
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     private static SpeechResult MapFailureStatus(HttpStatusCode statusCode) => statusCode switch
     {
         HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
-            SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech authentication failed. Check region and key."),
+            SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech authentication failed. Check region and key.", isTransient: false),
         HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError =>
             SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech service is temporarily unavailable."),
         _ => SpeechResult.Failure(SpeechFailureKind.Failed, "Azure speech rejected the synthesis request.")

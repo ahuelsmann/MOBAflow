@@ -48,6 +48,7 @@ files for the actual direct references, including conditional entries.
 | `Common` | `Moba.Common` | `Contracts`, `Domain` |
 | `Sound` | `Moba.Sound` | `Common` |
 | `Speech.Base` | `Moba.Speech.Base` | `Common` |
+| `Speech.Azure` | `Moba.Speech.Azure` | `Speech.Base` |
 | `Speech.Piper` | `Moba.Speech.Piper` | `Speech.Base` |
 | `Speech.SystemSpeech` | `Moba.Speech.SystemSpeech` | `Speech.Base` |
 | `Backend` | `Moba.Backend` | `Common`, `Domain`, `Sound`, `Speech.Base` |
@@ -58,7 +59,7 @@ files for the actual direct references, including conditional entries.
 | `MOBApi` | `Moba.MOBApi` | `Common`, `Contracts` |
 | `MOBAdemo` | `Moba.Demo` | none |
 | `SharedUI` | `Moba.SharedUI` | `Backend`, `Common`, `MOBAdisplay`, `TrackPlan.Renderer`, `TrackPlan.Editor` |
-| `MOBAflow` (WinUI host) | `Moba.MOBAflow` | `Backend`, `Common`, `MOBApi`, `SharedUI`, `TrackLibrary.Base`, `TrackPlan.Renderer`, `TrackLibrary.PikoA`, `TrackPlan.Editor`, `MOBAdisplay`, `Speech.Piper`, `Speech.SystemSpeech` |
+| `MOBAflow` (WinUI host) | `Moba.MOBAflow` | `Backend`, `Common`, `MOBApi`, `SharedUI`, `TrackLibrary.Base`, `TrackPlan.Renderer`, `TrackLibrary.PikoA`, `TrackPlan.Editor`, `MOBAdisplay`, `Speech.Azure`, `Speech.Piper`, `Speech.SystemSpeech` |
 | `MOBAsmart` (MAUI host) | `Moba.MOBAsmart` | `SharedUI`, `Common`, `Sound`, `Speech.Base` |
 
 `MOBAdemo` only serves the static MOBAdemo web showcase: the files of its web root (precompressed `.br`/`.gz`
@@ -70,7 +71,7 @@ It references no other project and is not part of the runtime, MOBApi or app gra
 Further rules:
 
 - Only `MOBAflow` uses WinUI and only `MOBAsmart` uses MAUI. Every other
-  project stays free of UI framework types. `Speech.Piper` and `Speech.SystemSpeech` target Windows
+  project stays free of UI framework types. `Speech.Azure`, `Speech.Piper` and `Speech.SystemSpeech` target Windows
   for synthesis; `Speech.Base` remains platform-neutral and is the only speech project referenced by MOBAsmart.
 - Project references point to projects in `Moba.slnx`. The rules also apply
   to `Directory.Build.props`, `Directory.Build.targets` and imported build files.
@@ -1149,6 +1150,13 @@ MOBAsmart and MOBAflow coordinate through MOBApi (solution catalog, RuntimeHub s
 remote commands). Z21 LAN broadcasts do not replace this layer because they carry DCC-level
 state only. See [Z21-MOBAFLOW-SYNC.md](Z21-MOBAFLOW-SYNC.md) for the full decision record,
 slim snapshot profile, and observability endpoints.
+
+---
+
+## Architecture Decision Records
+
+- [ADR-0001: Modularization and Swappable Component Boundaries](adr/ADR-0001-modularization-and-component-boundaries.md) — four-tier modularization decision record (`*.Base` contract projects vs neutral role interfaces vs internal seams), explicit DI and `Null*` registration rules, exclusion of dynamic assembly plugins, candidate evaluation, and roadmap for [#141](https://github.com/ahuelsmann/MOBAflow/issues/141), [#142](https://github.com/ahuelsmann/MOBAflow/issues/142), [#140](https://github.com/ahuelsmann/MOBAflow/issues/140), [#136](https://github.com/ahuelsmann/MOBAflow/issues/136), and [#137](https://github.com/ahuelsmann/MOBAflow/issues/137).
+- [Z21 Broadcast vs. MOBAflow Sync](Z21-MOBAFLOW-SYNC.md) — decision record keeping `MOBApi` solution/snapshot/command sync alongside direct Z21 UDP broadcasts.
 
 ---
 
