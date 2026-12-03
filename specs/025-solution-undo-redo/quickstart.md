@@ -26,7 +26,7 @@ dotnet test Test/Test.csproj -p:TargetFrameworks=net10.0 -f net10.0
 Expected:
 - `SolutionArchitectureTests` confirms `SharedUI/Interface` and `SharedUI/Service` remain platform-neutral (`net10.0`, zero WinUI/MAUI types, zero third-party history NuGet packages).
 - `SolutionHistoryServiceTests` & `SolutionSessionHistoryTests` verify `100`-step eviction, `WeakReference` GC cleanup, coalescing, rollback on uncommitted scopes, skip-with-message on missing targets, zero Z21 hardware commands, and unchanged `FileInPortCounterStore` counts.
-- `MultiPageUndoRedoAcceptanceTests` verifies cross-page Undo/Redo across `Locomotives`, `Journeys`, `EventManager`, `Workflows`, `SignalBox`, `Matrix`, `Timetable`, and `TrackPlan` through one shared `ISolutionHistoryService`.
+- `MultiPageUndoRedoAcceptanceTests` (portable `net10.0`) verifies cross-page Undo/Redo across `Locomotives`, `Journeys`, `EventManager`, `Workflows`, `SignalBox`, `Timetable`, and `TrackPlan` through one shared `ISolutionHistoryService`; `MatrixPageViewModel` / `View5x5` history tests run under the Windows target (`net10.0-windows10.0.22621.0`).
 
 ## 3. Windows & Android Compile Checks + Quality Gates
 
