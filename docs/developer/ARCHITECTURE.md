@@ -463,6 +463,19 @@ runtime services.
   MainWindowViewModel dependencies. The superseded Train partial is removed; the shell retains
   its Z21 status and journey snapshot projection (the counter projection moved in slice 5a).
 
+**Train consist card (`#321`):**
+
+- `TrainCardBuilder` (`SharedUI/Service/`) and `TrainCardPaginator` (`SharedUI/Service/`) stay pure and
+  platform-neutral, copying edited `Solution` / `Project` / `Train` data into immutable `TrainCardSnapshot`
+  records and paginating measured fragments without WinUI types, I/O, or runtime dependencies.
+- `TrainCardViewModel` (`SharedUI/Desktop/ViewModel/`) reads `ISolutionSession` and captures one
+  `TimeProvider` timestamp on open, without invoking `TrainsPageViewModel` editor mutations, Solution saves,
+  runtime owners, or operator commands.
+- `ITrainCardPrintService` (`SharedUI/Interface/`) decouples the ViewModel from the Windows-only
+  `TrainCardPrintService` (`MOBAflow/Service/`, `Transient`), `TrainCardDialog` (`MOBAflow/View/`), and
+  `MobaWinUiServiceCollectionExtensions` DI registrations (`TrainCardBuilder` singleton, `ITrainCardPrintService`
+  and `TrainCardViewModel` transient).
+
 **Station and platform presentation (RF-24 slice 3a):**
 
 - The host owns one StationsPageViewModel for StationsPage, reading ISolutionSession directly.
