@@ -148,6 +148,11 @@ internal static partial class AzureSpeechProviderTests
         var invalidWaveProvider = new AzureSpeechProvider(settings, store, invalidWaveClient, NullLogger<AzureSpeechProvider>.Instance);
         var invalidWaveResult = await invalidWaveProvider.SynthesizeAsync(new SpeechRequest("Test", "", "", 0, 90)).ConfigureAwait(false);
 
+        using var timeoutHandler = new FakeHttpMessageHandler((_, _) => throw new TaskCanceledException("HTTP timeout"));
+        using var timeoutClient = new HttpClient(timeoutHandler);
+        var timeoutProvider = new AzureSpeechProvider(settings, store, timeoutClient, NullLogger<AzureSpeechProvider>.Instance);
+        var timeoutResult = await timeoutProvider.SynthesizeAsync(new SpeechRequest("Test", "", "", 0, 90)).ConfigureAwait(false);
+
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync().ConfigureAwait(false);
         await Assert.CatchAsync<OperationCanceledException>(() =>
@@ -156,10 +161,14 @@ internal static partial class AzureSpeechProviderTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(statusResult.FailureKind, Is.EqualTo(expectedKind));
+            Assert.That(statusResult.IsTransientFailure, Is.EqualTo(expectedKind == SpeechFailureKind.Unavailable && statusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)));
             Assert.That(statusResult.Reason, Does.Not.Contain("upstream internal detail"));
             Assert.That(networkResult.FailureKind, Is.EqualTo(SpeechFailureKind.Unavailable));
+            Assert.That(networkResult.IsTransientFailure, Is.True);
             Assert.That(networkResult.Reason, Does.Not.Contain("socket detail"));
             Assert.That(invalidWaveResult.FailureKind, Is.EqualTo(SpeechFailureKind.Unavailable));
+            Assert.That(timeoutResult.FailureKind, Is.EqualTo(SpeechFailureKind.Unavailable));
+            Assert.That(timeoutResult.IsTransientFailure, Is.True);
         }
     }
 

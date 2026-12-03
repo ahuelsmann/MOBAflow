@@ -48,6 +48,7 @@ files for the actual direct references, including conditional entries.
 | `Common` | `Moba.Common` | `Contracts`, `Domain` |
 | `Sound` | `Moba.Sound` | `Common` |
 | `Speech.Base` | `Moba.Speech.Base` | `Common` |
+| `Speech.Azure` | `Moba.Speech.Azure` | `Speech.Base` |
 | `Speech.Piper` | `Moba.Speech.Piper` | `Speech.Base` |
 | `Speech.SystemSpeech` | `Moba.Speech.SystemSpeech` | `Speech.Base` |
 | `Backend` | `Moba.Backend` | `Common`, `Domain`, `Sound`, `Speech.Base` |
@@ -58,7 +59,7 @@ files for the actual direct references, including conditional entries.
 | `MOBApi` | `Moba.MOBApi` | `Common`, `Contracts` |
 | `MOBAdemo` | `Moba.Demo` | none |
 | `SharedUI` | `Moba.SharedUI` | `Backend`, `Common`, `MOBAdisplay`, `TrackPlan.Renderer`, `TrackPlan.Editor` |
-| `MOBAflow` (WinUI host) | `Moba.MOBAflow` | `Backend`, `Common`, `MOBApi`, `SharedUI`, `TrackLibrary.Base`, `TrackPlan.Renderer`, `TrackLibrary.PikoA`, `TrackPlan.Editor`, `MOBAdisplay`, `Speech.Piper`, `Speech.SystemSpeech` |
+| `MOBAflow` (WinUI host) | `Moba.MOBAflow` | `Backend`, `Common`, `MOBApi`, `SharedUI`, `TrackLibrary.Base`, `TrackPlan.Renderer`, `TrackLibrary.PikoA`, `TrackPlan.Editor`, `MOBAdisplay`, `Speech.Azure`, `Speech.Piper`, `Speech.SystemSpeech` |
 | `MOBAsmart` (MAUI host) | `Moba.MOBAsmart` | `SharedUI`, `Common`, `Sound`, `Speech.Base` |
 
 `MOBAdemo` only serves the static MOBAdemo web showcase: the files of its web root (precompressed `.br`/`.gz`
@@ -70,7 +71,7 @@ It references no other project and is not part of the runtime, MOBApi or app gra
 Further rules:
 
 - Only `MOBAflow` uses WinUI and only `MOBAsmart` uses MAUI. Every other
-  project stays free of UI framework types. `Speech.Piper` and `Speech.SystemSpeech` target Windows
+  project stays free of UI framework types. `Speech.Azure`, `Speech.Piper` and `Speech.SystemSpeech` target Windows
   for synthesis; `Speech.Base` remains platform-neutral and is the only speech project referenced by MOBAsmart.
 - Project references point to projects in `Moba.slnx`. The rules also apply
   to `Directory.Build.props`, `Directory.Build.targets` and imported build files.

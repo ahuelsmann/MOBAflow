@@ -198,13 +198,26 @@ public sealed partial class SpeechOutput : ISpeechOutput, IAsyncDisposable
             FallbackUsed(_logger, failedProvider.Id, candidate.Id, failure.Reason);
             RecordDiagnostic(SpeechDiagnosticKind.FallbackUsed, failedProvider.Id, candidate.Id,
                 $"Speech provider '{failedProvider.DisplayName}' was unavailable ({failure.Reason}); spoke with '{candidate.DisplayName}'.");
-            _pendingQueue.Enqueue(key, generation, prepared);
+            EnqueueDeferredIfEligible(failedProvider, key, generation, prepared, failure);
             return fallbackResult;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        _pendingQueue.Enqueue(key, generation, prepared);
+        EnqueueDeferredIfEligible(failedProvider, key, generation, prepared, failure);
         return ReportSkipped(failedProvider.Id, failure);
+    }
+
+    private void EnqueueDeferredIfEligible(
+        ISpeechProvider failedProvider,
+        string key,
+        long generation,
+        PreparedSpeechSynthesis prepared,
+        SpeechResult failure)
+    {
+        if (!failedProvider.IsLocal && failure.FailureKind == SpeechFailureKind.Unavailable && failure.IsTransientFailure)
+        {
+            _pendingQueue.Enqueue(key, generation, prepared);
+        }
     }
 
     private IEnumerable<ISpeechProvider> GetFallbackCandidates(string failedProviderId)

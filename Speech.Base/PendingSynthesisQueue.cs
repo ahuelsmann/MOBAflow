@@ -14,12 +14,16 @@ internal sealed class PendingSynthesisQueue(
     CancellationToken shutdownToken,
     Action? onCacheUnavailable = null)
 {
+    private const int MaximumPendingEntries = 64;
+    private const int MaximumRetryAttempts = 10;
     private static readonly TimeSpan InitialBackoff = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaximumBackoff = TimeSpan.FromSeconds(60);
     private readonly IAudioCache _cache = cache ?? throw new ArgumentNullException(nameof(cache));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     private readonly Lock _gate = new();
     private readonly Dictionary<string, PendingEntry> _entries = new(StringComparer.Ordinal);
+    private long _nextSequence;
+    private bool _workerRunning;
     private Task _worker = Task.CompletedTask;
 
     /// <summary>Number of unique cache keys currently awaiting deferred synthesis.</summary>
@@ -41,9 +45,15 @@ internal sealed class PendingSynthesisQueue(
         {
             if (shutdownToken.IsCancellationRequested) return;
             if (_entries.TryGetValue(key, out var existing) && existing.Generation > generation) return;
-            _entries[key] = new PendingEntry(key, generation, prepared);
-            if (_worker.IsCompleted)
+            if (existing is null && _entries.Count >= MaximumPendingEntries)
             {
+                var oldest = _entries.Values.OrderBy(entry => entry.Sequence).First();
+                _entries.Remove(oldest.Key);
+            }
+            _entries[key] = new PendingEntry(key, generation, prepared, ++_nextSequence);
+            if (!_workerRunning)
+            {
+                _workerRunning = true;
                 var run = Task.Run(ProcessAsync, CancellationToken.None);
                 _worker = run.ContinueWith(static completed => { _ = completed.Exception; }, CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -72,20 +82,44 @@ internal sealed class PendingSynthesisQueue(
     private async Task ProcessAsync()
     {
         var backoff = InitialBackoff;
+        var exitedCleanly = false;
         try
         {
             while (!shutdownToken.IsCancellationRequested)
             {
                 await Task.Delay(backoff, _timeProvider, shutdownToken).ConfigureAwait(false);
                 var snapshot = GetSnapshot();
-                if (snapshot.Length == 0) return;
+                if (snapshot.Length == 0)
+                {
+                    lock (_gate)
+                    {
+                        if (_entries.Count == 0)
+                        {
+                            _workerRunning = false;
+                            exitedCleanly = true;
+                            return;
+                        }
+                    }
+                    continue;
+                }
                 var anyTransientFailure = false;
                 var anySucceeded = false;
                 foreach (var entry in snapshot)
                 {
                     shutdownToken.ThrowIfCancellationRequested();
                     var outcome = await TrySynthesizeEntryAsync(entry).ConfigureAwait(false);
-                    if (outcome == EntryOutcome.Retry) anyTransientFailure = true;
+                    if (outcome == EntryOutcome.Retry)
+                    {
+                        entry.Attempts++;
+                        if (entry.Attempts >= MaximumRetryAttempts)
+                        {
+                            RemoveIfUnchanged(entry);
+                        }
+                        else
+                        {
+                            anyTransientFailure = true;
+                        }
+                    }
                     else
                     {
                         RemoveIfUnchanged(entry);
@@ -94,7 +128,12 @@ internal sealed class PendingSynthesisQueue(
                 }
                 lock (_gate)
                 {
-                    if (_entries.Count == 0) return;
+                    if (_entries.Count == 0)
+                    {
+                        _workerRunning = false;
+                        exitedCleanly = true;
+                        return;
+                    }
                 }
                 backoff = anySucceeded || !anyTransientFailure
                     ? InitialBackoff
@@ -104,6 +143,13 @@ internal sealed class PendingSynthesisQueue(
         catch (OperationCanceledException) when (shutdownToken.IsCancellationRequested)
         {
             // Shutdown stops background retries cleanly and discards session-only pending entries.
+        }
+        finally
+        {
+            if (!exitedCleanly)
+            {
+                lock (_gate) { _workerRunning = false; }
+            }
         }
     }
 
@@ -163,7 +209,9 @@ internal sealed class PendingSynthesisQueue(
             return EntryOutcome.Completed;
         }
 
-        return result.FailureKind == SpeechFailureKind.InvalidRequest ? EntryOutcome.Drop : EntryOutcome.Retry;
+        return result.FailureKind == SpeechFailureKind.Unavailable && result.IsTransientFailure
+            ? EntryOutcome.Retry
+            : EntryOutcome.Drop;
     }
 
     private enum EntryOutcome
@@ -173,5 +221,12 @@ internal sealed class PendingSynthesisQueue(
         Retry
     }
 
-    private sealed record PendingEntry(string Key, long Generation, PreparedSpeechSynthesis Prepared);
+    private sealed class PendingEntry(string key, long generation, PreparedSpeechSynthesis prepared, long sequence)
+    {
+        public string Key { get; } = key;
+        public long Generation { get; } = generation;
+        public PreparedSpeechSynthesis Prepared { get; } = prepared;
+        public long Sequence { get; } = sequence;
+        public int Attempts { get; set; }
+    }
 }

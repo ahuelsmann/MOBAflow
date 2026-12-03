@@ -88,7 +88,7 @@ internal static class SpeechFallbackTests
                 // +5s is not enough for the doubled 10s backoff; +10s triggers synthesis into cache without playback.
                 cloudAvailable = true;
                 clock.Advance(TimeSpan.FromSeconds(5));
-                Assert.That(azure.Requests, Has.Count.EqualTo(2));
+                Assert.That(GetRequestCount(azure), Is.EqualTo(2));
                 clock.Advance(TimeSpan.FromSeconds(5));
                 await cloudSynthesized.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 await WaitUntilAsync(() => output.PendingSynthesisCount == 0).ConfigureAwait(false);
@@ -147,6 +147,7 @@ internal static class SpeechFallbackTests
             Assert.That(piper.Requests, Has.Count.EqualTo(1));
             Assert.That(system.Requests, Has.Count.EqualTo(1));
             Assert.That(player.PlayCount, Is.EqualTo(1));
+            Assert.That(output.PendingSynthesisCount, Is.Zero);
             Assert.That(output.LastDiagnostic?.Kind, Is.EqualTo(SpeechDiagnosticKind.FallbackUsed));
             Assert.That(output.LastDiagnostic?.FallbackProviderId, Is.EqualTo("system-speech"));
         }
@@ -229,10 +230,10 @@ internal static class SpeechFallbackTests
             cloudOnline = true;
             await WaitForTimerAsync(clock).ConfigureAwait(false);
             clock.Advance(TimeSpan.FromSeconds(5));
-            await Task.Delay(30).ConfigureAwait(false);
+            await WaitUntilAsync(() => clock.ScheduledTimerCount == 0).ConfigureAwait(false);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(azure.Requests, Has.Count.EqualTo(2), "Cleared pre-generation pending item must not synthesize.");
+                Assert.That(GetRequestCount(azure), Is.EqualTo(2), "Cleared pre-generation pending item must not synthesize.");
                 Assert.That(await output.GetCacheSizeAsync().ConfigureAwait(false), Is.Zero);
             }
         }
@@ -361,6 +362,91 @@ internal static class SpeechFallbackTests
         Assert.That(output.PendingSynthesisCount, Is.Zero);
     }
 
+    [TestCase(SpeechFailureKind.Unavailable, false)]
+    [TestCase(SpeechFailureKind.Failed, false)]
+    public static async Task NonTransientFailure_DoesNotEnqueueDeferredSynthesis(SpeechFailureKind kind, bool isTransient)
+    {
+        var settings = new AppSettings();
+        settings.Speech.ProviderId = "azure";
+        var azure = new SpeechOutputTests.FakeProvider("azure")
+        {
+            IsLocal = false,
+            Result = SpeechResult.Failure(kind, "Non-transient failure.", isTransient)
+        };
+        var system = new SpeechOutputTests.FakeProvider("system-speech");
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, system], new SpeechOutputTests.FakePlayer(),
+            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty(), new ManualTimeProvider());
+        await using var lifetime = output.ConfigureAwait(false);
+
+        var result = await output.SpeakAsync("Do not retry auth failure").ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(output.PendingSynthesisCount, Is.Zero);
+        }
+    }
+
+    [Test]
+    public static async Task PendingQueue_DropsAfterMaxAttemptsBoundsCapacityAndRestartsAfterDrain()
+    {
+        var tempDir = CreateTempDirectory();
+        try
+        {
+            var clock = new ManualTimeProvider();
+            using var cache = new AudioCache(tempDir, () => 1_000_000, clock);
+            var settings = new AppSettings();
+            settings.Speech.ProviderId = "azure";
+
+            var cloudAvailable = false;
+            var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var azure = new SpeechOutputTests.FakeProvider("azure")
+            {
+                IsLocal = false,
+                Synthesize = (_, _) =>
+                {
+                    if (!cloudAvailable)
+                    {
+                        return Task.FromResult(SpeechResult.Failure(SpeechFailureKind.Unavailable, "Offline."));
+                    }
+                    recovered.TrySetResult();
+                    return Task.FromResult(SpeechResult.Success(TestWaveAudio.Create([88])));
+                }
+            };
+            var system = new SpeechOutputTests.FakeProvider("system-speech");
+            var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, system], new SpeechOutputTests.FakePlayer(),
+                NullLogger<SpeechOutput>.Instance, cache, clock);
+            await using var lifetime = output.ConfigureAwait(false);
+
+            // Exhaust all 10 retry attempts for one transient failure until the worker drains cleanly.
+            await output.SpeakAsync("Drop after ten retries").ConfigureAwait(false);
+            Assert.That(output.PendingSynthesisCount, Is.EqualTo(1));
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                await WaitForTimerAsync(clock).ConfigureAwait(false);
+                clock.Advance(TimeSpan.FromSeconds(60));
+            }
+            await WaitUntilAsync(() => output.PendingSynthesisCount == 0 && clock.ScheduledTimerCount == 0).ConfigureAwait(false);
+
+            // Enqueue again after the worker stopped to prove restart reliability, and verify capacity bound (>64).
+            for (var index = 0; index < 70; index++)
+            {
+                await output.SpeakAsync($"Bounded item {index}").ConfigureAwait(false);
+            }
+            Assert.That(output.PendingSynthesisCount, Is.EqualTo(64));
+
+            cloudAvailable = true;
+            await WaitForTimerAsync(clock).ConfigureAwait(false);
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await WaitUntilAsync(() => output.PendingSynthesisCount == 0).ConfigureAwait(false);
+        }
+        finally
+        {
+            DeleteDirectory(tempDir);
+        }
+    }
+
     [Test]
     public static void NullSpeechCredentialStore_ValidatesProviderIdAndReturnsEmpty()
     {
@@ -387,11 +473,13 @@ internal static class SpeechFallbackTests
     private static async Task WaitForTimerAsync(ManualTimeProvider clock) =>
         await WaitUntilAsync(() => clock.ScheduledTimerCount > 0).ConfigureAwait(false);
 
+    private static int GetRequestCount(SpeechOutputTests.FakeProvider provider)
+    {
+        lock (provider.Requests) { return provider.Requests.Count; }
+    }
+
     private static async Task WaitForRequestCountAsync(SpeechOutputTests.FakeProvider provider, int count) =>
-        await WaitUntilAsync(() =>
-        {
-            lock (provider.Requests) { return provider.Requests.Count >= count; }
-        }).ConfigureAwait(false);
+        await WaitUntilAsync(() => GetRequestCount(provider) >= count).ConfigureAwait(false);
 
     private static async Task WaitUntilAsync(Func<bool> predicate)
     {
