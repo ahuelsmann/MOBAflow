@@ -334,6 +334,40 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
     }
 
     [Test]
+    public async Task TrainConsistCardServicesAndViewModelResolveWithExpectedLifetimes()
+    {
+        var provider = CreateValidatorServiceProvider();
+        await using var providerLifetime = provider.ConfigureAwait(false);
+
+        var builderFirst = provider.GetRequiredService<ITrainCardBuilder>();
+        var builderSecond = provider.GetRequiredService<ITrainCardBuilder>();
+        var concreteBuilder = provider.GetRequiredService<TrainCardBuilder>();
+        var printFirst = provider.GetRequiredService<ITrainCardPrintService>();
+        var printSecond = provider.GetRequiredService<ITrainCardPrintService>();
+        var cardVmFirst = provider.GetRequiredService<TrainCardViewModel>();
+        var cardVmSecond = provider.GetRequiredService<TrainCardViewModel>();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(builderFirst, Is.InstanceOf<TrainCardBuilder>());
+            Assert.That(builderSecond, Is.SameAs(builderFirst));
+            Assert.That(concreteBuilder, Is.SameAs(builderFirst));
+            Assert.That(printFirst, Is.InstanceOf<TrainCardPrintService>());
+            Assert.That(printSecond, Is.InstanceOf<TrainCardPrintService>());
+            Assert.That(printSecond, Is.Not.SameAs(printFirst));
+            Assert.That(cardVmFirst, Is.Not.SameAs(cardVmSecond));
+
+            var trainsPageCtor = typeof(global::Moba.MOBAflow.View.TrainsPage).GetConstructors().Single();
+            Assert.That(trainsPageCtor.GetParameters().Select(p => p.ParameterType), Does.Contain(typeof(TrainCardViewModel)));
+            foreach (var parameter in trainsPageCtor.GetParameters())
+            {
+                Assert.That(provider.GetService(parameter.ParameterType), Is.Not.Null,
+                    $"Missing DI registration for TrainsPage parameter {parameter.Name}");
+            }
+        }
+    }
+
+    [Test]
     public async Task StationEditorSharesHostSessionLayoutAndWorkflowLibraryWithTheShell()
     {
         var provider = CreateValidatorServiceProvider();
