@@ -67,3 +67,15 @@
 ## 6. Clarification outcome and hook state
 
 The assigned Chief Project Manager/Art Director handoff already resolved source, flow, card lifetime, paper target and exclusions. No unanswered product question blocks planning. Actual print behavior remains a later verification risk, not an excuse to start a prototype. No .specify/extensions.yml exists at this baseline, so none of the specify/clarify/plan/tasks/analyze pre/post hooks apply. No research agents were started because the assignment explicitly requires this one writer and forbids new workers.
+
+## 7. Implementation baseline refresh (T001)
+
+**Refreshed against `github/main`**: `417d5f449cf25b7eeaccd413a42d5a1cbf01ba2d` (2026-12-03).
+
+- **Post-RF-30 (`#452`, `56a796ec9` and `#570`, `c4e2b94f2`) layout and namespaces**:
+  - `MOBAflow` uses root namespace `Moba.MOBAflow`.
+  - `Test/Architecture/SolutionArchitectureTests.cs` (`HostProjects_DoNotUseTheOtherHostsSharedUiTypes`) enforces that single-host desktop ViewModels in `SharedUI` live under `SharedUI/Desktop/ViewModel/` (`Moba.SharedUI.Desktop.ViewModel`), while UI service role interfaces in `SharedUI/Interface/` (`Moba.SharedUI.Interface`) and neutral `SharedUI/Service/` (`Moba.SharedUI.Service`) never reference `Moba.SharedUI.Desktop`. Accordingly, `TrainCardViewModel` is placed at `SharedUI/Desktop/ViewModel/TrainCardViewModel.cs`, `ITrainCardPrintService` at `SharedUI/Interface/ITrainCardPrintService.cs`, and pure platform-neutral `TrainCardBuilder` (with colocated immutable snapshot/position/diagnostic records) plus `TrainCardPaginator` at `SharedUI/Service/`.
+- **Architecture guards verified**:
+  - `Test/Architecture/SolutionSessionArchitectureTests.cs` (`OnlyTheSessionReceivesTheSolution`) requires services and ViewModels to reach `Solution` through `ISolutionSession` rather than injecting `Solution` into class constructors; `TrainCardViewModel` injects `ISolutionSession` and passes `_session.Solution` into stateless `TrainCardBuilder.Build(...)`.
+  - `Test/Architecture/AccessibleNameArchitectureTests.cs` requires explicit accessible names (`AutomationProperties.Name` or readable text content) on all WinUI buttons and toggles.
+  - `MOBAflow/View/TrainsPage.xaml.cs` is registered in `NavigationRegistration.RegisterPages` and `WinUiWindowContext` (`RequireWindowId()`, `RequireXamlRoot()`) is registered in `MobaWinUiServiceCollectionExtensions.AddMobaWinUiIoAndNetworkServices`.

@@ -80,7 +80,7 @@ All paths in this section are future implementation targets, not files delivered
 | `SharedUI/Service/TrainCardBuilder.cs` | Pure edited-model copying, typed lookup and positional diagnostics; includes immutable card/position/location result types |
 | `SharedUI/Service/TrainCardPaginator.cs` | Pure pagination of measured text fragments; no WinUI types |
 | `SharedUI/Interface/ITrainCardPrintService.cs` | Narrow print request/result for an already generated card |
-| `SharedUI/ViewModel/TrainCardViewModel.cs` | Open/print/close commands, immutable current card, honest print status |
+| `SharedUI/Desktop/ViewModel/TrainCardViewModel.cs` | Open/print/close commands, immutable current card, honest print status |
 | `MOBAflow/View/TrainCardDialog.xaml` and `.xaml.cs` | Read-only wrapped/scrollable screen and focus lifecycle |
 | `MOBAflow/Service/TrainCardPrintService.cs` | Window-bound native printing, text measurement, page visuals and callback disposal |
 | `MOBAflow/View/TrainsPage.xaml` and `.xaml.cs` | Train-card entry bound to the current selection; show/close dialog through card ViewModel state |
