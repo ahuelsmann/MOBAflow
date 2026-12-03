@@ -23,6 +23,7 @@ internal sealed class OperatingStateEvaluatorTests
             Assert.That(presentation.DetailText, Does.Contain("Speech provider unavailable"));
         }
     }
+
     [Test]
     public void Evaluate_ReturnsFailSafe_WhenConnectionLostAfterSuccessfulConnect()
     {
@@ -37,6 +38,29 @@ internal sealed class OperatingStateEvaluatorTests
         Assert.That(presentation.State, Is.EqualTo(OperatingStateKind.FailSafe));
         Assert.That(presentation.IsFailSafeActive, Is.True);
         Assert.That(presentation.ShowInfoBar, Is.True);
+    }
+
+    [Test]
+    public void Evaluate_ReturnsFailSafeRequiringOperatorRelease_WhenReconnectedWithOperatorAckLatched()
+    {
+        var presentation = OperatingStateEvaluator.Evaluate(new OperatingStateInput
+        {
+            IsConnected = true,
+            HasSeenSuccessfulZ21Connection = true,
+            IsOperatorAckRequired = true
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(presentation.State, Is.EqualTo(OperatingStateKind.FailSafe));
+            Assert.That(presentation.Text, Is.EqualTo("Fail-Safe Active"));
+            Assert.That(presentation.DetailText, Is.EqualTo("Connection recovered. Explicit operator release is required."));
+            Assert.That(presentation.ShowInfoBar, Is.True);
+            Assert.That(presentation.InfoBarTitle, Is.EqualTo("Fail-safe mode active"));
+            Assert.That(presentation.InfoBarMessage, Does.Contain("Critical control actions remain blocked"));
+            Assert.That(presentation.IsFailSafeActive, Is.True);
+            Assert.That(presentation.IsOperationalControlEnabled, Is.False);
+        }
     }
 
     [Test]

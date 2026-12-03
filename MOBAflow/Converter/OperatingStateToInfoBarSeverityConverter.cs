@@ -17,15 +17,17 @@ public sealed class OperatingStateToInfoBarSeverityConverter : IValueConverter
             ? operatingState
             : OperatingStateKind.Recovering;
 
-        return state switch
-        {
-            OperatingStateKind.FailSafe => InfoBarSeverity.Error,
-            OperatingStateKind.Degraded => InfoBarSeverity.Warning,
-            OperatingStateKind.Normal => InfoBarSeverity.Success,
-            _ => InfoBarSeverity.Informational
-        };
+        return ResolveSeverity(state);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
         => throw new NotSupportedException();
+
+    internal static InfoBarSeverity ResolveSeverity(OperatingStateKind state) => state switch
+    {
+        OperatingStateKind.FailSafe => InfoBarSeverity.Error,
+        OperatingStateKind.Degraded => InfoBarSeverity.Warning,
+        OperatingStateKind.Normal => InfoBarSeverity.Success,
+        _ => InfoBarSeverity.Informational
+    };
 }

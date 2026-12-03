@@ -8,12 +8,16 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Moba.MOBAflow.Converter;
+using Moba.SharedUI.Desktop.ViewModel;
 using Service;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
-using MainWindowViewModel = SharedUI.Desktop.ViewModel.MainWindowViewModel;
+using Windows.UI.ViewManagement;
 
 public sealed partial class MainWindow
 {
@@ -33,6 +37,7 @@ public sealed partial class MainWindow
 
     // NEU: Window Activation Service für InputActivationListener
     private readonly WindowActivationService _windowActivationService;
+    private readonly AccessibilitySettings _accessibilitySettings = new();
 
     private const double Z21TrackPowerIconOpacityConnected = 1.0;
     private const double Z21TrackPowerIconOpacityDisconnected = 0.4;
@@ -97,9 +102,10 @@ public sealed partial class MainWindow
             ConfigureWindowChrome();
             ConfigureWindowIconAndSizing();
             windowContext.Initialize(AppWindow.Id, Content.XamlRoot);
-            SubscribeWindowEvents();
             ApplyTheme(ViewModel.SettingsPage.IsDarkMode);
+            ApplyOperatingStateBadgeThemeBrushes();
             ApplyZ21TrackPowerIconConnectedState();
+            SubscribeWindowEvents();
             _logger.LogInformation("[Startup] MainWindow constructor completed in {ElapsedMs}ms", timer.ElapsedMilliseconds);
         }
         catch (Exception ex)
@@ -203,6 +209,8 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.PropertyChanged += SettingsPage_PropertyChanged;
         ViewModel.SettingsPage.FeatureTogglesChanged += SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated += OnNavigationServiceNavigated;
+        RootGrid.ActualThemeChanged += OnRootGridActualThemeChanged;
+        _accessibilitySettings.HighContrastChanged += OnHighContrastChanged;
 
         if (AppWindow is not null)
         {
@@ -259,6 +267,51 @@ public sealed partial class MainWindow
         {
             ApplyZ21TrackPowerIconConnectedState();
         }
+        else if (e.PropertyName == nameof(MainWindowViewModel.OperatingStateText))
+        {
+            FrameworkElementAutomationPeer.FromElement(OperatingStateBadgeText)
+                ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+    }
+
+    private void OnRootGridActualThemeChanged(FrameworkElement sender, object args)
+    {
+        _ = sender;
+        _ = args;
+        ApplyOperatingStateBadgeThemeBrushes();
+    }
+
+    private void OnHighContrastChanged(AccessibilitySettings sender, object args)
+    {
+        _ = sender;
+        _ = args;
+        if (_isClosing || DispatcherQueue is not { } dispatcherQueue)
+        {
+            return;
+        }
+
+        if (!dispatcherQueue.HasThreadAccess)
+        {
+            dispatcherQueue.TryEnqueue(ApplyOperatingStateBadgeThemeBrushes);
+            return;
+        }
+
+        ApplyOperatingStateBadgeThemeBrushes();
+    }
+
+    private void ApplyOperatingStateBadgeThemeBrushes()
+    {
+        if (_isClosing)
+        {
+            return;
+        }
+
+        var state = ViewModel.OperatingState;
+        OperatingStateBadge.Background = ResolveOperatingStateBadgeBackground(state);
+        OperatingStateBadge.BorderBrush = ResolveOperatingStateBadgeBorder(state);
+        var foreground = ResolveOperatingStateBadgeForeground(state);
+        OperatingStateBadgeIcon.Foreground = foreground;
+        OperatingStateBadgeText.Foreground = foreground;
     }
 
     private void SettingsPage_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -345,6 +398,8 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.PropertyChanged -= SettingsPage_PropertyChanged;
         ViewModel.SettingsPage.FeatureTogglesChanged -= SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated -= OnNavigationServiceNavigated;
+        RootGrid.ActualThemeChanged -= OnRootGridActualThemeChanged;
+        _accessibilitySettings.HighContrastChanged -= OnHighContrastChanged;
 
         if (AppWindow is not null)
         {
@@ -371,6 +426,20 @@ public sealed partial class MainWindow
             RootGrid.DataContext = null;
         }
     }
+
+    // Window does not derive from FrameworkElement, so x:Bind Converter={StaticResource ...} fails CS1503 on
+    // SetConverterLookupRoot(this); function bindings forward RootGrid directly to the theme-aware converters.
+    private Brush ResolveOperatingStateBadgeBackground(OperatingStateKind state) =>
+        OperatingStateToBrushConverter.ResolveBrush("Background", state, RootGrid);
+
+    private Brush ResolveOperatingStateBadgeBorder(OperatingStateKind state) =>
+        OperatingStateToBrushConverter.ResolveBrush("Border", state, RootGrid);
+
+    private Brush ResolveOperatingStateBadgeForeground(OperatingStateKind state) =>
+        OperatingStateToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
+
+    internal static InfoBarSeverity ResolveOperatingStateSeverity(OperatingStateKind state) =>
+        OperatingStateToInfoBarSeverityConverter.ResolveSeverity(state);
 
     private void NavigationView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
