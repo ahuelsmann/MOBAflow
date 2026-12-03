@@ -1,7 +1,19 @@
 # Quickstart and Validation: Automation Testbench
 
 **Source Issue**: #35
-**Status**: First foundation slice implemented; the scenario runner and desktop feature remain unimplemented.
+**Status**: Phase 2 (`T005–T015`) domain models, virtual clock, deterministic scheduler, and owned Backend seams implemented; US1–US4 isolated runtime and desktop UI remain open.
+
+## Phase 2 Slice 1 evidence (`T005–T015`)
+
+Implemented `Domain/Automation/{AutomationScenario,AutomationInitialState,SyntheticInput,AutomationExpectation}.cs`, `Backend/Interface/IAutomationWorkScheduler.cs`, `Backend/Service/AutomationScheduling/{AutomationWorkHandle,ProductionAutomationWorkScheduler}.cs`, `Backend/Service/AutomationTestbench/{VirtualAutomationClock,DeterministicAutomationWorkScheduler}.cs`, and owned scheduler integration in `WorkflowExecutionCoordinator`, `WorkflowService`, `JourneyManager`, `JourneyManagerFactory`, and `LocomotiveWhistleAutomationService`.
+
+Local verification on branch `feat/35-slice-1-domain-scheduler`:
+
+- Focused Release `net10.0` tests (`AutomationScenarioDefinitionTests`, `AutomationWorkSchedulerTests`): **10 passed, 0 failed, 0 skipped**.
+- Full portable Release `net10.0` test suite (`Test/Test.csproj -p:TargetFrameworks=net10.0 -f net10.0 --configuration Release`): **3,819 passed, 0 failed, 0 skipped** (`SustainedRefresh_MeetsAcceptanceThresholds` explicit-skipped by category).
+- Portable Release analyzer rebuild (`-m:1 -t:Rebuild -p:MobaAnalyzerGate=true -p:UseSharedCompilation=false`): **0 errors**, strict baseline matches **3,132 diagnostics in 1,133 groups** (only the 4 removed `Backend` diagnostics updated in `quality/analyzer-baseline.json` and `quality/analyzer-baseline.android.json`).
+- `MOBAflow/MOBAflow.csproj` `FastDebug` compile (`-p:BuildMOBApiDependency=false -p:CopyMOBApiToOutput=false`): **0 errors, 0 warnings**.
+- `./scripts/Test-MutationLaneCoverage.ps1`: **321 test files registered** across all lanes (`domain`: 26, `backend`: 76).
 
 ## Current main synchronization (2026-10-16)
 
