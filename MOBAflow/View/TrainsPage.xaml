@@ -330,10 +330,26 @@
             </controls:CollapsibleColumnProperties>
         </Grid>
 
-        <TextBlock
-            Grid.Row="1"
-            Style="{ThemeResource SubtitleTextBlockStyle}"
-            Text="{x:Bind ViewModel.TrainsCompositionTitle, Mode=OneWay}" />
+        <Grid Grid.Row="1" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                Style="{ThemeResource SubtitleTextBlockStyle}"
+                Text="{x:Bind ViewModel.TrainsCompositionTitle, Mode=OneWay}"
+                TextWrapping="Wrap" />
+            <Button
+                x:Name="TrainCardButton"
+                Grid.Column="1"
+                AutomationProperties.Name="Train card"
+                Command="{x:Bind CardViewModel.OpenCommand}"
+                CommandParameter="{x:Bind ViewModel.SelectedTrain, Mode=OneWay}"
+                Content="Train card"
+                ToolTipService.ToolTip="Open read-only planned consist card for the selected train" />
+        </Grid>
 
         <Border
             Grid.Row="2"

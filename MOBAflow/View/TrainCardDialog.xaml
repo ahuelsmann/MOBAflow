@@ -1,0 +1,309 @@
+<ContentDialog
+    x:Class="Moba.MOBAflow.View.TrainCardDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:Moba.MOBAflow.View"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:service="using:Moba.SharedUI.Service"
+    Title="Train consist card"
+    DefaultButton="None"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    mc:Ignorable="d">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">760</x:Double>
+    </ContentDialog.Resources>
+
+    <Grid x:Name="DialogRootGrid" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!--  Print operation feedback banner  -->
+        <InfoBar
+            x:Name="PrintStatusInfoBar"
+            Grid.Row="0"
+            AutomationProperties.LiveSetting="Polite"
+            IsClosable="False"
+            IsOpen="{x:Bind ViewModel.HasPrintStatus, Mode=OneWay}"
+            Message="{x:Bind ViewModel.PrintStatusMessage, Mode=OneWay}"
+            Severity="{x:Bind local:TrainCardDialog.ResolvePrintStatusSeverity(ViewModel.LastPrintStatus), Mode=OneWay}"
+            Visibility="{x:Bind ViewModel.HasPrintStatus, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+        <!--  Scrollable read-only reading surface  -->
+        <ScrollViewer
+            x:Name="CardReadingScrollViewer"
+            Grid.Row="1"
+            Padding="0,0,8,0"
+            AutomationProperties.Name="Planned train consist card"
+            HorizontalScrollBarVisibility="Disabled"
+            IsTabStop="True"
+            UseSystemFocusVisuals="True"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
+                <!--  Header identity, provenance, timestamp, and non-certification notice  -->
+                <Border
+                    Padding="16"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <StackPanel Spacing="6">
+                        <TextBlock
+                            IsTextSelectionEnabled="True"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            Text="{x:Bind local:TrainCardDialog.GetTrainName(ViewModel.CurrentCard), Mode=OneWay}"
+                            TextWrapping="Wrap" />
+
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            IsTextSelectionEnabled="True"
+                            Text="{x:Bind local:TrainCardDialog.GetTrainIdentityText(ViewModel.CurrentCard), Mode=OneWay}"
+                            TextWrapping="Wrap" />
+
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            IsTextSelectionEnabled="True"
+                            Text="{x:Bind local:TrainCardDialog.GetProjectIdentityText(ViewModel.CurrentCard), Mode=OneWay}"
+                            TextWrapping="Wrap" />
+
+                        <StackPanel Margin="0,4,0,0" Spacing="2">
+                            <TextBlock
+                                FontWeight="SemiBold"
+                                Text="{x:Bind local:TrainCardDialog.GetSourceLabel(ViewModel.CurrentCard), Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind local:TrainCardDialog.GetCreatedAtDisplay(ViewModel.FormattedCreatedAt), Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border
+                            Margin="0,6,0,0"
+                            Padding="10,8"
+                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4">
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind local:TrainCardDialog.GetNonCertificationNotice(ViewModel.CurrentCard), Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!--  Header-level source or identity diagnostics  -->
+                <ItemsControl
+                    ItemsSource="{x:Bind local:TrainCardDialog.GetSourceDiagnostics(ViewModel.CurrentCard), Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.HasSourceDiagnostics, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="service:TrainCardDiagnostic">
+                            <Border
+                                Margin="0,0,0,8"
+                                Padding="12,10"
+                                Background="{ThemeResource MobaOperatingStateDegradedBadgeBackgroundBrush}"
+                                BorderBrush="{ThemeResource MobaOperatingStateDegradedBadgeBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6">
+                                <StackPanel Spacing="4">
+                                    <TextBlock
+                                        FontWeight="SemiBold"
+                                        Foreground="{ThemeResource MobaOperatingStateDegradedBadgeForegroundBrush}"
+                                        Text="{x:Bind Message}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource MobaOperatingStateDegradedBadgeForegroundBrush}"
+                                        IsTextSelectionEnabled="True"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind local:TrainCardDialog.FormatDiagnosticLocation(Location)}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!--  Unavailable source state  -->
+                <Border
+                    Padding="16"
+                    Background="{ThemeResource MobaOperatingStateFailSafeBadgeBackgroundBrush}"
+                    BorderBrush="{ThemeResource MobaOperatingStateFailSafeBadgeBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Visibility="{x:Bind ViewModel.IsSourceUnavailable, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock
+                        FontWeight="SemiBold"
+                        Foreground="{ThemeResource MobaOperatingStateFailSafeBadgeForegroundBrush}"
+                        Text="The selected train consist source is unavailable. No substitute train was loaded."
+                        TextWrapping="Wrap" />
+                </Border>
+
+                <!--  Explicit empty consist state  -->
+                <Border
+                    Padding="16"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Visibility="{x:Bind ViewModel.IsEmptyConsist, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="This planned consist is empty (0 vehicle positions)."
+                        TextWrapping="Wrap" />
+                </Border>
+
+                <!--  Ordered consist positions  -->
+                <ItemsControl
+                    ItemsSource="{x:Bind local:TrainCardDialog.GetPositions(ViewModel.CurrentCard), Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.HasPositions, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="service:TrainCardPosition">
+                            <Border
+                                Margin="0,0,0,8"
+                                Padding="12"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                                <StackPanel Spacing="4">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Grid.Column="0"
+                                            MinWidth="28"
+                                            Padding="6,2"
+                                            VerticalAlignment="Top"
+                                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4">
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                FontWeight="SemiBold"
+                                                Text="{x:Bind Position}" />
+                                        </Border>
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            FontWeight="SemiBold"
+                                            IsTextSelectionEnabled="True"
+                                            Text="{x:Bind Name}"
+                                            TextWrapping="Wrap" />
+                                    </Grid>
+
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        IsTextSelectionEnabled="True"
+                                        Text="{x:Bind IdentityText}"
+                                        TextWrapping="Wrap" />
+
+                                    <TextBlock
+                                        FontWeight="SemiBold"
+                                        Text="{x:Bind local:TrainCardDialog.FormatOrientationText(OrientationText)}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind local:TrainCardDialog.HasTextVisibility(OrientationText)}" />
+
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind DccAddressText}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind local:TrainCardDialog.HasTextVisibility(DccAddressText)}" />
+
+                                    <ItemsControl
+                                        Margin="0,4,0,0"
+                                        ItemsSource="{x:Bind Diagnostics}"
+                                        Visibility="{x:Bind HasDiagnostics, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="service:TrainCardDiagnostic">
+                                                <Border
+                                                    Margin="0,4,0,0"
+                                                    Padding="10,8"
+                                                    Background="{ThemeResource MobaOperatingStateFailSafeBadgeBackgroundBrush}"
+                                                    BorderBrush="{ThemeResource MobaOperatingStateFailSafeBadgeBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="4">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock
+                                                            FontWeight="SemiBold"
+                                                            Foreground="{ThemeResource MobaOperatingStateFailSafeBadgeForegroundBrush}"
+                                                            Text="{x:Bind local:TrainCardDialog.FormatDiagnosticHeadline(Message, AssociatedRuleCode)}"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            Foreground="{ThemeResource MobaOperatingStateFailSafeBadgeForegroundBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Text="{x:Bind local:TrainCardDialog.FormatDiagnosticLocation(Location)}"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!--  Dialog action footer  -->
+        <Grid Grid.Row="2" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Grid
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                ColumnSpacing="8"
+                Visibility="{x:Bind ViewModel.IsPrinting, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ProgressRing
+                    Grid.Column="0"
+                    Width="16"
+                    Height="16"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Preparing print pages"
+                    IsActive="{x:Bind ViewModel.IsPrinting, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="Preparing print pages..."
+                    TextWrapping="Wrap" />
+            </Grid>
+
+            <StackPanel
+                Grid.Column="1"
+                Orientation="Horizontal"
+                Spacing="8">
+                <Button
+                    x:Name="PrintButton"
+                    AutomationProperties.Name="Print train consist card"
+                    Command="{x:Bind ViewModel.PrintCommand}"
+                    Content="Print"
+                    Style="{StaticResource AccentButtonStyle}" />
+                <Button
+                    x:Name="CloseButton"
+                    AutomationProperties.Name="Close train consist card"
+                    Click="CloseButton_Click"
+                    Content="Close"
+                    IsEnabled="{x:Bind local:TrainCardDialog.IsNotPrinting(ViewModel.IsPrinting), Mode=OneWay}" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</ContentDialog>
