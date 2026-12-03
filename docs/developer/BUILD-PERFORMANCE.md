@@ -80,8 +80,8 @@ prerequisites. The workload set version is pinned in the install command, not in
 workload set. Install the pinned set explicitly instead of relying on `--skip-manifest-update`.
 The set supplies MAUI SDK `10.0.110` and Android SDK `36.1.118`. The Android
 project's `MauiVersion` and central `Microsoft.Maui.Controls` version are both
-`10.0.120`, keeping the implicit application packages on the same stable release.
-The MAUI `10.0.120` packages require a workload version of at least `10.0.0`;
+`10.0.130`, keeping the implicit application packages on the same stable release.
+The MAUI `10.0.130` packages require a workload version of at least `10.0.0`;
 the pinned workload meets that requirement. Do not splice a separately published
 MAUI SDK package into the workload or disable its compatibility check.
 From a clean checkout, run the install, restore, publish, and bundle validation defined in CI:
