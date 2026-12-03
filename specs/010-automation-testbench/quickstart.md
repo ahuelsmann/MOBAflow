@@ -1,7 +1,18 @@
 # Quickstart and Validation: Automation Testbench
 
 **Source Issue**: #35
-**Status**: Phase 2 (`T005–T015`) domain models, virtual clock, deterministic scheduler, and owned Backend seams implemented; US1–US4 isolated runtime and desktop UI remain open.
+**Status**: Phase 2 (`T005–T015`) domain/scheduler foundations and Phase 3 (`T016–T027`, US1) headless isolated runtime implemented; US2–US4 playback controls, comparisons, persistence, and desktop UI remain open.
+
+## Phase 3 Slice 2 evidence (`T016–T027` — US1 headless isolated runtime)
+
+Implemented `AutomationScenarioValidator`, `ProjectRuntimeComposition` (extracted shared child graph builder cleanly used by both `ProjectRuntimeFactory` and `IsolatedAutomationRuntimeFactory`), `AutomationProjectCapture`, `InMemoryJourneyCheckpointStore`, `SyntheticFeedbackSource`, `RecordingWorkflowEffectAdapter`, `RecordingLocomotiveFunctionCommandGateway`, `IsolatedAutomationRuntime`, `AutomationTrace` (`AutomationPrivateEventBus`, `IsolatedWorkflowTraceStore`, `AutomationTraceRecorder`), and `AutomationTestbenchService`.
+
+Local verification on branch `feat/35-slice-2-isolated-runtime`:
+
+- Focused Release `net10.0` US1 tests (`AutomationScenarioValidationTests`, `AutomationScenarioIsolationTests`, `AutomationScenarioFeedbackTests`): **24 passed, 0 failed, 0 skipped** (validates target enforcement, project-relative definitions, runnable workflow rules, zero live Z21/bus/counter/recorder mutations on success/failure/cancel, all 7 action families + whistle without file probes, script argument/path redaction, `10 -> 12` count target, timer-filter raw whistle preservation, saturation, second-stop index `1` -> context index `2`, and empty-journey fallback).
+- Full portable Release `net10.0` test suite (`Test/Test.csproj -p:TargetFrameworks=net10.0 -f net10.0 --configuration Release --no-restore`): **3,843 passed, 0 failed, 0 skipped** (`SustainedRefresh_MeetsAcceptanceThresholds` explicit-skipped by category).
+- Portable Release analyzer rebuild (`-m:1 -t:Rebuild -p:MobaAnalyzerGate=true -p:UseSharedCompilation=false`): **0 errors**, strict baseline matches **3,132 diagnostics in 1,133 groups** (zero new or increased diagnostics).
+- `MOBAflow/MOBAflow.csproj` `FastDebug` compile (`-p:BuildMOBApiDependency=false -p:CopyMOBApiToOutput=false`): **0 warnings, 0 errors**.
 
 ## Phase 2 Slice 1 evidence (`T005–T015`)
 
