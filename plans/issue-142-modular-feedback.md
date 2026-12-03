@@ -1,8 +1,8 @@
 # Issue #142: modular feedback preparation
 
 **GitHub Issue**: #142
-**Spec Kit**: Required
-**Status**: Preparation only; no module architecture or interface is selected.
+**Spec Kit**: Feature: specs/023-modular-feedback-types
+**Status**: Specified in [specs/023-modular-feedback-types](../specs/023-modular-feedback-types/spec.md) and [ADR-0001](../docs/developer/adr/ADR-0001-modularization-and-component-boundaries.md) (#141); delete this preparation note when the final #142 slice lands.
 
 ## Baseline and start conditions
 
@@ -40,10 +40,10 @@ Do not use them to remove `IInPortCounterStore` or to initialize a recreated run
 | Z21 packet parsing | `Backend/FeedbackResult.cs`, `Test/Backend/Z21FeedbackParserTests.cs` | Packet-oriented feedback includes InPort, active group inputs and correlation; it is not yet a technology-neutral contract |
 | Acceptance and counting | `Backend/Service/InPortCounterService.cs` | One increment owner, configured InPort range, timer filter, saturation protection, serial publication and stale-activation protection already exist |
 | Restore and save | `Backend/Service/InPortCounterService.Persistence.cs`, `FileInPortCounterStore.cs`, `Backend/Interface/IInPortCounterStore.cs` | Load before counting, buffered arrivals, visible load/write failures, explicit reset recovery and atomic saves must survive the extension |
-| Runtime projection | `Common/Runtime/InPortCounterSnapshot.cs` | Existing fields are uint InPort, ulong Count, nullable DateTimeOffset last-feedback time and lap duration; these are baseline facts, not a final interface decision |
+| Runtime projection | `Contracts/Runtime/InPortCounterSnapshot.cs` | Existing fields are uint InPort, ulong Count, nullable DateTimeOffset last-feedback time and lap duration; these are baseline facts, not a final interface decision |
 | Journey matching | `Backend/Manager/JourneyManager.cs`, `Domain/JourneyEventPlan.cs` | Matches enabled event entries of active journeys by exact InPort/count and queues the referenced workflow |
 | Workflow context | `Backend/Manager/JourneyManager.cs`, `Backend/Interface/WorkflowExecution.cs` | Existing source correlation and event-definition identity must remain available; end-to-end optional vehicle identity needs specification |
-| Runtime ownership | `SharedUI/Service/SolutionSession.cs`, RF-23 `specs/008-project-runtimes/` | Adopt the final project-owned services and routing; do not create a second counter or runtime owner |
+| Runtime ownership | `SharedUI/Desktop/Service/SolutionSession.cs`, RF-23 `specs/008-project-runtimes/` | Adopt the final project-owned services and routing; do not create a second counter or runtime owner |
 
 `FileInPortCounterStore.cs` in the table is under `Backend/Service/`.
 
