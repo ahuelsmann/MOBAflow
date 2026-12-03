@@ -48,6 +48,8 @@ not change those terms.
 {
   "Speech": {
     "ProviderId": "piper",
+    "FallbackProviderId": "system-speech",
+    "CacheSizeLimitMegabytes": 500,
     "Piper": {
       "ExecutablePath": "C:\\Tools\\piper\\piper.exe",
       "ModelPath": "C:\\Tools\\piper\\voices\\de_DE-thorsten-medium.onnx",
@@ -56,6 +58,10 @@ not change those terms.
       "EnablePronunciationNormalization": true
     },
     "SystemSpeech": { "DefaultVoiceName": "" },
+    "Azure": {
+      "Region": "",
+      "DefaultVoiceName": ""
+    },
     "Rate": -1,
     "Volume": 90,
     "VoiceName": "",
@@ -64,13 +70,16 @@ not change those terms.
 }
 ```
 
-## Using Windows speech instead
+## Automatic fallback and local audio cache
 
-Selecting Piper requires a valid executable and model file. Missing files or a
-failed synthesis skip the announcement with a diagnostic; workflows continue. The Settings test
-shows the failure. Provider selection takes effect on the next call, including the Settings test.
-This slice does not yet automatically switch a failed announcement to Windows speech. To use Windows speech instead, select
-**System Speech (Windows SAPI)** explicitly in **Settings → Speech Synthesis**.
+Provider selection takes effect on the next announcement, including **Test Speech**.
+When the active provider fails or is unavailable (for example, an unconfigured Piper path or an unreachable **Azure AI Speech** endpoint), MOBAflow automatically falls back to the first available local provider:
+
+1. the **Fallback Provider** selected in **Settings → Speech Synthesis** (`FallbackProviderId`),
+2. **Piper TTS** if configured and available, and
+3. **System Speech (Windows SAPI)** (if another local provider failed).
+
+Announcements played successfully are stored in the shared local WAV cache under `%LOCALAPPDATA%\MOBAflow\SpeechCache` (up to `CacheSizeLimitMegabytes`, 500 MB by default). Cache hits play even when an online provider is offline, and transient cloud synthesis misses are queued in the background (`Pending syntheses`) to warm the cache for later runs without replaying past announcements. Use **Clear Cache** or **Refresh** in **Settings → Speech Synthesis** to inspect or reset the cache, or select **System Speech (Windows SAPI)** directly when you do not want to use Piper.
 
 ## Troubleshooting
 

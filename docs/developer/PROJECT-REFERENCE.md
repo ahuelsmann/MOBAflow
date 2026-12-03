@@ -22,7 +22,8 @@ Common/                 Configuration, events, validation, discovery and helpers
 Backend/                Z21 protocol, runtime, journey and workflow services
 SharedUI/               Cross-platform ViewModels and UI-facing services
 Sound/                  Platform-neutral sound-effect playback contracts and null player
-Speech.Base/            Speech contracts, shared output and audio cache
+Speech.Base/            Speech contracts, shared output, audio cache and pending retry queue
+Speech.Azure/           Windows Azure AI Speech REST synthesis provider
 Speech.Piper/           Windows Piper synthesis and pronunciation normalization
 Speech.SystemSpeech/    Windows System.Speech synthesis provider
 MOBAflow/               Windows WinUI app
@@ -72,8 +73,8 @@ consumes queued remote commands.
 | `Backend` | Runtime orchestration, Z21 communication, feedback, journeys and workflows |
 | `SharedUI` | Observable state and commands shared by WinUI and MAUI |
 | `Sound` | Sound-effect playback contract and null implementation; platform playback lives in the host |
-| `Speech.Base` | Platform-neutral speech/provider contracts, shared speech output and cache |
-| `Speech.Piper`, `Speech.SystemSpeech` | Windows speech synthesis providers; MOBAsmart includes neither provider |
+| `Speech.Base` | Platform-neutral speech/provider contracts, shared speech output, cache and pending retry queue |
+| `Speech.Azure`, `Speech.Piper`, `Speech.SystemSpeech` | Windows speech synthesis providers; MOBAsmart includes none of these providers |
 | App hosts | Platform UI, lifecycle, files, network wiring and process management |
 
 ## Runtime and threading

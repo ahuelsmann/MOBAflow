@@ -317,14 +317,13 @@ is configured. The older `MobaDisplay.ino` sketch is only a hardware color test.
 
 ## Announcements
 
-MOBAflow supports two local speech engines:
+MOBAflow supports three text-to-speech providers on Windows:
 
-- **Piper TTS** with a local executable and ONNX voice model; and
-- **System Speech (Windows SAPI)** as a Windows fallback.
+- **System Speech (Windows SAPI)** using built-in Windows voices (and as a local fallback);
+- **Piper TTS** using a local `piper.exe` executable and offline ONNX voice model (see the [Piper setup guide](PIPER-TTS-SETUP.md)); and
+- **Azure AI Speech** using cloud neural voices (requires an **Azure Region** and an API key stored in the **Windows Credential Manager**—never written to `appsettings.json` or logs).
 
-Configure and test the selected engine in **Settings → Speech Synthesis**. See
-the [Piper setup guide](PIPER-TTS-SETUP.md) for installation details. Speech
-language and voice are independent from the English application UI.
+Configure the active provider, **Fallback Provider**, voice defaults, **Audio Cache** size limit (`Cache Size Limit (MB)` and **Clear Cache**), and test message in **Settings → Speech Synthesis**, or switch providers directly from the status bar. Speech options such as **Speech Rate** and **Speech Volume** are enabled only when supported by the selected provider. When a provider is temporarily unavailable, MOBAflow uses the configured local fallback provider, warms the local cache in the background for transient cloud outages, and reports fallback or skipped-announcement diagnostics in **Speech Diagnostics** and the status bar. Speech language and voice are independent from the English application UI.
 
 ## MOBAsmart and MOBApi
 

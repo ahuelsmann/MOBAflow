@@ -129,7 +129,33 @@ Providers prepare a synthesis snapshot before cache lookup. Identical concurrent
 which stays joinable until its audio has played and been stored, while each caller owns its wait and playback
 cancellation. The last cancelled waiter cancels the shared synthesis;
 host disposal cancels and awaits synthesis and playback. Clearing the cache invalidates writes from older work.
-Cache size/clear services are available; their Settings controls, Azure, fallback and deferred synthesis follow in later slices.
+When a provider fails as `Unavailable` or `Failed`, `SpeechOutput` falls back to the first available local provider
+other than the failed one (configured `Speech.FallbackProviderId`, then Piper if configured, then System Speech), records
+a `SpeechDiagnostic` (`FallbackUsed` / `AnnouncementSkipped`) surfaced by `SpeechHealthCheck`, `HealthCheckService`,
+`SystemStatusViewModel`, and `SettingsPageViewModel`, and—for transient non-local `Unavailable` misses—enqueues a
+background `PendingSynthesisQueue` entry that writes completed WAVs into `AudioCache` with exponential backoff without
+replaying missed announcements. `Speech.Azure` reads its region from `AppSettings` and its subscription key from
+`ISpeechCredentialStore` (`WindowsCredentialStore` on Windows), keeping keys out of settings JSON, logs, diagnostics,
+and SHA-256 cache keys.
+
+#### Adding a speech provider
+
+1. **Create a dedicated provider library** (`Speech.<Name>`) referencing only `Speech.Base` (and `Common` if configuration
+   is needed). Target Windows when the adapter uses Windows-only SDKs or tools; never reference concrete provider
+   projects from `SharedUI`, `Backend`, `MOBApi`, or `MOBAsmart`.
+2. **Implement `ISpeechProvider`** (`Id`, `DisplayName`, `IsLocal`, `GetCapabilitiesAsync`, `PrepareSynthesis`,
+   `SynthesizeAsync`):
+   - Synthesize RIFF PCM WAV bytes in memory without opening an audio output device.
+   - Capture current provider options in `PrepareSynthesis` and build a deterministic fingerprint via
+     `SpeechCacheKey.Fingerprint(...)` covering only non-secret synthesis inputs (never credentials).
+   - Mark non-transient failures (such as `401`/`403` authentication rejections) with `isTransient: false` so
+     `PendingSynthesisQueue` does not retry them.
+3. **Register the provider in the Windows host** (`MOBAflow/Extensions/MobaWinUiServiceCollectionExtensions.cs`) via
+   `services.AddSingleton<ISpeechProvider, ...>()`. Keep secrets in `ISpeechCredentialStore` and settings in
+   `Common/Configuration/AppSettings.Sections.cs` + `MOBAflow/appsettings.schema.json`.
+4. **Update tests and architecture docs**: add unit tests covering `GetCapabilitiesAsync`, WAV output/error handling,
+   and secret exclusion, and register the new project in the project dependency table in `docs/developer/ARCHITECTURE.md`
+   (verified by `SolutionArchitectureTests`) and in `docs/developer/PROJECT-REFERENCE.md`.
 
 ### Track-plan dependency rule
 
@@ -633,12 +659,14 @@ runtime services.
   track power icon opacity and its event subscriptions. The track power switch forwards its position to `ApplyTrackPowerSwitchCommand`; the shell
   ignores a position that already matches the runtime snapshot and otherwise executes `SetTrackPowerCommand`.
 
-**Settings presentation (RF-24 slice 1):**
+**Settings presentation (RF-24 slice 1 & #136):**
 
 - The host owns one `SettingsPageViewModel`, shared by SettingsPage and the shell's theme and
-  speech selectors. Its required dependencies are UiSettings, ISettingsService, the UI dispatcher,
-  logging, the host's `IFeatureTogglePageProvider` and `ISpeechOutput`; the speech test speaks through that
-  output and shows its failure reason. It never depends on MainWindowViewModel.
+  speech selectors. Its required dependencies are `UiSettings`, `ISettingsService`, `LayoutPersistenceService`,
+  `IUiDispatcher`, logging, `IFeatureTogglePageProvider`, and `ISpeechOutput`, plus optional `IEnumerable<ISpeechProvider>`
+  and `ISpeechCredentialStore` for capability discovery, local fallback selection, Windows Credential Manager Azure
+  API key storage, audio cache controls, and weak diagnostic notifications. The speech test speaks through `ISpeechOutput`
+  and shows its failure reason. It never depends on `MainWindowViewModel`.
 - The ViewModel owns settings persistence, feature items, Piper choices and reset commands; the section
   state moved to `LayoutPersistenceService` in slice 6. SettingsPage keeps file pickers and visual ordering/reset feedback.
 - `InPortCounterViewModel` reacts to actual valid feedback-count changes since slice 5a, and
