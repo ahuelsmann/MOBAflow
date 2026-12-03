@@ -15,8 +15,12 @@ by MOBAsmart and MOBApi.
 2. On **Solution**, assign one Z21 to each project with **Z21 Finder**, or enter
    the IP address and UDP port in the project's properties (`21105` by default).
 3. Each project starts its own runtime and connects to its assigned Z21.
-4. Select a project to inspect its connection and track-power state in the
-   status bar; the other projects keep running.
+4. Select a project to inspect its operating-state badge, connection status and
+   track-power state in the status bar; the other projects keep running. If an
+   unexpected loss of the Z21 connection occurs, MOBAflow activates **Fail-Safe
+   Active** and opens a **Fail-safe mode active** banner at the top of the main
+   window. Operational controls such as **Track Power** remain blocked after the
+   Z21 reconnects until you select **Release Fail-Safe** in that banner.
 5. If you use MOBAsmart, keep **Auto-start REST API with MOBAflow** enabled or
    start MOBApi separately.
 

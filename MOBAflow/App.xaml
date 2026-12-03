@@ -71,6 +71,19 @@
                     <SolidColorBrush x:Key="MobaColumnPropertiesAccentBrush" Color="#FFC24600" />
                     <SolidColorBrush x:Key="MobaColumnPropertiesBadgeBackgroundBrush" Color="#1AC24600" />
                     <SolidColorBrush x:Key="MobaColumnPropertiesBadgeBorderBrush" Color="#4DC24600" />
+                    <!--  Shell Operating-State Status Badge (Fluent 2 semantic status tints, WCAG AA >= 5.98:1)  -->
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeBackgroundBrush" Color="#FFEAECEE" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeBorderBrush" Color="#FFC4C9D0" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeForegroundBrush" Color="#FF3B424C" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeBackgroundBrush" Color="#FFDFF6DD" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeBorderBrush" Color="#FF9FD89F" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeForegroundBrush" Color="#FF0B6A0B" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeBackgroundBrush" Color="#FFFFF4CE" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeBorderBrush" Color="#FFE0B95B" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeForegroundBrush" Color="#FF834C00" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeBackgroundBrush" Color="#FFFDE7E9" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeBorderBrush" Color="#FFF1A8AE" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeForegroundBrush" Color="#FFB10E1C" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="SurfaceSecondaryBrush" Color="#FF1F1F1F" />
@@ -127,6 +140,19 @@
                     <SolidColorBrush x:Key="MobaColumnPropertiesAccentBrush" Color="#FFFF8C3A" />
                     <SolidColorBrush x:Key="MobaColumnPropertiesBadgeBackgroundBrush" Color="#24FF8C3A" />
                     <SolidColorBrush x:Key="MobaColumnPropertiesBadgeBorderBrush" Color="#4DFF8C3A" />
+                    <!--  Shell Operating-State Status Badge (Fluent 2 semantic status tints, WCAG AA >= 6.28:1)  -->
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeBackgroundBrush" Color="#FF2E3238" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeBorderBrush" Color="#FF525964" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeForegroundBrush" Color="#FFD0D6DF" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeBackgroundBrush" Color="#FF1E3920" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeBorderBrush" Color="#FF336637" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeForegroundBrush" Color="#FF6CCB5F" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeBackgroundBrush" Color="#FF433519" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeBorderBrush" Color="#FF7A5F25" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeForegroundBrush" Color="#FFFFCA28" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeBackgroundBrush" Color="#FF442726" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeBorderBrush" Color="#FF8B3A38" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeForegroundBrush" Color="#FFFF99A4" />
                 </ResourceDictionary>
                 <!--  High Contrast: Windows contrast theme colors only, so the user's chosen theme decides every color  -->
                 <ResourceDictionary x:Key="HighContrast">
@@ -179,6 +205,18 @@
                     <SolidColorBrush x:Key="MobaColumnPropertiesAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="MobaColumnPropertiesBadgeBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="MobaColumnPropertiesBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateRecoveringBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateNormalBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeBorderBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateDegradedBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeBackgroundBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="MobaOperatingStateFailSafeBadgeForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

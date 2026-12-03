@@ -50,7 +50,13 @@ public partial class MainWindowViewModel
     /// Short operator-facing label shown in the status bar badge.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OperatingStateAccessibleName))]
     private string _operatingStateText = "Starting";
+
+    /// <summary>
+    /// Screen-reader accessible name for the shell operating-state badge.
+    /// </summary>
+    public string OperatingStateAccessibleName => $"Operating state: {OperatingStateText}";
 
     /// <summary>
     /// Short detail text shown next to the status badge.

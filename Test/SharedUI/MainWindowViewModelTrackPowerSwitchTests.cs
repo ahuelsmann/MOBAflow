@@ -70,6 +70,84 @@ internal sealed partial class MainWindowViewModelTrackPowerSwitchTests : IDispos
         runtime.Verify(value => value.SetTrackPowerAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Test]
+    public async Task OperatingStateAccessibleNameAndFailSafeReleaseFollowRuntimeSnapshots()
+    {
+        var runtime = CreateRuntimeMock();
+        runtime.Setup(value => value.AcknowledgeFailSafeAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var uiSettings = new UiSettings();
+        uiSettings.Application.AutoStartWebApp = false;
+        var viewModel = CreateViewModel(runtime, eventBus, uiSettings);
+        var changedProperties = new List<string?>();
+        viewModel.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        Assert.That(viewModel.OperatingStateAccessibleName, Is.EqualTo("Operating state: Recovering"));
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            IsConnected = false,
+            IsZ21Connecting = false,
+            HasSeenSuccessfulConnection = true,
+            IsOperatorAckRequired = true,
+            LastFailSafeReason = "Unexpected loss of the Z21 connection.",
+            StatusText = "Disconnected"
+        }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.OperatingState, Is.EqualTo(OperatingStateKind.FailSafe));
+            Assert.That(viewModel.OperatingStateAccessibleName, Is.EqualTo("Operating state: Fail-Safe Active"));
+            Assert.That(changedProperties, Does.Contain(nameof(MainWindowViewModel.OperatingStateAccessibleName)));
+            Assert.That(viewModel.ShowOperatingStateInfoBar, Is.True);
+            Assert.That(viewModel.IsFailSafeActive, Is.True);
+            Assert.That(viewModel.IsOperationalControlEnabled, Is.False);
+            Assert.That(viewModel.AcknowledgeOperatingStateCommand.CanExecute(null), Is.False);
+        }
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            IsConnected = true,
+            IsZ21Connecting = false,
+            HasSeenSuccessfulConnection = true,
+            IsOperatorAckRequired = true,
+            StatusText = "Connected"
+        }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.OperatingState, Is.EqualTo(OperatingStateKind.FailSafe));
+            Assert.That(viewModel.IsFailSafeActive, Is.True);
+            Assert.That(viewModel.IsOperationalControlEnabled, Is.False);
+            Assert.That(viewModel.AcknowledgeOperatingStateCommand.CanExecute(null), Is.True);
+        }
+
+        await viewModel.AcknowledgeOperatingStateCommand.ExecuteAsync(null).ConfigureAwait(false);
+        runtime.Verify(value => value.AcknowledgeFailSafeAsync(It.IsAny<CancellationToken>()), Times.Once);
+
+        changedProperties.Clear();
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            IsConnected = true,
+            IsZ21Connecting = false,
+            HasSeenSuccessfulConnection = true,
+            IsOperatorAckRequired = false,
+            StatusText = "Connected"
+        }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.OperatingState, Is.EqualTo(OperatingStateKind.Normal));
+            Assert.That(viewModel.OperatingStateAccessibleName, Is.EqualTo("Operating state: Normal"));
+            Assert.That(changedProperties, Does.Contain(nameof(MainWindowViewModel.OperatingStateAccessibleName)));
+            Assert.That(viewModel.ShowOperatingStateInfoBar, Is.False);
+            Assert.That(viewModel.IsFailSafeActive, Is.False);
+            Assert.That(viewModel.IsOperationalControlEnabled, Is.True);
+            Assert.That(viewModel.AcknowledgeOperatingStateCommand.CanExecute(null), Is.False);
+        }
+    }
+
     private static MobaRuntimeSnapshot CreateSnapshot(bool isConnected, bool trackPowerOn) => new()
     {
         IsConnected = isConnected,
@@ -89,11 +167,11 @@ internal sealed partial class MainWindowViewModelTrackPowerSwitchTests : IDispos
         return runtime;
     }
 
-    private MainWindowViewModel CreateViewModel(Mock<IMobaRuntime> runtime, EventBus eventBus)
+    private MainWindowViewModel CreateViewModel(Mock<IMobaRuntime> runtime, EventBus eventBus, UiSettings? uiSettings = null)
     {
         var dispatcher = ImmediateUiDispatcher.Instance;
         var session = TestSolutionSessions.Create(new Solution(), dispatcher, runtime.Object);
-        var settingsPage = TestSettingsPages.Create(new UiSettings(), dispatcher);
+        var settingsPage = TestSettingsPages.Create(uiSettings ?? new UiSettings(), dispatcher);
         var trainsPage = _rollingStockPages.GetTrainsPage(session, runtime.Object, null);
         var gateway = new LocalRuntimeCommandGateway(runtime.Object);
         return new MainWindowViewModel(

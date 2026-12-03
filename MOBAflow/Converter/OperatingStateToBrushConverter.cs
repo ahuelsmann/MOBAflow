@@ -2,15 +2,15 @@
 namespace Moba.MOBAflow.Converter;
 
 using Microsoft.UI;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 
+using Moba.MOBAflow.View;
 using Moba.SharedUI.Desktop.ViewModel;
 
-using Windows.UI;
-
 /// <summary>
-/// Converts <see cref="OperatingStateKind"/> values into subtle Fluent-style brushes for the shell status badge.
+/// Converts <see cref="OperatingStateKind"/> values into theme-aware Fluent brushes for the shell status badge.
 /// </summary>
 public sealed class OperatingStateToBrushConverter : IValueConverter
 {
@@ -19,24 +19,42 @@ public sealed class OperatingStateToBrushConverter : IValueConverter
         var state = value is OperatingStateKind operatingState
             ? operatingState
             : OperatingStateKind.Recovering;
-        var mode = parameter as string ?? "Foreground";
+        var role = parameter as string;
 
-        return mode.Equals("Background", StringComparison.OrdinalIgnoreCase)
-            ? new SolidColorBrush(WithAlpha(GetBaseColor(state), 0x18))
-            : new SolidColorBrush(GetBaseColor(state));
+        return ResolveBrush(role, state, ThemeResourceResolver.GetDefaultThemeRoot());
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
         => throw new NotSupportedException();
 
-    private static Color GetBaseColor(OperatingStateKind state) => state switch
+    internal static Brush ResolveBrush(string? role, OperatingStateKind state, FrameworkElement? element)
     {
-        OperatingStateKind.Normal => ColorHelper.FromArgb(0xFF, 0x0F, 0x7B, 0x0F),
-        OperatingStateKind.Degraded => ColorHelper.FromArgb(0xFF, 0x9A, 0x67, 0x00),
-        OperatingStateKind.FailSafe => ColorHelper.FromArgb(0xFF, 0xC4, 0x2B, 0x1C),
-        _ => ColorHelper.FromArgb(0xFF, 0x5F, 0x6A, 0x7D)
-    };
+        var resourceKey = ResolveResourceKey(role, state);
+        return ThemeResourceResolver.ResolveBrush(element, resourceKey, Colors.Transparent);
+    }
 
-    private static Color WithAlpha(Color color, byte alpha)
-        => ColorHelper.FromArgb(alpha, color.R, color.G, color.B);
+    internal static string ResolveResourceKey(string? role, OperatingStateKind state)
+    {
+        var normalizedRole = string.Equals(role, "Background", StringComparison.OrdinalIgnoreCase)
+            ? "Background"
+            : string.Equals(role, "Border", StringComparison.OrdinalIgnoreCase)
+                ? "Border"
+                : "Foreground";
+
+        return (normalizedRole, state) switch
+        {
+            ("Background", OperatingStateKind.Normal) => "MobaOperatingStateNormalBadgeBackgroundBrush",
+            ("Border", OperatingStateKind.Normal) => "MobaOperatingStateNormalBadgeBorderBrush",
+            ("Foreground", OperatingStateKind.Normal) => "MobaOperatingStateNormalBadgeForegroundBrush",
+            ("Background", OperatingStateKind.Degraded) => "MobaOperatingStateDegradedBadgeBackgroundBrush",
+            ("Border", OperatingStateKind.Degraded) => "MobaOperatingStateDegradedBadgeBorderBrush",
+            ("Foreground", OperatingStateKind.Degraded) => "MobaOperatingStateDegradedBadgeForegroundBrush",
+            ("Background", OperatingStateKind.FailSafe) => "MobaOperatingStateFailSafeBadgeBackgroundBrush",
+            ("Border", OperatingStateKind.FailSafe) => "MobaOperatingStateFailSafeBadgeBorderBrush",
+            ("Foreground", OperatingStateKind.FailSafe) => "MobaOperatingStateFailSafeBadgeForegroundBrush",
+            ("Background", _) => "MobaOperatingStateRecoveringBadgeBackgroundBrush",
+            ("Border", _) => "MobaOperatingStateRecoveringBadgeBorderBrush",
+            _ => "MobaOperatingStateRecoveringBadgeForegroundBrush"
+        };
+    }
 }
