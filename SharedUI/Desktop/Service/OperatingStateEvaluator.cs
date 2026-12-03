@@ -90,6 +90,10 @@ public static class OperatingStateEvaluator
             {
                 issues.Add("Speech provider unavailable");
             }
+            else if (input.SpeechHealthStatus.Contains("Announcement skipped", StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Add("Speech announcement skipped");
+            }
 
             if (issues.Count > 0)
             {

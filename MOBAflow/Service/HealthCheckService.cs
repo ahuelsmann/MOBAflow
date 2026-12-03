@@ -86,6 +86,17 @@ public partial class HealthCheckService : IDisposable
         _healthCheckTimer.Start();
     }
 
+    // A skipped announcement means nothing was spoken; a fallback still speaks, so only the status text changes.
+    private static (string Status, bool IsHealthy) DescribeSpeechHealth(SpeechHealthStatus health) =>
+        (health.IsAvailable, health.RecentIssue) switch
+        {
+            (_, SpeechDiagnosticKind.AnnouncementSkipped) => ("⚠️ Announcement skipped", false),
+            (true, SpeechDiagnosticKind.FallbackUsed) => ("⚠️ Ready (fallback used)", true),
+            (false, SpeechDiagnosticKind.FallbackUsed) => ("⚠️ Unavailable (fallback active)", true),
+            (true, _) => ("✅ Ready", true),
+            _ => ("⚠️ Unavailable", false)
+        };
+
     /// <summary>
     /// Performs a health check of all monitored services.
     /// </summary>
@@ -96,23 +107,13 @@ public partial class HealthCheckService : IDisposable
         var providerId = _speechHealthCheck.ProviderId;
         try
         {
-            var isHealthy = await _speechHealthCheck.TestConnectivityAsync();
+            var health = await _speechHealthCheck.CheckAsync();
             // Ignore a completed check for a provider that is no longer selected.
             if (providerId != _speechHealthCheck.ProviderId) return;
             var previousStatus = SpeechServiceStatus;
             var previousHealthy = IsSpeechServiceHealthy;
-            if (isHealthy)
-            {
-                SpeechServiceStatus = "✅ Ready";
-                IsSpeechServiceHealthy = true;
-                Console.WriteLine("✅ Speech provider: Ready");
-            }
-            else
-            {
-                SpeechServiceStatus = "⚠️ Unavailable";
-                IsSpeechServiceHealthy = false;
-                Console.WriteLine("⚠️ Speech provider: Unavailable");
-            }
+            (SpeechServiceStatus, IsSpeechServiceHealthy) = DescribeSpeechHealth(health);
+            Console.WriteLine($"Speech provider: {SpeechServiceStatus}");
             if (SpeechServiceStatus != previousStatus || IsSpeechServiceHealthy != previousHealthy)
             {
                 Console.WriteLine($"📊 Health status changed: {SpeechServiceStatus}");

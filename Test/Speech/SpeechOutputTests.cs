@@ -204,6 +204,62 @@ internal sealed class SpeechOutputTests
         Assert.That(await missing.TestConnectivityAsync().ConfigureAwait(false), Is.False);
     }
 
+#if WINDOWS
+    [Test]
+    public async Task HealthCheck_ReportsRecentFallbackAndSkippedAnnouncementsUntilTheyExpire()
+    {
+        var clock = new Moba.Test.Helpers.ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 8, 0, 0, TimeSpan.Zero));
+        var settings = new AppSettings();
+        settings.Speech.ProviderId = "azure";
+        settings.Speech.FallbackProviderId = "piper";
+        var azure = new FakeProvider("azure")
+        {
+            IsLocal = false,
+            Synthesize = (_, _) => Task.FromResult(SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure is unreachable."))
+        };
+        var piperAvailable = true;
+        var piper = new FakeProvider("piper")
+        {
+            CapabilityCheck = _ => Task.FromResult(new SpeechCapabilities([], true, true, piperAvailable))
+        };
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, piper], new FakePlayer(),
+            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty(), clock);
+        await using var outputLifetime = output.ConfigureAwait(false);
+        var health = new SpeechHealthCheck(output, clock);
+        using var service = new Moba.MOBAflow.Service.HealthCheckService(health,
+            NullLogger<Moba.MOBAflow.Service.HealthCheckService>.Instance,
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+
+        Assert.That((await health.CheckAsync().ConfigureAwait(false)).RecentIssue, Is.Null);
+        await output.SpeakAsync("Next stop Central.").ConfigureAwait(false);
+        var afterFallback = await health.CheckAsync().ConfigureAwait(false);
+        await service.PerformHealthCheckAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterFallback.IsAvailable, Is.True);
+            Assert.That(afterFallback.RecentIssue, Is.EqualTo(SpeechDiagnosticKind.FallbackUsed));
+            Assert.That(service.SpeechServiceStatus, Does.Contain("fallback used"));
+            Assert.That(service.IsSpeechServiceHealthy, Is.True, "A fallback still speaks.");
+        }
+
+        clock.Advance(SpeechHealthCheck.RecentIssueWindow + TimeSpan.FromSeconds(1));
+        await service.PerformHealthCheckAsync().ConfigureAwait(false);
+        Assert.That(service.SpeechServiceStatus, Does.Contain("Ready").And.Not.Contain("fallback"));
+
+        piperAvailable = false;
+        await output.SpeakAsync("Next stop East.").ConfigureAwait(false);
+        await service.PerformHealthCheckAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((await health.CheckAsync().ConfigureAwait(false)).RecentIssue, Is.EqualTo(SpeechDiagnosticKind.AnnouncementSkipped));
+            Assert.That(service.SpeechServiceStatus, Does.Contain("skipped"));
+            Assert.That(service.IsSpeechServiceHealthy, Is.False);
+        }
+    }
+#endif
+
     [Test]
     public async Task NullOutput_SucceedsWithoutAudioAndHonorsCancellation()
     {

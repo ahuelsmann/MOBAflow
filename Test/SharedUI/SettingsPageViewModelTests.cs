@@ -2,6 +2,7 @@
 namespace Moba.Test.SharedUI;
 
 using Microsoft.Extensions.Logging.Abstractions;
+using Moba.Test.Speech;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Interface;
 using Moba.SharedUI.Desktop.Service;
@@ -17,6 +18,9 @@ internal sealed class SettingsPageViewModelTests
 {
     private static readonly string[] ExpectedLanguages = ["de_DE", "en_US"];
     private static readonly string[] ExpectedVoices = ["en_US-test-low"];
+    private static readonly string[] ExpectedAllProviderIds = ["system-speech", "piper", "azure"];
+    private static readonly string[] ExpectedFallbackProviderIds = [string.Empty, "system-speech", "piper"];
+    private static readonly string[] ExpectedAzureProviderVoices = ["de-DE-KatjaNeural"];
 
     [Test]
     public void SettingChangesPreserveNormalizationAndDoNotSaveUnchangedValues()
@@ -424,10 +428,381 @@ internal sealed class SettingsPageViewModelTests
         }
     }
 
-    private static (SettingsPageViewModel ViewModel, UiSettings Settings, Mock<ISettingsService> Persistence, Mock<IUiDispatcher> Dispatcher)
-        Create(ISpeechOutput? speech = null, IFeatureTogglePageProvider? provider = null)
+    [Test]
+    public void SpeechProviders_AreListedFromRegisteredProvidersAndFallbacksAreLocalOnly()
     {
-        var (viewModel, settings, persistence, dispatcher, _) = CreateWithLayout(speech, provider);
+        var (viewModel, _, _, _) = Create(speechProviders: Providers());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.AvailableSpeechProviders.Select(option => option.Id),
+                Is.EqualTo(ExpectedAllProviderIds));
+            Assert.That(viewModel.AvailableFallbackProviders.Select(option => option.Id),
+                Is.EqualTo(ExpectedFallbackProviderIds));
+            Assert.That(viewModel.AvailableFallbackProviders[0].DisplayName, Is.EqualTo("None"));
+        }
+    }
+
+    [Test]
+    public void SpeechProviders_FallBackToBuiltInEntriesWithoutRegisteredProviders()
+    {
+        var (viewModel, _, _, _) = Create();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.AvailableSpeechProviders.Select(option => option.Id),
+                Is.EqualTo(ExpectedAllProviderIds));
+            Assert.That(viewModel.AvailableFallbackProviders.Select(option => option.Id),
+                Is.EqualTo(ExpectedFallbackProviderIds));
+            Assert.That(viewModel.SupportsSpeechRate, Is.True);
+            Assert.That(viewModel.SupportsSpeechVolume, Is.True);
+            Assert.That(viewModel.IsSelectedProviderAvailable, Is.True);
+        }
+    }
+
+    [Test]
+    public void ProviderSelectionFlags_FollowTheSelectedProvider()
+    {
+        var (viewModel, _, _, _) = Create();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsSystemSpeechProviderSelected, Is.True);
+            viewModel.SelectedSpeechProviderId = "azure";
+            Assert.That(viewModel.IsAzureSpeechProviderSelected, Is.True);
+            Assert.That(viewModel.IsSystemSpeechProviderSelected, Is.False);
+            Assert.That(viewModel.IsPiperSpeechProviderSelected, Is.False);
+            viewModel.SelectedSpeechProviderId = "piper";
+            Assert.That(viewModel.IsPiperSpeechProviderSelected, Is.True);
+            Assert.That(viewModel.IsSystemSpeechProviderSelected, Is.False);
+            Assert.That(viewModel.IsAzureSpeechProviderSelected, Is.False);
+        }
+    }
+
+    [Test]
+    public void Capabilities_DisableUnsupportedOptionsAndListVoices()
+    {
+        var azure = new SpeechOutputTests.FakeProvider("azure")
+        {
+            IsLocal = false,
+            Capabilities = new SpeechCapabilities((SpeechVoice[])[new SpeechVoice("de-DE-KatjaNeural", "de-DE")], false, false)
+        };
+        var system = new SpeechOutputTests.FakeProvider("system-speech");
+        var (viewModel, _, _, _) = Create(speechProviders: (ISpeechProvider[])[system, azure], configure: settings => settings.Speech.ProviderId = "azure");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.SupportsSpeechRate, Is.False);
+            Assert.That(viewModel.SupportsSpeechVolume, Is.False);
+            Assert.That(viewModel.SpeechRateDescription, Is.EqualTo("Not supported by the selected provider."));
+            Assert.That(viewModel.SpeechVolumeDescription, Is.EqualTo("Not supported by the selected provider."));
+            Assert.That(viewModel.AvailableProviderVoices, Is.EqualTo(ExpectedAzureProviderVoices));
+            Assert.That(viewModel.HasAvailableProviderVoices, Is.True);
+            viewModel.SelectedAzureVoiceOption = "de-DE-KatjaNeural";
+            Assert.That(viewModel.AzureDefaultVoiceName, Is.EqualTo("de-DE-KatjaNeural"));
+        }
+
+        viewModel.SelectedSpeechProviderId = "system-speech";
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.SupportsSpeechRate, Is.True);
+            Assert.That(viewModel.SupportsSpeechVolume, Is.True);
+            Assert.That(viewModel.SpeechRateDescription, Does.Contain("Adjust speech speed"));
+            Assert.That(viewModel.SpeechVolumeDescription, Does.Contain("Adjust speech volume"));
+            Assert.That(viewModel.AvailableProviderVoices, Is.Empty);
+            Assert.That(viewModel.HasAvailableProviderVoices, Is.False);
+        }
+    }
+
+    [Test]
+    public void Capabilities_ReportUnavailableProviderWithItsReason()
+    {
+        var piper = new SpeechOutputTests.FakeProvider("piper")
+        {
+            Capabilities = new SpeechCapabilities([], true, true, false, "Piper model is missing.")
+        };
+        var (viewModel, _, _, _) = Create(speechProviders: (ISpeechProvider[])[piper], configure: settings => settings.Speech.ProviderId = "piper");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsSelectedProviderAvailable, Is.False);
+            Assert.That(viewModel.IsSelectedProviderUnavailable, Is.True);
+            Assert.That(viewModel.SelectedProviderStatusMessage, Is.EqualTo("Piper model is missing."));
+        }
+    }
+
+    [Test]
+    public void Capabilities_UnreadableProviderStatusIsReportedAsUnavailable()
+    {
+        var piper = new SpeechOutputTests.FakeProvider("piper")
+        {
+            CapabilityCheck = _ => throw new InvalidOperationException("boom")
+        };
+        var (viewModel, _, _, _) = Create(speechProviders: (ISpeechProvider[])[piper], configure: settings => settings.Speech.ProviderId = "piper");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsSelectedProviderAvailable, Is.False);
+            Assert.That(viewModel.SelectedProviderStatusMessage, Is.EqualTo("The provider status could not be read."));
+        }
+    }
+
+    [Test]
+    public async Task Capabilities_IgnoreAResultForAProviderThatIsNoLongerSelected()
+    {
+        var slowResult = new TaskCompletionSource<SpeechCapabilities>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slow = new SpeechOutputTests.FakeProvider("piper") { CapabilityCheck = _ => slowResult.Task };
+        var system = new SpeechOutputTests.FakeProvider("system-speech")
+        {
+            Capabilities = new SpeechCapabilities([], true, false)
+        };
+        var (viewModel, _, _, _) = Create(speechProviders: (ISpeechProvider[])[system, slow], configure: settings => settings.Speech.ProviderId = "piper");
+
+        viewModel.SelectedSpeechProviderId = "system-speech";
+        slowResult.SetResult(new SpeechCapabilities((SpeechVoice[])[new SpeechVoice("stale", "en-US")], false, true, false, "Stale."));
+        await viewModel.RefreshProviderCapabilitiesAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.SupportsSpeechRate, Is.True);
+            Assert.That(viewModel.SupportsSpeechVolume, Is.False);
+            Assert.That(viewModel.IsSelectedProviderAvailable, Is.True);
+            Assert.That(viewModel.AvailableProviderVoices, Is.Empty);
+        }
+    }
+
+    [Test]
+    public void AzureRegionAndVoice_ArePersistedAsNonSecretSettings()
+    {
+        var (viewModel, settings, persistence, _) = Create(speechProviders: Providers());
+
+        viewModel.AzureRegion = "  germanywestcentral ";
+        viewModel.AzureDefaultVoiceName = "de-DE-KatjaNeural";
+        viewModel.AzureRegion = "germanywestcentral";
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(settings.Speech.Azure.Region, Is.EqualTo("germanywestcentral"));
+            Assert.That(settings.Speech.Azure.DefaultVoiceName, Is.EqualTo("de-DE-KatjaNeural"));
+            Assert.That(viewModel.AzureRegion, Is.EqualTo("germanywestcentral"));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(settings), Times.Exactly(2));
+    }
+
+    [Test]
+    public void AzureApiKey_IsStoredInTheCredentialStoreAndNeverInSettings()
+    {
+        const string secret = "secret-key-123";
+        var store = new InMemoryCredentialStore();
+        var (viewModel, settings, persistence, _) = Create(speechProviders: Providers(), credentialStore: store);
+        Assert.That(viewModel.HasAzureApiKey, Is.False);
+
+        var saved = viewModel.SaveAzureApiKey($"  {secret}  ");
+        var settingsJson = System.Text.Json.JsonSerializer.Serialize(settings);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Is.True);
+            Assert.That(store.GetSecret("azure"), Is.EqualTo(secret));
+            Assert.That(viewModel.HasAzureApiKey, Is.True);
+            Assert.That(viewModel.AzureApiKeyStatus, Does.Not.Contain(secret));
+            Assert.That(settingsJson, Does.Not.Contain(secret));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(It.IsAny<UiSettings>()), Times.Never);
+
+        viewModel.ClearAzureApiKeyCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(store.GetSecret("azure"), Is.Empty);
+            Assert.That(viewModel.HasAzureApiKey, Is.False);
+        }
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    public void AzureApiKey_EmptyInputIsRejectedWithoutTouchingTheStore(string? key)
+    {
+        var store = new InMemoryCredentialStore();
+        store.SetSecret("azure", "existing");
+        var (viewModel, _, _, _) = Create(speechProviders: Providers(), credentialStore: store);
+
+        var saved = viewModel.SaveAzureApiKey(key);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Is.False);
+            Assert.That(store.GetSecret("azure"), Is.EqualTo("existing"));
+            Assert.That(viewModel.AzureApiKeyStatus, Is.EqualTo("Enter an API key to save."));
+        }
+    }
+
+    [Test]
+    public void AzureApiKey_StoreFailureReportsAGenericMessageWithoutTheKey()
+    {
+        const string secret = "secret-key-456";
+        var store = new InMemoryCredentialStore { FailOnWrite = true };
+        var (viewModel, _, _, _) = Create(speechProviders: Providers(), credentialStore: store);
+
+        var saved = viewModel.SaveAzureApiKey(secret);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Is.False);
+            Assert.That(viewModel.HasAzureApiKey, Is.False);
+            Assert.That(viewModel.AzureApiKeyStatus, Does.Not.Contain(secret));
+            Assert.That(viewModel.AzureApiKeyStatus, Does.Contain("could not be saved"));
+        }
+    }
+
+    [Test]
+    public void AzureApiKey_ExistingKeyIsDetectedAtStartup()
+    {
+        var store = new InMemoryCredentialStore();
+        store.SetSecret("azure", "existing");
+        var (viewModel, _, _, _) = Create(speechProviders: Providers(), credentialStore: store);
+
+        Assert.That(viewModel.HasAzureApiKey, Is.True);
+    }
+
+    [Test]
+    public void FallbackProvider_IsPersistedAndNoneClearsIt()
+    {
+        var (viewModel, settings, persistence, _) = Create(speechProviders: Providers());
+
+        viewModel.SelectedFallbackProviderId = "system-speech";
+        viewModel.SelectedFallbackProviderId = "system-speech";
+        Assert.That(settings.Speech.FallbackProviderId, Is.EqualTo("system-speech"));
+
+        viewModel.SelectedFallbackProviderId = string.Empty;
+
+        Assert.That(settings.Speech.FallbackProviderId, Is.Empty);
+        persistence.Verify(service => service.SaveSettingsAsync(settings), Times.Exactly(2));
+    }
+
+    [Test]
+    public void CacheSizeLimit_IsPersistedAndIgnoresInvalidNumberBoxValues()
+    {
+        var (viewModel, settings, persistence, _) = Create();
+
+        viewModel.SpeechCacheSizeLimitMegabytes = 250;
+        viewModel.SpeechCacheSizeLimitMegabytes = double.NaN;
+        viewModel.SpeechCacheSizeLimitMegabytes = -5;
+
+        Assert.That(settings.Speech.CacheSizeLimitMegabytes, Is.EqualTo(250));
+        persistence.Verify(service => service.SaveSettingsAsync(settings), Times.Once);
+    }
+
+    [Test]
+    public async Task CacheCommands_ShowTheSizeAndClearThroughSpeechOutput()
+    {
+        var size = 3L * 1024 * 1024;
+        var cache = new Mock<IAudioCache>();
+        cache.Setup(value => value.GetSizeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => size);
+        cache.Setup(value => value.ClearAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => size = 0).Returns(Task.CompletedTask);
+        var output = new SpeechOutput(new UiSettings(), [], new SpeechOutputTests.FakePlayer(),
+            NullLogger<SpeechOutput>.Instance, cache.Object);
+        await using var outputLifetime = output.ConfigureAwait(false);
+        var (viewModel, _, _, _) = Create(speech: output);
+
+        await viewModel.RefreshSpeechCacheSizeCommand.ExecuteAsync(null).ConfigureAwait(false);
+        Assert.That(viewModel.SpeechCacheSizeDisplay, Is.EqualTo("3.0 MB"));
+
+        await viewModel.ClearSpeechCacheCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        Assert.That(viewModel.SpeechCacheSizeDisplay, Is.EqualTo("0 B"));
+        cache.Verify(value => value.ClearAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task CacheCommands_ReportWhenNoCacheIsAvailable()
+    {
+        var (viewModel, _, _, _) = Create();
+
+        await viewModel.RefreshSpeechCacheSizeCommand.ExecuteAsync(null).ConfigureAwait(false);
+        await viewModel.ClearSpeechCacheCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        Assert.That(viewModel.SpeechCacheSizeDisplay, Is.EqualTo("Cache not available"));
+    }
+
+    [Test]
+    public async Task Diagnostics_ShowTheLastFallbackAndPendingCount()
+    {
+        var settings = new UiSettings();
+        settings.Speech.ProviderId = "azure";
+        settings.Speech.FallbackProviderId = "piper";
+        var azure = new SpeechOutputTests.FakeProvider("azure")
+        {
+            IsLocal = false,
+            Synthesize = (_, _) => Task.FromResult(SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure is unreachable."))
+        };
+        var piper = new SpeechOutputTests.FakeProvider("piper");
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, piper], new SpeechOutputTests.FakePlayer(),
+            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty());
+        await using var outputLifetime = output.ConfigureAwait(false);
+        var (listening, _, _, _) = Create(speech: output);
+        Assert.That(listening.HasSpeechDiagnostic, Is.False);
+
+        await output.SpeakAsync("Next stop Central.").ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(listening.HasSpeechDiagnostic, Is.True);
+            Assert.That(listening.LastSpeechDiagnosticMessage, Does.Contain("Fallback used"));
+            Assert.That(listening.PendingSpeechSynthesisCount, Is.GreaterThanOrEqualTo(0));
+        }
+    }
+
+    [Test]
+    public async Task Diagnostics_ShowASkippedAnnouncement()
+    {
+        var settings = new UiSettings();
+        var output = new SpeechOutput(settings, [], new SpeechOutputTests.FakePlayer(),
+            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty());
+        await using var outputLifetime = output.ConfigureAwait(false);
+        var (viewModel, _, _, _) = Create(speech: output);
+
+        await output.SpeakAsync("Next stop Central.").ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.HasSpeechDiagnostic, Is.True);
+            Assert.That(viewModel.LastSpeechDiagnosticMessage, Does.Contain("Announcement skipped"));
+        }
+    }
+
+    private static ISpeechProvider[] Providers() =>
+    [
+        new SpeechOutputTests.FakeProvider("system-speech"),
+        new SpeechOutputTests.FakeProvider("piper"),
+        new SpeechOutputTests.FakeProvider("azure") { IsLocal = false }
+    ];
+
+    private sealed class InMemoryCredentialStore : ISpeechCredentialStore
+    {
+        private readonly Dictionary<string, string> _secrets = [];
+        public bool FailOnWrite { get; init; }
+        public string GetSecret(string providerId) => _secrets.GetValueOrDefault(providerId, string.Empty);
+
+        public void SetSecret(string providerId, string secret)
+        {
+            if (FailOnWrite) throw new InvalidOperationException("Credential store unavailable.");
+            _secrets[providerId] = secret;
+        }
+
+        public void DeleteSecret(string providerId) => _secrets.Remove(providerId);
+    }
+
+    private static (SettingsPageViewModel ViewModel, UiSettings Settings, Mock<ISettingsService> Persistence, Mock<IUiDispatcher> Dispatcher)
+        Create(ISpeechOutput? speech = null, IFeatureTogglePageProvider? provider = null,
+            IEnumerable<ISpeechProvider>? speechProviders = null, ISpeechCredentialStore? credentialStore = null,
+            Action<UiSettings>? configure = null)
+    {
+        var (viewModel, settings, persistence, dispatcher, _) =
+            CreateWithLayout(speech, provider, speechProviders, credentialStore, configure);
         return (viewModel, settings, persistence, dispatcher);
     }
 
@@ -437,9 +812,12 @@ internal sealed class SettingsPageViewModelTests
         Mock<ISettingsService> Persistence,
         Mock<IUiDispatcher> Dispatcher,
         LayoutPersistenceService Layout)
-        CreateWithLayout(ISpeechOutput? speech = null, IFeatureTogglePageProvider? provider = null)
+        CreateWithLayout(ISpeechOutput? speech = null, IFeatureTogglePageProvider? provider = null,
+            IEnumerable<ISpeechProvider>? speechProviders = null, ISpeechCredentialStore? credentialStore = null,
+            Action<UiSettings>? configure = null)
     {
         var settings = new UiSettings();
+        configure?.Invoke(settings);
         var persistence = new Mock<ISettingsService>();
         persistence.Setup(service => service.GetSettings()).Returns(settings);
         persistence.Setup(service => service.SaveSettingsAsync(settings)).Returns(Task.CompletedTask);
@@ -448,7 +826,7 @@ internal sealed class SettingsPageViewModelTests
         var layout = TestLayouts.Create(persistence.Object);
         var viewModel = new SettingsPageViewModel(settings, persistence.Object, layout, dispatcher.Object,
             NullLogger<SettingsPageViewModel>.Instance, provider ?? TestSettingsPages.NoFeatureToggles(),
-            speech ?? new NullSpeechOutput());
+            speech ?? new NullSpeechOutput(), speechProviders, credentialStore);
         return (viewModel, settings, persistence, dispatcher, layout);
     }
 }

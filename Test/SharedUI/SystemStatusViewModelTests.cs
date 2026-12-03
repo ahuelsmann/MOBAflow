@@ -278,11 +278,14 @@ internal sealed partial class SystemStatusViewModelTests : IDisposable
         }
     }
 
-    [TestCase("Ready", "\uE930", "Green", "Speech: Ready")]
-    [TestCase("✅ Ready", "\uE930", "Green", "Speech: Ready")]
+    [TestCase("Ready", "\uE930", "SystemFillColorSuccessBrush", "Speech: Ready")]
+    [TestCase("✅ Ready", "\uE930", "SystemFillColorSuccessBrush", "Speech: Ready")]
     [TestCase("Not Configured", "\uE7BA", "SystemFillColorCautionBrush", "Speech: Not Configured")]
-    [TestCase("❌ Failed: no voice", "\uE711", "Red", "Speech: Failed: no voice")]
+    [TestCase("❌ Failed: no voice", "\uE711", "SystemFillColorCriticalBrush", "Speech: Failed: no voice")]
     [TestCase("⏳ Initializing...", "\uE946", "SystemFillColorCautionBrush", "Speech: Initializing...")]
+    [TestCase("⚠️ Ready (fallback used)", "\uE7BA", "SystemFillColorCautionBrush", "Speech: Ready (fallback used)")]
+    [TestCase("⚠️ Unavailable (fallback active)", "\uE7BA", "SystemFillColorCautionBrush", "Speech: Unavailable (fallback active)")]
+    [TestCase("⚠️ Announcement skipped", "\uE7BA", "SystemFillColorCautionBrush", "Speech: Announcement skipped")]
     public void HealthStatusMapsToIconColorAndDisplayText(string status, string icon, string color, string displayText)
     {
         var viewModel = CreateViewModel();

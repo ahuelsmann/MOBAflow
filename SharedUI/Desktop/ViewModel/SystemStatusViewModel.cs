@@ -91,10 +91,16 @@ public sealed partial class SystemStatusViewModel : ObservableObject, IDisposabl
 
         SpeechHealthStatus = $"Speech: {statusMessage.TrimStart('✅', '❌', '⚠', '️', '⏳', ' ')}";
 
-        if (statusMessage.Contains("Ready", StringComparison.OrdinalIgnoreCase))
+        if (statusMessage.Contains("fallback", StringComparison.OrdinalIgnoreCase)
+            || statusMessage.Contains("skipped", StringComparison.OrdinalIgnoreCase))
+        {
+            SpeechHealthIcon = "\uE7BA"; // Warning: speech works through the fallback, or was skipped
+            SpeechHealthColor = "SystemFillColorCautionBrush";
+        }
+        else if (statusMessage.Contains("Ready", StringComparison.OrdinalIgnoreCase))
         {
             SpeechHealthIcon = "\uE930"; // Checkmark circle
-            SpeechHealthColor = "Green";
+            SpeechHealthColor = "SystemFillColorSuccessBrush";
         }
         else if (statusMessage.Contains("Not Configured", StringComparison.OrdinalIgnoreCase) || statusMessage.Contains("Unavailable", StringComparison.OrdinalIgnoreCase))
         {
@@ -104,7 +110,7 @@ public sealed partial class SystemStatusViewModel : ObservableObject, IDisposabl
         else if (statusMessage.Contains("Failed", StringComparison.OrdinalIgnoreCase))
         {
             SpeechHealthIcon = "\uE711"; // Error
-            SpeechHealthColor = "Red";
+            SpeechHealthColor = "SystemFillColorCriticalBrush";
         }
         else // Initializing
         {

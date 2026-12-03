@@ -183,6 +183,7 @@
                         <!--  Speech Engine Selection  -->
                         <ComboBox
                             HorizontalAlignment="Left"
+                            AutomationProperties.Name="Speech provider"
                             Header="Speech Provider"
                             ItemsSource="{x:Bind ViewModel.AvailableSpeechProviders}"
                             SelectedValuePath="Id"
@@ -197,12 +198,117 @@
                             </ComboBox.ItemTemplate>
                         </ComboBox>
 
-                        <TextBox
+                        <!--  Selected provider availability  -->
+                        <TextBlock
+                            AutomationProperties.LiveSetting="Polite"
+                            AutomationProperties.Name="Speech provider status"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.SelectedProviderStatusMessage, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.IsSelectedProviderAvailable, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <InfoBar
+                            AutomationProperties.LiveSetting="Polite"
+                            AutomationProperties.Name="Speech provider unavailable"
+                            IsClosable="False"
+                            IsOpen="{x:Bind ViewModel.IsSelectedProviderUnavailable, Mode=OneWay}"
+                            Message="{x:Bind ViewModel.SelectedProviderStatusMessage, Mode=OneWay}"
+                            Severity="Warning"
+                            Title="Provider unavailable"
+                            Visibility="{x:Bind ViewModel.IsSelectedProviderUnavailable, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                        <!--  Fallback provider  -->
+                        <ComboBox
                             HorizontalAlignment="Left"
-                            Header="Windows Voice"
-                            PlaceholderText="Leave empty to use the installed default voice"
-                            Text="{x:Bind ViewModel.SystemSpeechDefaultVoiceName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                            Visibility="{x:Bind ViewModel.IsSystemSpeechProviderSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            AutomationProperties.Name="Fallback speech provider"
+                            DisplayMemberPath="DisplayName"
+                            Header="Fallback Provider"
+                            ItemsSource="{x:Bind ViewModel.AvailableFallbackProviders}"
+                            SelectedValue="{x:Bind ViewModel.SelectedFallbackProviderId, Mode=TwoWay}"
+                            SelectedValuePath="Id">
+                            <ComboBox.Description>
+                                <TextBlock Text="A local provider that speaks when the selected provider is unavailable" TextWrapping="Wrap" />
+                            </ComboBox.Description>
+                        </ComboBox>
+
+                        <!--  Azure AI Speech (only shown when Azure provider selected)  -->
+                        <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.IsAzureSpeechProviderSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <InfoBar
+                                IsClosable="False"
+                                IsOpen="True"
+                                Message="Azure AI Speech is a cloud service. Announcements are cached locally and the fallback provider speaks while Azure is unreachable."
+                                Severity="Informational" />
+
+                            <TextBox
+                                HorizontalAlignment="Left"
+                                AutomationProperties.Name="Azure region"
+                                Header="Azure Region"
+                                PlaceholderText="For example germanywestcentral"
+                                Text="{x:Bind ViewModel.AzureRegion, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ComboBox
+                                    MinWidth="240"
+                                    AutomationProperties.Name="Suggested Azure voices"
+                                    Header="Suggested Voices"
+                                    ItemsSource="{x:Bind ViewModel.AvailableProviderVoices, Mode=OneWay}"
+                                    SelectedItem="{x:Bind ViewModel.SelectedAzureVoiceOption, Mode=TwoWay}"
+                                    Visibility="{x:Bind ViewModel.HasAvailableProviderVoices, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBox
+                                    MinWidth="260"
+                                    HorizontalAlignment="Left"
+                                    AutomationProperties.Name="Azure default voice"
+                                    Header="Default Voice"
+                                    PlaceholderText="For example de-DE-KatjaNeural"
+                                    Text="{x:Bind ViewModel.AzureDefaultVoiceName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+
+                            <PasswordBox
+                                x:Name="AzureApiKeyBox"
+                                Width="320"
+                                HorizontalAlignment="Left"
+                                AutomationProperties.Name="Azure API key"
+                                Header="API Key"
+                                PlaceholderText="Paste the Azure AI Speech key">
+                                <PasswordBox.Description>
+                                    <TextBlock
+                                        AutomationProperties.LiveSetting="Polite"
+                                        Text="{x:Bind ViewModel.AzureApiKeyStatus, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+                                </PasswordBox.Description>
+                            </PasswordBox>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    AutomationProperties.Name="Save Azure API key"
+                                    Click="SaveAzureApiKey_Click"
+                                    Content="Save Key" />
+                                <Button
+                                    AutomationProperties.Name="Clear Azure API key"
+                                    Command="{x:Bind ViewModel.ClearAzureApiKeyCommand}"
+                                    Content="Clear Key"
+                                    IsEnabled="{x:Bind ViewModel.HasAzureApiKey, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            Visibility="{x:Bind ViewModel.IsSystemSpeechProviderSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <ComboBox
+                                MinWidth="240"
+                                AutomationProperties.Name="Installed Windows voices"
+                                Header="Installed Windows Voices"
+                                ItemsSource="{x:Bind ViewModel.AvailableProviderVoices, Mode=OneWay}"
+                                SelectedItem="{x:Bind ViewModel.SelectedSystemSpeechVoiceOption, Mode=TwoWay}"
+                                Visibility="{x:Bind ViewModel.HasAvailableProviderVoices, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <TextBox
+                                MinWidth="260"
+                                HorizontalAlignment="Left"
+                                AutomationProperties.Name="Windows default voice"
+                                Header="Windows Voice"
+                                PlaceholderText="Leave empty to use the installed default voice"
+                                Text="{x:Bind ViewModel.SystemSpeechDefaultVoiceName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                        </StackPanel>
 
                         <!--  Piper Settings (only shown when Piper provider selected)  -->
                         <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.IsPiperSpeechProviderSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -251,6 +357,7 @@
                                 </TextBox>
                                 <Button
                                     Margin="0,28,0,0"
+                                    AutomationProperties.Name="Browse Piper executable"
                                     Click="BrowsePiperExecutable_Click"
                                     Content="Browse..." />
                             </StackPanel>
@@ -267,6 +374,7 @@
                                 </TextBox>
                                 <Button
                                     Margin="0,28,0,0"
+                                    AutomationProperties.Name="Browse Piper model"
                                     Click="BrowsePiperModel_Click"
                                     Content="Browse..." />
                             </StackPanel>
@@ -283,6 +391,7 @@
                                 </TextBox>
                                 <Button
                                     Margin="0,28,0,0"
+                                    AutomationProperties.Name="Browse Piper config"
                                     Click="BrowsePiperConfig_Click"
                                     Content="Browse..." />
                             </StackPanel>
@@ -320,27 +429,84 @@
 
                         <NumberBox
                             HorizontalAlignment="Left"
+                            AutomationProperties.Name="Speech rate"
                             Header="Speech Rate"
+                            IsEnabled="{x:Bind ViewModel.SupportsSpeechRate, Mode=OneWay}"
                             Maximum="10"
                             Minimum="-10"
                             SpinButtonPlacementMode="Inline"
                             Value="{x:Bind ViewModel.SpeechRate, Mode=TwoWay}">
                             <NumberBox.Description>
-                                <TextBlock Text="Adjust speech speed (-10 = slowest, 0 = normal, 10 = fastest)" TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind ViewModel.SpeechRateDescription, Mode=OneWay}" TextWrapping="Wrap" />
                             </NumberBox.Description>
                         </NumberBox>
 
                         <NumberBox
                             HorizontalAlignment="Left"
+                            AutomationProperties.Name="Speech volume"
                             Header="Speech Volume"
+                            IsEnabled="{x:Bind ViewModel.SupportsSpeechVolume, Mode=OneWay}"
                             Maximum="100"
                             Minimum="0"
                             SpinButtonPlacementMode="Inline"
                             Value="{x:Bind ViewModel.SpeechVolume, Mode=TwoWay}">
                             <NumberBox.Description>
-                                <TextBlock Text="Adjust speech volume (0-100)" TextWrapping="Wrap" />
+                                <TextBlock Text="{x:Bind ViewModel.SpeechVolumeDescription, Mode=OneWay}" TextWrapping="Wrap" />
                             </NumberBox.Description>
                         </NumberBox>
+
+                        <!--  Audio cache  -->
+                        <StackPanel Spacing="8">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Audio Cache" />
+                            <NumberBox
+                                HorizontalAlignment="Left"
+                                AutomationProperties.Name="Audio cache size limit in megabytes"
+                                Header="Cache Size Limit (MB)"
+                                Minimum="0"
+                                SmallChange="50"
+                                SpinButtonPlacementMode="Inline"
+                                Value="{x:Bind ViewModel.SpeechCacheSizeLimitMegabytes, Mode=TwoWay}">
+                                <NumberBox.Description>
+                                    <TextBlock Text="0 disables the cache" TextWrapping="Wrap" />
+                                </NumberBox.Description>
+                            </NumberBox>
+                            <TextBlock
+                                AutomationProperties.LiveSetting="Polite"
+                                AutomationProperties.Name="Audio cache size"
+                                Text="{x:Bind ViewModel.SpeechCacheSizeDisplay, Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    AutomationProperties.Name="Refresh audio cache size"
+                                    Command="{x:Bind ViewModel.RefreshSpeechCacheSizeCommand}"
+                                    Content="Refresh" />
+                                <Button
+                                    AutomationProperties.Name="Clear audio cache"
+                                    Command="{x:Bind ViewModel.ClearSpeechCacheCommand}"
+                                    Content="Clear Cache" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!--  Speech diagnostics  -->
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Speech Diagnostics" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="The latest fallback or skipped announcement appears here."
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                AutomationProperties.LiveSetting="Polite"
+                                AutomationProperties.Name="Last speech diagnostic"
+                                Text="{x:Bind ViewModel.LastSpeechDiagnosticMessage, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.HasSpeechDiagnostic, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Pending syntheses:" />
+                                <TextBlock
+                                    AutomationProperties.Name="Pending speech syntheses"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ViewModel.PendingSpeechSynthesisCount, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
 
                         <!--  Test Message TextBox  -->
                         <TextBox

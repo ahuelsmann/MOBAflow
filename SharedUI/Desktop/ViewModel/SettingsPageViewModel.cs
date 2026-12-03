@@ -15,7 +15,10 @@ using Microsoft.Extensions.Logging;
 using Speech.Base;
 
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
 using System.IO;
+using System.Net.Http;
 
 /// <summary>
 /// Owns application settings presentation, speech testing and immediate persistence.
@@ -30,6 +33,9 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     private readonly ILogger<SettingsPageViewModel> _logger;
     private readonly IFeatureTogglePageProvider _featureTogglePageProvider;
     private readonly ISpeechOutput _speechOutput;
+    private readonly List<ISpeechProvider> _speechProviders;
+    private readonly ISpeechCredentialStore _credentialStore;
+    private int _capabilityRequestVersion;
 
     /// <summary>Creates shared settings presentation state with host-provided persistence and speech integration.</summary>
     /// <param name="settings">The shared application settings this page edits.</param>
@@ -38,6 +44,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     /// <param name="logger">Logger for persistence and speech test failures.</param>
     /// <param name="featureTogglePageProvider">Pages that can be switched on and off in Settings.</param>
     /// <param name="speechOutput">Speaks the speech test message with the current provider and options.</param>
+    /// <param name="speechProviders">Registered synthesis providers; null lists the built-in provider IDs without capability checks.</param>
+    /// <param name="credentialStore">Operating-system store for the Azure subscription key; null disables key storage.</param>
     public SettingsPageViewModel(
         UiSettings settings,
         ISettingsService settingsService,
@@ -45,7 +53,9 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         IUiDispatcher uiDispatcher,
         ILogger<SettingsPageViewModel> logger,
         IFeatureTogglePageProvider featureTogglePageProvider,
-        ISpeechOutput speechOutput)
+        ISpeechOutput speechOutput,
+        IEnumerable<ISpeechProvider>? speechProviders = null,
+        ISpeechCredentialStore? credentialStore = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(settingsService);
@@ -61,7 +71,35 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         _logger = logger;
         _featureTogglePageProvider = featureTogglePageProvider;
         _speechOutput = speechOutput;
+        _speechProviders = speechProviders?.ToList() ?? [];
+        _credentialStore = credentialStore ?? new NullSpeechCredentialStore();
+        InitializeSpeechProviders(speechProviders is not null);
         InitializeFeatureToggleItems();
+        RefreshAzureApiKeyState();
+        if (_speechOutput is SpeechOutput output)
+        {
+            SubscribeToDiagnostics(output);
+            ApplySpeechDiagnostic(output.LastDiagnostic, output.PendingSynthesisCount);
+        }
+
+        RefreshProviderCapabilitiesInBackground();
+    }
+
+    private void SubscribeToDiagnostics(SpeechOutput output)
+    {
+        var weakThis = new WeakReference<SettingsPageViewModel>(this);
+        void Handler(object? sender, SpeechDiagnosticEventArgs e)
+        {
+            if (weakThis.TryGetTarget(out var target))
+            {
+                target.OnSpeechDiagnosticRecorded(sender, e);
+            }
+            else
+            {
+                output.DiagnosticRecorded -= Handler;
+            }
+        }
+        output.DiagnosticRecorded += Handler;
     }
 
     /// <summary>Raised only after the configured feedback point count actually changes.</summary>
@@ -98,6 +136,15 @@ public sealed partial class SettingsPageViewModel : ObservableObject
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Persist settings failed")]
     private static partial void LogPersistSettingsFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Speech provider capabilities could not be read")]
+    private static partial void LogProviderCapabilitiesFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Azure speech key storage failed: {ExceptionType}")]
+    private static partial void LogAzureKeyStorageFailed(ILogger logger, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Speech cache operation failed")]
+    private static partial void LogSpeechCacheFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Speech test failed")]
     private static partial void LogSpeechTestFailed(ILogger logger, Exception exception);
@@ -230,6 +277,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(PiperConfigurationStatus));
                 PersistSettings();
+                RefreshProviderCapabilitiesInBackground();
             }
         }
     }
@@ -255,6 +303,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
                 OnPropertyChanged(nameof(SelectedPiperVoiceName));
                 OnPropertyChanged(nameof(PiperConfigurationStatus));
                 PersistSettings();
+                RefreshProviderCapabilitiesInBackground();
             }
         }
     }
@@ -363,6 +412,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         get => _settings.Speech.Volume;
         set
         {
+            if (!double.IsFinite(value) || value < 0)
+            {
+                OnPropertyChanged();
+                return;
+            }
+
             if ((uint)value != _settings.Speech.Volume)
             {
                 _settings.Speech.Volume = (uint)value;
@@ -486,13 +541,58 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     }
 
     /// <summary>
-    /// List of available local speech provider IDs for selection.
+    /// Registered speech providers for selection; the built-in IDs when the host registers none.
     /// </summary>
-    public ObservableCollection<SpeechProviderOption> AvailableSpeechProviders { get; } =
-    [
-        new("system-speech", "System Speech (Windows SAPI)"),
-        new("piper", "Piper TTS")
-    ];
+    public ObservableCollection<SpeechProviderOption> AvailableSpeechProviders { get; } = [];
+
+    /// <summary>Local providers that can serve as fallback, plus an empty "None" option.</summary>
+    public ObservableCollection<SpeechProviderOption> AvailableFallbackProviders { get; } = [];
+
+    private const string SystemSpeechProviderId = "system-speech";
+    private const string PiperProviderId = "piper";
+    private const string AzureProviderId = "azure";
+
+    private void InitializeSpeechProviders(bool hasRegisteredProviders)
+    {
+        AvailableSpeechProviders.Clear();
+        AvailableFallbackProviders.Clear();
+        AvailableFallbackProviders.Add(new SpeechProviderOption(string.Empty, "None"));
+        if (hasRegisteredProviders)
+        {
+            foreach (var provider in _speechProviders)
+            {
+                AvailableSpeechProviders.Add(new SpeechProviderOption(provider.Id, provider.DisplayName));
+                if (provider.IsLocal)
+                {
+                    AvailableFallbackProviders.Add(new SpeechProviderOption(provider.Id, provider.DisplayName));
+                }
+            }
+
+            return;
+        }
+
+        AvailableSpeechProviders.Add(new SpeechProviderOption(SystemSpeechProviderId, "System Speech (Windows SAPI)"));
+        AvailableSpeechProviders.Add(new SpeechProviderOption(PiperProviderId, "Piper TTS"));
+        AvailableSpeechProviders.Add(new SpeechProviderOption(AzureProviderId, "Azure AI Speech"));
+        AvailableFallbackProviders.Add(new SpeechProviderOption(SystemSpeechProviderId, "System Speech (Windows SAPI)"));
+        AvailableFallbackProviders.Add(new SpeechProviderOption(PiperProviderId, "Piper TTS"));
+    }
+
+    /// <summary>Gets or sets the local provider used when the selected provider is unavailable; empty means none.</summary>
+    public string SelectedFallbackProviderId
+    {
+        get => _settings.Speech.FallbackProviderId;
+        set
+        {
+            var normalized = value ?? string.Empty;
+            if (_settings.Speech.FallbackProviderId != normalized)
+            {
+                _settings.Speech.FallbackProviderId = normalized;
+                OnPropertyChanged();
+                PersistSettings();
+            }
+        }
+    }
 
     /// <summary>
     /// Currently selected speech provider ID.
@@ -511,8 +611,10 @@ public sealed partial class SettingsPageViewModel : ObservableObject
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsPiperSpeechProviderSelected));
                 OnPropertyChanged(nameof(IsSystemSpeechProviderSelected));
+                OnPropertyChanged(nameof(IsAzureSpeechProviderSelected));
                 OnPropertyChanged(nameof(SelectedSpeechProviderName));
                 PersistSettings();
+                RefreshProviderCapabilitiesInBackground();
             }
         }
     }
@@ -526,10 +628,15 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     /// Used to show/hide Piper-specific settings.
     /// </summary>
     public bool IsPiperSpeechProviderSelected =>
-        SelectedSpeechProviderId == "piper";
+        SelectedSpeechProviderId == PiperProviderId;
 
     /// <summary>Whether Windows speech options are displayed.</summary>
-    public bool IsSystemSpeechProviderSelected => !IsPiperSpeechProviderSelected;
+    public bool IsSystemSpeechProviderSelected =>
+        SelectedSpeechProviderId == SystemSpeechProviderId;
+
+    /// <summary>Whether Azure AI Speech options are displayed.</summary>
+    public bool IsAzureSpeechProviderSelected =>
+        SelectedSpeechProviderId == AzureProviderId;
 
     /// <summary>Windows voice used when the shared voice selection is empty.</summary>
     public string SystemSpeechDefaultVoiceName
@@ -540,7 +647,22 @@ public sealed partial class SettingsPageViewModel : ObservableObject
             if (SetProperty(_settings.Speech.SystemSpeech.DefaultVoiceName, value ?? string.Empty,
                 _settings.Speech.SystemSpeech, static (model, voice) => model.DefaultVoiceName = voice))
             {
+                OnPropertyChanged(nameof(SelectedSystemSpeechVoiceOption));
                 PersistSettings();
+            }
+        }
+    }
+
+    /// <summary>Installed Windows voice matching <see cref="SystemSpeechDefaultVoiceName"/>, if present in <see cref="AvailableProviderVoices"/>.</summary>
+    public string? SelectedSystemSpeechVoiceOption
+    {
+        get => AvailableProviderVoices.FirstOrDefault(voice =>
+            string.Equals(voice, SystemSpeechDefaultVoiceName, StringComparison.OrdinalIgnoreCase));
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                SystemSpeechDefaultVoiceName = value;
             }
         }
     }
@@ -759,6 +881,367 @@ public sealed partial class SettingsPageViewModel : ObservableObject
 
     #endregion
 
+    #region Speech provider capabilities, Azure, cache and diagnostics
+
+    /// <summary>Whether the selected provider honors the shared speech rate.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SpeechRateDescription))]
+    public partial bool SupportsSpeechRate { get; private set; } = true;
+
+    /// <summary>Whether the selected provider honors the shared speech volume.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SpeechVolumeDescription))]
+    public partial bool SupportsSpeechVolume { get; private set; } = true;
+
+    /// <summary>Helper description shown beneath the Speech Rate control.</summary>
+    public string SpeechRateDescription => SupportsSpeechRate
+        ? "Adjust speech speed (-10 = slowest, 0 = normal, 10 = fastest)"
+        : "Not supported by the selected provider.";
+
+    /// <summary>Helper description shown beneath the Speech Volume control.</summary>
+    public string SpeechVolumeDescription => SupportsSpeechVolume
+        ? "Adjust speech volume (0-100)"
+        : "Not supported by the selected provider.";
+
+    /// <summary>Whether the selected provider reports itself available.</summary>
+    [ObservableProperty]
+    public partial bool IsSelectedProviderAvailable { get; private set; } = true;
+
+    /// <summary>Whether the selected provider reports itself unavailable.</summary>
+    public bool IsSelectedProviderUnavailable => !IsSelectedProviderAvailable;
+
+    /// <summary>Display-safe availability text of the selected provider.</summary>
+    [ObservableProperty]
+    public partial string SelectedProviderStatusMessage { get; private set; } = string.Empty;
+
+    /// <summary>Voice names reported by the selected provider.</summary>
+    public ObservableCollection<string> AvailableProviderVoices { get; } = [];
+
+    /// <summary>Whether the selected provider reported at least one voice.</summary>
+    public bool HasAvailableProviderVoices => AvailableProviderVoices.Count > 0;
+
+    /// <summary>
+    /// Reads the capabilities of the selected provider and applies them on the UI thread. A result for a provider
+    /// that is no longer selected, or superseded by a newer request, is ignored.
+    /// </summary>
+    public async Task RefreshProviderCapabilitiesAsync(CancellationToken cancellationToken = default)
+    {
+        var requestVersion = Interlocked.Increment(ref _capabilityRequestVersion);
+        var providerId = SelectedSpeechProviderId;
+        // Without an await in between, the caller is still on its own (UI) thread and needs no dispatcher.
+        if (_speechProviders.Count == 0)
+        {
+            ApplyCapabilities(requestVersion, providerId, null, string.Empty, true);
+            return;
+        }
+
+        var provider = _speechProviders.FirstOrDefault(candidate => candidate.Id == providerId);
+        if (provider is null)
+        {
+            ApplyCapabilities(requestVersion, providerId, null,
+                "The selected provider is not registered; System Speech is used instead.", false);
+            return;
+        }
+
+        SpeechCapabilities? capabilities;
+        var failure = string.Empty;
+        try
+        {
+            capabilities = await provider.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or NotSupportedException or Win32Exception or UnauthorizedAccessException or TimeoutException or HttpRequestException or OperationCanceledException)
+        {
+            LogProviderCapabilitiesFailed(_logger, ex);
+            capabilities = null;
+            failure = "The provider status could not be read.";
+        }
+
+        _uiDispatcher.InvokeOnUi(() => ApplyCapabilities(requestVersion, providerId, capabilities, failure, false));
+    }
+
+    private void RefreshProviderCapabilitiesInBackground() =>
+        RefreshProviderCapabilitiesAsync().Observe(ex => LogProviderCapabilitiesFailed(_logger, ex));
+
+    private void ApplyCapabilities(int requestVersion, string providerId, SpeechCapabilities? capabilities,
+        string message, bool defaultsWithoutProviders)
+    {
+        if (requestVersion != Volatile.Read(ref _capabilityRequestVersion) || providerId != SelectedSpeechProviderId)
+        {
+            return;
+        }
+
+        AvailableProviderVoices.Clear();
+        if (capabilities is null)
+        {
+            SupportsSpeechRate = defaultsWithoutProviders;
+            SupportsSpeechVolume = defaultsWithoutProviders;
+            IsSelectedProviderAvailable = defaultsWithoutProviders;
+            SelectedProviderStatusMessage = message;
+        }
+        else
+        {
+            SupportsSpeechRate = capabilities.SupportsRate;
+            SupportsSpeechVolume = capabilities.SupportsVolume;
+            IsSelectedProviderAvailable = capabilities.IsAvailable;
+            SelectedProviderStatusMessage = !string.IsNullOrWhiteSpace(capabilities.Reason)
+                ? capabilities.Reason
+                : capabilities.IsAvailable ? "Available." : "Unavailable.";
+            foreach (var name in capabilities.Voices.Select(voice => voice.Name).Distinct(StringComparer.Ordinal))
+            {
+                AvailableProviderVoices.Add(name);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasAvailableProviderVoices));
+        OnPropertyChanged(nameof(SelectedSystemSpeechVoiceOption));
+        OnPropertyChanged(nameof(SelectedAzureVoiceOption));
+        OnPropertyChanged(nameof(IsSelectedProviderUnavailable));
+    }
+
+    /// <summary>Gets or sets the Azure AI Speech resource region, for example germanywestcentral.</summary>
+    public string AzureRegion
+    {
+        get => _settings.Speech.Azure.Region;
+        set
+        {
+            if (SetProperty(_settings.Speech.Azure.Region, value?.Trim() ?? string.Empty,
+                _settings.Speech.Azure, static (model, region) => model.Region = region))
+            {
+                PersistSettings();
+                RefreshProviderCapabilitiesInBackground();
+            }
+        }
+    }
+
+    /// <summary>Gets or sets the Azure neural voice used when the shared voice is empty.</summary>
+    public string AzureDefaultVoiceName
+    {
+        get => _settings.Speech.Azure.DefaultVoiceName;
+        set
+        {
+            if (SetProperty(_settings.Speech.Azure.DefaultVoiceName, value ?? string.Empty,
+                _settings.Speech.Azure, static (model, voice) => model.DefaultVoiceName = voice))
+            {
+                OnPropertyChanged(nameof(SelectedAzureVoiceOption));
+                PersistSettings();
+            }
+        }
+    }
+
+    /// <summary>Suggested Azure voice matching <see cref="AzureDefaultVoiceName"/>, if present in <see cref="AvailableProviderVoices"/>.</summary>
+    public string? SelectedAzureVoiceOption
+    {
+        get => AvailableProviderVoices.FirstOrDefault(voice =>
+            string.Equals(voice, AzureDefaultVoiceName, StringComparison.OrdinalIgnoreCase));
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                AzureDefaultVoiceName = value;
+            }
+        }
+    }
+
+    /// <summary>Whether an Azure subscription key is stored in the credential store.</summary>
+    [ObservableProperty]
+    public partial bool HasAzureApiKey { get; private set; }
+
+    /// <summary>Display-safe status of the stored Azure key; never contains the key.</summary>
+    [ObservableProperty]
+    public partial string AzureApiKeyStatus { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Stores the Azure subscription key in the credential store. The key never reaches the settings file or the log.
+    /// </summary>
+    /// <returns>True when a key is stored afterwards.</returns>
+    public bool SaveAzureApiKey(string? apiKey)
+    {
+        var key = apiKey?.Trim() ?? string.Empty;
+        if (key.Length == 0)
+        {
+            AzureApiKeyStatus = "Enter an API key to save.";
+            return false;
+        }
+
+        try
+        {
+            _credentialStore.SetSecret(AzureProviderId, key);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
+        {
+            LogAzureKeyStorageFailed(_logger, ex.GetType().Name);
+            AzureApiKeyStatus = "The API key could not be saved to the Windows Credential Manager.";
+            return false;
+        }
+
+        RefreshAzureApiKeyState();
+        RefreshProviderCapabilitiesInBackground();
+        return HasAzureApiKey;
+    }
+
+    [RelayCommand]
+    private void ClearAzureApiKey()
+    {
+        try
+        {
+            _credentialStore.DeleteSecret(AzureProviderId);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
+        {
+            LogAzureKeyStorageFailed(_logger, ex.GetType().Name);
+            AzureApiKeyStatus = "The API key could not be removed from the Windows Credential Manager.";
+            return;
+        }
+
+        RefreshAzureApiKeyState();
+        RefreshProviderCapabilitiesInBackground();
+    }
+
+    private void RefreshAzureApiKeyState()
+    {
+        try
+        {
+            HasAzureApiKey = !string.IsNullOrEmpty(_credentialStore.GetSecret(AzureProviderId));
+            AzureApiKeyStatus = HasAzureApiKey
+                ? "An API key is stored in the Windows Credential Manager."
+                : "No API key is stored.";
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
+        {
+            LogAzureKeyStorageFailed(_logger, ex.GetType().Name);
+            HasAzureApiKey = false;
+            AzureApiKeyStatus = "The Windows Credential Manager is unavailable.";
+        }
+    }
+
+    /// <summary>Gets or sets the retained speech audio limit in MiB; zero disables the cache.</summary>
+    public double SpeechCacheSizeLimitMegabytes
+    {
+        get => _settings.Speech.CacheSizeLimitMegabytes;
+        set
+        {
+            // A cleared NumberBox reports NaN; keep the stored limit instead of disabling the cache.
+            if (!double.IsFinite(value) || value < 0)
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            var megabytes = (int)Math.Min(value, int.MaxValue);
+            if (_settings.Speech.CacheSizeLimitMegabytes != megabytes)
+            {
+                _settings.Speech.CacheSizeLimitMegabytes = megabytes;
+                OnPropertyChanged();
+                PersistSettings();
+            }
+        }
+    }
+
+    /// <summary>Formatted size of the retained speech audio.</summary>
+    [ObservableProperty]
+    public partial string SpeechCacheSizeDisplay { get; private set; } = "Not measured yet";
+
+    [RelayCommand]
+    private async Task RefreshSpeechCacheSizeAsync()
+    {
+        if (_speechOutput is not SpeechOutput output)
+        {
+            _uiDispatcher.InvokeOnUi(() => SpeechCacheSizeDisplay = "Cache not available");
+            return;
+        }
+
+        try
+        {
+            var size = await output.GetCacheSizeAsync().ConfigureAwait(false);
+            _uiDispatcher.InvokeOnUi(() =>
+            {
+                SpeechCacheSizeDisplay = FormatByteSize(size);
+                PendingSpeechSynthesisCount = output.PendingSynthesisCount;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            LogSpeechCacheFailed(_logger, ex);
+            _uiDispatcher.InvokeOnUi(() => SpeechCacheSizeDisplay = "Cache size unavailable");
+        }
+    }
+
+    [RelayCommand]
+    private async Task ClearSpeechCacheAsync()
+    {
+        if (_speechOutput is not SpeechOutput output)
+        {
+            _uiDispatcher.InvokeOnUi(() => SpeechCacheSizeDisplay = "Cache not available");
+            return;
+        }
+
+        try
+        {
+            await output.ClearCacheAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            LogSpeechCacheFailed(_logger, ex);
+            _uiDispatcher.InvokeOnUi(() => SpeechCacheSizeDisplay = "Cache could not be cleared");
+            return;
+        }
+
+        await RefreshSpeechCacheSizeAsync().ConfigureAwait(false);
+    }
+
+    private static string FormatByteSize(long bytes) => bytes switch
+    {
+        < 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes} B"),
+        < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:F1} KB"),
+        < 1024L * 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024):F1} MB"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024 * 1024):F2} GB")
+    };
+
+    /// <summary>Most recent fallback, skipped announcement or other speech diagnostic; empty when none occurred.</summary>
+    [ObservableProperty]
+    public partial string LastSpeechDiagnosticMessage { get; private set; } = string.Empty;
+
+    /// <summary>Whether a speech diagnostic has been recorded.</summary>
+    [ObservableProperty]
+    public partial bool HasSpeechDiagnostic { get; private set; }
+
+    /// <summary>Number of announcements waiting for deferred synthesis.</summary>
+    [ObservableProperty]
+    public partial int PendingSpeechSynthesisCount { get; private set; }
+
+    private void OnSpeechDiagnosticRecorded(object? sender, SpeechDiagnosticEventArgs e)
+    {
+        var pending = (sender as SpeechOutput)?.PendingSynthesisCount ?? 0;
+        _uiDispatcher.InvokeOnUi(() => ApplySpeechDiagnostic(e.Diagnostic, pending));
+    }
+
+    private void ApplySpeechDiagnostic(SpeechDiagnostic? diagnostic, int pendingCount)
+    {
+        PendingSpeechSynthesisCount = pendingCount;
+        if (diagnostic is null)
+        {
+            return;
+        }
+
+        var label = diagnostic.Kind switch
+        {
+            SpeechDiagnosticKind.FallbackUsed => "Fallback used",
+            SpeechDiagnosticKind.AnnouncementSkipped => "Announcement skipped",
+            SpeechDiagnosticKind.UnknownProvider => "Unknown provider",
+            SpeechDiagnosticKind.CacheUnavailable => "Cache unavailable",
+            _ => "Speech diagnostic"
+        };
+        LastSpeechDiagnosticMessage =
+            $"{diagnostic.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)} {label}: {diagnostic.Message}";
+        HasSpeechDiagnostic = true;
+    }
+
+    #endregion
+
     #region Feature Toggle Items (dynamisch aus NavigationRegistration)
 
     /// <summary>
@@ -928,6 +1411,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject
             OnPropertyChanged(nameof(IsSystemSpeechProviderSelected));
             OnPropertyChanged(nameof(SystemSpeechDefaultVoiceName));
             OnPropertyChanged(nameof(IsPiperSpeechProviderSelected));
+            OnPropertyChanged(nameof(IsAzureSpeechProviderSelected));
+            OnPropertyChanged(nameof(SelectedFallbackProviderId));
+            OnPropertyChanged(nameof(AzureRegion));
+            OnPropertyChanged(nameof(AzureDefaultVoiceName));
+            OnPropertyChanged(nameof(SpeechCacheSizeLimitMegabytes));
+            RefreshProviderCapabilitiesInBackground();
             OnPropertyChanged(nameof(AutoLoadLastSolution));
             OnPropertyChanged(nameof(AutoStartWebApp));
             OnPropertyChanged(nameof(RestApiPort));

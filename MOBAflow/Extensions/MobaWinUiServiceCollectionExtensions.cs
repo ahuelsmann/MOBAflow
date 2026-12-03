@@ -383,7 +383,9 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetRequiredService<ILogger<SettingsPageViewModel>>(),
             sp.GetRequiredService<IFeatureTogglePageProvider>(),
-            sp.GetRequiredService<ISpeechOutput>()));
+            sp.GetRequiredService<ISpeechOutput>(),
+            sp.GetServices<ISpeechProvider>(),
+            sp.GetRequiredService<ISpeechCredentialStore>()));
         services.AddSingleton(sp => new WorkflowLibraryViewModel(
             sp.GetRequiredService<ISolutionSession>(),
             sp.GetRequiredService<IDialogService>(),
