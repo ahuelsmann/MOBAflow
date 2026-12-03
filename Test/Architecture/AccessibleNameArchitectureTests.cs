@@ -164,6 +164,85 @@ internal sealed class AccessibleNameArchitectureTests
         }
     }
 
+    [Test]
+    public void MainWindow_BindsOperatingStateBadgeInfoBarAndFailSafeRelease()
+    {
+        var root = FindRepositoryRoot();
+        var mainWindowXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "View", "MainWindow.xaml"));
+        var appXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "App.xaml"));
+        var document = XDocument.Parse(mainWindowXaml, LoadOptions.SetLineInfo);
+        var appDocument = XDocument.Parse(appXaml, LoadOptions.SetLineInfo);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var badge = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Border"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateBadge", StringComparison.Ordinal));
+        var badgeIcon = badge?.Descendants().FirstOrDefault(e => e.Name.LocalName == "FontIcon");
+        var badgeText = badge?.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "TextBlock"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateBadgeText", StringComparison.Ordinal));
+
+        var infoBar = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "InfoBar"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateInfoBar", StringComparison.Ordinal));
+        var actionButton = infoBar?.Descendants().FirstOrDefault(e => e.Name.LocalName == "Button");
+
+        var registeredConverters = appDocument.Descendants()
+            .Select(e => e.Attribute(x + "Key")?.Value)
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .ToHashSet(StringComparer.Ordinal);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(badge, Is.Not.Null, "MainWindow.xaml must declare OperatingStateBadge Border.");
+            Assert.That(badge?.Attribute("Background")?.Value,
+                Does.Contain("ResolveOperatingStateBadgeBackground(ViewModel.OperatingState)"));
+            Assert.That(badge?.Attribute("BorderBrush")?.Value,
+                Does.Contain("ResolveOperatingStateBadgeBorder(ViewModel.OperatingState)"));
+            Assert.That(badge?.Attribute("ToolTipService.ToolTip")?.Value,
+                Does.Contain("ViewModel.OperatingStateTooltipText"));
+
+            Assert.That(badgeIcon, Is.Not.Null, "OperatingStateBadge must contain a FontIcon.");
+            Assert.That(badgeIcon?.Attribute("Glyph")?.Value, Does.Contain("ViewModel.OperatingStateIconGlyph"));
+            Assert.That(badgeIcon?.Attribute("Foreground")?.Value,
+                Does.Contain("ResolveOperatingStateBadgeForeground(ViewModel.OperatingState)"));
+            Assert.That(badgeIcon?.Attribute("AutomationProperties.AccessibilityView")?.Value, Is.EqualTo("Raw"));
+
+            Assert.That(badgeText, Is.Not.Null, "OperatingStateBadge must contain OperatingStateBadgeText TextBlock.");
+            Assert.That(badgeText?.Attribute("Text")?.Value, Does.Contain("ViewModel.OperatingStateText"));
+            Assert.That(badgeText?.Attribute("Foreground")?.Value,
+                Does.Contain("ResolveOperatingStateBadgeForeground(ViewModel.OperatingState)"));
+            Assert.That(badgeText?.Attribute("AutomationProperties.Name")?.Value,
+                Does.Contain("ViewModel.OperatingStateAccessibleName"));
+            Assert.That(badgeText?.Attribute("AutomationProperties.HelpText")?.Value,
+                Does.Contain("ViewModel.OperatingStateTooltipText"));
+            Assert.That(badgeText?.Attribute("AutomationProperties.LiveSetting")?.Value, Is.EqualTo("Polite"));
+
+            Assert.That(infoBar, Is.Not.Null, "MainWindow.xaml must declare OperatingStateInfoBar.");
+            Assert.That(infoBar?.Attribute("IsClosable")?.Value, Is.EqualTo("False"));
+            Assert.That(infoBar?.Attribute("AutomationProperties.LiveSetting")?.Value, Is.EqualTo("Assertive"));
+            Assert.That(infoBar?.Attribute("IsOpen")?.Value, Does.Contain("ViewModel.ShowOperatingStateInfoBar"));
+            Assert.That(infoBar?.Attribute("Visibility")?.Value,
+                Does.Contain("ToVisibility(ViewModel.ShowOperatingStateInfoBar)"));
+            Assert.That(infoBar?.Attribute("Severity")?.Value,
+                Does.Contain("ResolveOperatingStateSeverity(ViewModel.OperatingState)"));
+            Assert.That(infoBar?.Attribute("Title")?.Value, Does.Contain("ViewModel.OperatingStateInfoBarTitle"));
+            Assert.That(infoBar?.Attribute("Message")?.Value, Does.Contain("ViewModel.OperatingStateInfoBarMessage"));
+
+            Assert.That(actionButton, Is.Not.Null, "OperatingStateInfoBar must declare an ActionButton.");
+            Assert.That(actionButton?.Attribute("Content")?.Value, Is.EqualTo("Release Fail-Safe"));
+            Assert.That(actionButton?.Attribute("AutomationProperties.Name")?.Value, Is.EqualTo("Release Fail-Safe"));
+            Assert.That(actionButton?.Attribute("Command")?.Value, Does.Contain("ViewModel.AcknowledgeOperatingStateCommand"));
+            Assert.That(actionButton?.Attribute("Visibility")?.Value,
+                Does.Contain("ToVisibility(ViewModel.IsFailSafeActive)"));
+
+            Assert.That(registeredConverters, Does.Contain("OperatingStateToInfoBarSeverityConverter"));
+            Assert.That(registeredConverters, Does.Contain("OperatingStateBadgeBackgroundConverter"));
+            Assert.That(registeredConverters, Does.Contain("OperatingStateBadgeBorderConverter"));
+            Assert.That(registeredConverters, Does.Contain("OperatingStateBadgeForegroundConverter"));
+        }
+    }
+
     [TestCase("""<DropDownButton><DropDownButton.Content><StackPanel><SymbolIcon Symbol="OpenFile" /><TextBlock Text="Export" /></StackPanel></DropDownButton.Content></DropDownButton>""", true)]
     [TestCase("""<DropDownButton AutomationProperties.Name="Export options"><DropDownButton.Content><StackPanel><SymbolIcon Symbol="OpenFile" /><TextBlock Text="Export" /></StackPanel></DropDownButton.Content></DropDownButton>""", false)]
     [TestCase("""<Button AutomationProperties.Name="" Content="+" />""", true)]

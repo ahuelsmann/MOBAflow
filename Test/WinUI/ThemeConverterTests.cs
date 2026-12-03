@@ -4,7 +4,9 @@
 
 namespace Moba.Test.WinUI;
 
+using Microsoft.UI.Xaml.Controls;
 using Moba.SharedUI.Appearance;
+using Moba.SharedUI.Desktop.ViewModel;
 using Moba.MOBAflow.Converter;
 
 [TestFixture]
@@ -28,6 +30,46 @@ internal sealed class ThemeConverterTests
         string expectedKey)
     {
         Assert.That(BoolToAccentBrushConverter.ResolveResourceKey(isTrue), Is.EqualTo(expectedKey));
+    }
+
+    [TestCase("Background", OperatingStateKind.Recovering, "MobaOperatingStateRecoveringBadgeBackgroundBrush")]
+    [TestCase("Border", OperatingStateKind.Recovering, "MobaOperatingStateRecoveringBadgeBorderBrush")]
+    [TestCase("Foreground", OperatingStateKind.Recovering, "MobaOperatingStateRecoveringBadgeForegroundBrush")]
+    [TestCase("Background", OperatingStateKind.Normal, "MobaOperatingStateNormalBadgeBackgroundBrush")]
+    [TestCase("Border", OperatingStateKind.Normal, "MobaOperatingStateNormalBadgeBorderBrush")]
+    [TestCase("Foreground", OperatingStateKind.Normal, "MobaOperatingStateNormalBadgeForegroundBrush")]
+    [TestCase("Background", OperatingStateKind.Degraded, "MobaOperatingStateDegradedBadgeBackgroundBrush")]
+    [TestCase("Border", OperatingStateKind.Degraded, "MobaOperatingStateDegradedBadgeBorderBrush")]
+    [TestCase("Foreground", OperatingStateKind.Degraded, "MobaOperatingStateDegradedBadgeForegroundBrush")]
+    [TestCase("Background", OperatingStateKind.FailSafe, "MobaOperatingStateFailSafeBadgeBackgroundBrush")]
+    [TestCase("Border", OperatingStateKind.FailSafe, "MobaOperatingStateFailSafeBadgeBorderBrush")]
+    [TestCase("Foreground", OperatingStateKind.FailSafe, "MobaOperatingStateFailSafeBadgeForegroundBrush")]
+    public void OperatingStateToBrushConverter_ResolveResourceKey_MapsRoleAndState(
+        string role,
+        OperatingStateKind state,
+        string expectedKey)
+    {
+        Assert.That(OperatingStateToBrushConverter.ResolveResourceKey(role, state), Is.EqualTo(expectedKey));
+    }
+
+    [TestCase(OperatingStateKind.FailSafe, InfoBarSeverity.Error)]
+    [TestCase(OperatingStateKind.Degraded, InfoBarSeverity.Warning)]
+    [TestCase(OperatingStateKind.Normal, InfoBarSeverity.Success)]
+    [TestCase(OperatingStateKind.Recovering, InfoBarSeverity.Informational)]
+    public void OperatingStateToInfoBarSeverityConverter_Convert_MapsOperatingState(
+        OperatingStateKind state,
+        InfoBarSeverity expectedSeverity)
+    {
+        var converter = new OperatingStateToInfoBarSeverityConverter();
+        Assert.That(converter.Convert(state, typeof(InfoBarSeverity), string.Empty, string.Empty), Is.EqualTo(expectedSeverity));
+    }
+
+    [Test]
+    public void OperatingStateToInfoBarSeverityConverter_Convert_WithUnknownInput_FallsBackToInformational()
+    {
+        var converter = new OperatingStateToInfoBarSeverityConverter();
+        Assert.That(converter.Convert("unknown", typeof(InfoBarSeverity), string.Empty, string.Empty),
+            Is.EqualTo(InfoBarSeverity.Informational));
     }
 
     [Test]

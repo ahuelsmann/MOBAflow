@@ -8,12 +8,15 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Moba.MOBAflow.Converter;
+using Moba.SharedUI.Desktop.ViewModel;
 using Service;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
-using MainWindowViewModel = SharedUI.Desktop.ViewModel.MainWindowViewModel;
 
 public sealed partial class MainWindow
 {
@@ -203,6 +206,7 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.PropertyChanged += SettingsPage_PropertyChanged;
         ViewModel.SettingsPage.FeatureTogglesChanged += SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated += OnNavigationServiceNavigated;
+        RootGrid.ActualThemeChanged += OnRootGridActualThemeChanged;
 
         if (AppWindow is not null)
         {
@@ -258,6 +262,21 @@ public sealed partial class MainWindow
         if (e.PropertyName == nameof(MainWindowViewModel.IsConnected))
         {
             ApplyZ21TrackPowerIconConnectedState();
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.OperatingStateText))
+        {
+            FrameworkElementAutomationPeer.FromElement(OperatingStateBadgeText)
+                ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+    }
+
+    private void OnRootGridActualThemeChanged(FrameworkElement sender, object args)
+    {
+        _ = sender;
+        _ = args;
+        if (!_isClosing)
+        {
+            Bindings.Update();
         }
     }
 
@@ -318,6 +337,7 @@ public sealed partial class MainWindow
         // The system draws the caption buttons outside XAML; without a preferred theme their glyphs follow the
         // Windows app mode instead of the app toggle and stay white on the light title bar.
         AppWindow.TitleBar.PreferredTheme = isDarkMode ? TitleBarTheme.Dark : TitleBarTheme.Light;
+        Bindings.Update();
     }
 
     internal async Task<bool> PrepareForShutdownAsync()
@@ -345,6 +365,7 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.PropertyChanged -= SettingsPage_PropertyChanged;
         ViewModel.SettingsPage.FeatureTogglesChanged -= SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated -= OnNavigationServiceNavigated;
+        RootGrid.ActualThemeChanged -= OnRootGridActualThemeChanged;
 
         if (AppWindow is not null)
         {
@@ -371,6 +392,23 @@ public sealed partial class MainWindow
             RootGrid.DataContext = null;
         }
     }
+
+    // Window does not derive from FrameworkElement, so x:Bind Converter={StaticResource ...} fails CS1503 on
+    // SetConverterLookupRoot(this); function bindings forward RootGrid directly to the theme-aware converters.
+    private Brush ResolveOperatingStateBadgeBackground(OperatingStateKind state) =>
+        OperatingStateToBrushConverter.ResolveBrush("Background", state, RootGrid);
+
+    private Brush ResolveOperatingStateBadgeBorder(OperatingStateKind state) =>
+        OperatingStateToBrushConverter.ResolveBrush("Border", state, RootGrid);
+
+    private Brush ResolveOperatingStateBadgeForeground(OperatingStateKind state) =>
+        OperatingStateToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
+
+    internal static InfoBarSeverity ResolveOperatingStateSeverity(OperatingStateKind state) =>
+        OperatingStateToInfoBarSeverityConverter.ResolveSeverity(state);
+
+    internal static Visibility ToVisibility(bool isVisible) =>
+        isVisible ? Visibility.Visible : Visibility.Collapsed;
 
     private void NavigationView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
