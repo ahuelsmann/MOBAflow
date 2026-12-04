@@ -59,7 +59,7 @@ internal static partial class SolutionSessionHistoryTests
         var session = CreateSession(new Solution { Projects = [new Project { Name = "A" }] }, out _, out _);
         var discovery = new Mock<IZ21DiscoveryService>();
         discovery.Setup(x => x.DiscoverAllAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new DiscoveredZ21("192.168.0.50", 21105, 7)]);
+            .ReturnsAsync((DiscoveredZ21[])[new DiscoveredZ21("192.168.0.50", 21105, 7)]);
         var assignment = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
         await assignment.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
         assignment.AssignToProject(assignment.UnassignedZ21s[0], session.SelectedProject!);
