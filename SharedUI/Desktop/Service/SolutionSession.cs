@@ -14,7 +14,9 @@ using Interface;
 
 using Microsoft.Extensions.Logging;
 
+using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 
@@ -72,6 +74,11 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
 
     /// <summary>The project each tracked source belonged to when it was tracked, for runtime refreshes after a project switch.</summary>
     private readonly ConditionalWeakTable<object, ProjectViewModel> _trackedOwners = [];
+    private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> TrackedPropertyCache = new();
+
+    /// <summary>Last observed value of every tracked property per source, so an edit knows its previous value.</summary>
+    private readonly ConditionalWeakTable<object, Dictionary<string, object?>> _propertySnapshots = [];
+    private readonly ConditionalWeakTable<object, string> _trackedObjectIds = [];
     private bool _isShuttingDown;
 
     /// <summary>
@@ -83,13 +90,15 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     /// <param name="projectRuntimes">Creates and discards one runtime per project of the solution.</param>
     /// <param name="logger">Logger for background failures.</param>
     /// <param name="viewModelServices">Services passed to the solution, project and workflow view models.</param>
+    /// <param name="history">Optional shared history service; a bounded default instance is created when omitted.</param>
     public SolutionSession(
         Solution solution,
         ISolutionIoService solutionIo,
         IUiDispatcher uiDispatcher,
         IProjectRuntimeHost projectRuntimes,
         ILogger<SolutionSession> logger,
-        SolutionViewModelServices viewModelServices)
+        SolutionViewModelServices viewModelServices,
+        ISolutionHistoryService? history = null)
     {
         ArgumentNullException.ThrowIfNull(solution);
         ArgumentNullException.ThrowIfNull(solutionIo);
@@ -103,6 +112,8 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         _projectRuntimes = projectRuntimes;
         _logger = logger;
         _viewModelServices = viewModelServices;
+        History = history ?? new SolutionHistoryService();
+        History.StepApplied += OnHistoryStepApplied;
 
         // Ensure the solution always has at least one project.
         if (solution.Projects.Count == 0)
@@ -130,6 +141,9 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
 
     /// <inheritdoc />
     public Solution Solution { get; }
+
+    /// <inheritdoc />
+    public ISolutionHistoryService History { get; }
 
     /// <inheritdoc />
     [ObservableProperty]
@@ -339,6 +353,9 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         {
             _trackedOwners.AddOrUpdate(source, owner);
         }
+
+        // Undo/redo may have changed an untracked source meanwhile, so the previous values are read again.
+        RefreshTrackedSnapshot(source, null);
     }
 
     /// <inheritdoc />
@@ -420,9 +437,25 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
 
     private void OnTrackedModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (IsAutoSaveSuppressed || (e.PropertyName is { } name && NonPersistentProperties.Contains(name)))
+        if (IsNonPersistentProperty(e.PropertyName))
         {
             return;
+        }
+
+        // Suppressed saves and history replay still change the model, so the next edit must see the new value.
+        if (IsAutoSaveSuppressed || History.IsApplyingHistory)
+        {
+            if (sender is not null)
+            {
+                RefreshTrackedSnapshot(sender, e.PropertyName);
+            }
+
+            return;
+        }
+
+        if (sender is not null && !string.IsNullOrEmpty(e.PropertyName))
+        {
+            TryRecordPropertyChange(sender, e.PropertyName);
         }
 
         // The runtime reads a snapshot of the project; refresh it so the change takes effect immediately. A change can
@@ -493,9 +526,109 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private void ClearSelection()
     {
         SolutionReplacing?.Invoke(this, EventArgs.Empty);
+        History.Clear();
         SelectedProject = null;
         SelectedJourney = null;
     }
+
+    /// <summary>Runs after undo, redo or a scope rollback: refreshes the runtime of every affected project and saves once.</summary>
+    private void OnHistoryStepApplied(object? sender, HistoryAppliedEventArgs e)
+    {
+        foreach (var project in e.Owners.OfType<RuntimeOwner>().GroupBy(static o => o.Project))
+        {
+            var update = project.Any(static o => o.ReplaceRuntime)
+                ? _projectRuntimes.ReplaceAsync(project.Key.Model)
+                : _projectRuntimes.UpdateAsync(project.Key.Model);
+            update.Observe(ex => LogRuntimeUpdateFailed(_logger, ex));
+        }
+
+        ModelChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+        SaveSolutionInternalAsync().Observe(ex => LogAutoSaveFailed(_logger, ex));
+    }
+
+    private sealed record RuntimeOwner(ProjectViewModel Project, bool ReplaceRuntime);
+
+    private static bool IsNonPersistentProperty(string? name) =>
+        name is not null
+        && (NonPersistentProperties.Contains(name)
+            || name.EndsWith("SearchText", StringComparison.Ordinal)
+            || name.EndsWith("FilterText", StringComparison.Ordinal));
+
+    private void RefreshTrackedSnapshot(object source, string? propertyName)
+    {
+        var tracked = GetTrackedProperties(source.GetType());
+        var snapshots = _propertySnapshots.GetOrCreateValue(source);
+        if (propertyName is { Length: > 0 })
+        {
+            if (tracked.TryGetValue(propertyName, out var property))
+            {
+                snapshots[propertyName] = property.GetValue(source);
+            }
+
+            return;
+        }
+
+        foreach (var (name, property) in tracked)
+        {
+            snapshots[name] = property.GetValue(source);
+        }
+    }
+
+    private void TryRecordPropertyChange(object sender, string propertyName)
+    {
+        if (!GetTrackedProperties(sender.GetType()).TryGetValue(propertyName, out var property))
+        {
+            return;
+        }
+
+        var snapshots = _propertySnapshots.GetOrCreateValue(sender);
+        var newValue = property.GetValue(sender);
+        if (!snapshots.TryGetValue(propertyName, out var oldValue) || Equals(oldValue, newValue))
+        {
+            snapshots[propertyName] = newValue;
+            return;
+        }
+
+        snapshots[propertyName] = newValue;
+        var generation = Volatile.Read(ref _solutionGeneration);
+        var objectId = _trackedObjectIds.GetValue(sender, static _ => Guid.NewGuid().ToString("N"));
+
+        // The entry remembers its project (and whether the Z21 connection changed), so undo refreshes that runtime
+        // even when another project is selected by then.
+        var owner = OwnerOf(sender) is { } project
+            ? new RuntimeOwner(project, sender is ProjectViewModel && propertyName is nameof(ProjectViewModel.Z21IpAddress) or nameof(ProjectViewModel.Z21Port))
+            : null;
+        History.Record(
+            $"Edit {propertyName}",
+            undo: () => property.SetValue(sender, oldValue),
+            redo: () => property.SetValue(sender, newValue),
+            canApply: () => generation == Volatile.Read(ref _solutionGeneration) && IsTargetInSolution(sender),
+            coalesceKey: $"{objectId}:{propertyName}",
+            owner: owner);
+    }
+
+    private bool IsTargetInSolution(object target) => target switch
+    {
+        SolutionViewModel vm => ReferenceEquals(vm.Model, Solution),
+        ProjectViewModel vm => Solution.Projects.Contains(vm.Model),
+        LocomotiveViewModel vm => Solution.Projects.Any(p => p.Locomotives.Contains(vm.Model)),
+        TrainViewModel vm => Solution.Projects.Any(p => p.Trains.Contains(vm.Model)),
+        WorkflowViewModel vm => Solution.Projects.Any(p => p.Workflows.Contains(vm.Model)),
+        JourneyViewModel vm => Solution.Projects.Any(p => p.Journeys.Contains(vm.Model)),
+        StationViewModel vm => Solution.Projects.Any(p => p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
+        WagonViewModel vm => Solution.Projects.Any(p => p.PassengerWagons.Contains(vm.Model) || p.GoodsWagons.Contains(vm.Model)),
+        _ => true,
+    };
+
+    private static Dictionary<string, PropertyInfo> GetTrackedProperties(Type type) =>
+        TrackedPropertyCache.GetOrAdd(type, static t =>
+            t.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(static p => p is { CanRead: true, CanWrite: true }
+                    && p.GetMethod is { IsPublic: true }
+                    && p.SetMethod is { IsPublic: true }
+                    && p.GetIndexParameters().Length == 0
+                    && !IsNonPersistentProperty(p.Name))
+                .ToDictionary(static p => p.Name, StringComparer.Ordinal));
 
     private ProjectViewModel? OwnerOf(object? sender) => sender switch
     {

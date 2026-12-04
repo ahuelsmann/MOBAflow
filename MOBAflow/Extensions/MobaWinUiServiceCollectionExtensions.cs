@@ -375,7 +375,8 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetRequiredService<IProjectRuntimeHost>(),
             sp.GetRequiredService<ILogger<SolutionSession>>(),
-            sp.GetRequiredService<SolutionViewModelServices>()));
+            sp.GetRequiredService<SolutionViewModelServices>(),
+            sp.GetRequiredService<ISolutionHistoryService>()));
         services.AddSingleton<ISolutionSession>(sp => sp.GetRequiredService<SolutionSession>());
         services.AddSingleton<IJourneySelectionContext>(sp => sp.GetRequiredService<SolutionSession>());
         services.AddSingleton<IProjectContext>(sp => sp.GetRequiredService<SolutionSession>());

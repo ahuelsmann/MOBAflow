@@ -23,14 +23,16 @@ internal static class TestSolutionSessions
         Solution solution,
         IUiDispatcher uiDispatcher,
         IConnectionRuntime runtimeConnection,
-        ISolutionIoService? solutionIo = null) =>
+        ISolutionIoService? solutionIo = null,
+        ISolutionHistoryService? history = null) =>
         new(
             solution,
             solutionIo ?? new NullSolutionIoService(),
             uiDispatcher,
             new SingleRuntimeProjectHost(runtimeConnection),
             NullLogger<SolutionSession>.Instance,
-            TestViewModelServices.Default);
+            TestViewModelServices.Default,
+            history);
 
     /// <summary>
     /// A project runtime host for ViewModel tests that routes snapshot updates to one runtime.

@@ -32,6 +32,9 @@ public interface ISolutionSession : IProjectContext
     /// <summary>Gets the loaded solution (one instance for the application lifetime, replaced in place).</summary>
     Solution Solution { get; }
 
+    /// <summary>Gets the shared bounded Undo/Redo history service for the active solution session.</summary>
+    ISolutionHistoryService History { get; }
+
     /// <summary>Gets or sets the file the solution was loaded from or saved to; <c>null</c> for an unsaved solution.</summary>
     string? CurrentSolutionPath { get; set; }
 
