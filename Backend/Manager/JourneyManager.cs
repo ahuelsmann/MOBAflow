@@ -12,6 +12,7 @@ using Interface;
 using Microsoft.Extensions.Logging;
 
 using Service;
+using Service.AutomationScheduling;
 
 /// <summary>
 /// Collaborators of one <see cref="JourneyManager"/>. The manager owns <see cref="ExecutionCoordinator"/> and
@@ -33,6 +34,8 @@ public sealed class JourneyManagerDependencies
 
     /// <summary>Gets the InPort counter service that reports feedback to the manager.</summary>
     public required InPortCounterService InPortCounterService { get; init; }
+
+    internal IAutomationWorkScheduler? WorkScheduler { get; init; }
 }
 
 /// <summary>
@@ -52,6 +55,7 @@ public partial class JourneyManager : IJourneyManager
     private readonly IJourneyRuntimeStateStore _runtimeStateStore;
     private readonly IEventBus _eventBus;
     private readonly InPortCounterService _inPortCounterService;
+    private readonly IAutomationWorkScheduler _workScheduler;
     private bool _disposed;
 
     /// <summary>
@@ -109,6 +113,7 @@ public partial class JourneyManager : IJourneyManager
         _runtimeStateStore = dependencies.RuntimeStateStore;
         _eventBus = dependencies.EventBus;
         _inPortCounterService = dependencies.InPortCounterService;
+        _workScheduler = dependencies.WorkScheduler ?? new ProductionAutomationWorkScheduler(TimeProvider.System);
         _executionContextFactory = new ActionExecutionContextFactory(executionContext);
         _executionCoordinator = dependencies.ExecutionCoordinator;
 
@@ -178,8 +183,16 @@ public partial class JourneyManager : IJourneyManager
 
     private void OnInPortCounted(object? sender, InPortCountedEventArgs args)
     {
-        ProcessCountedFeedbackAsync(args).Observe(ex =>
-            LogEventProcessingFailed(_logger, ex, args.Snapshot.InPort));
+        var handle = _workScheduler.StartOwned(
+            $"journey:feedback:{args.Snapshot.InPort}:{args.Snapshot.Count}:{args.CorrelationId:N}",
+            _project.Id,
+            (_, _) => ProcessCountedFeedbackAsync(args),
+            CancellationToken.None);
+        if (_workScheduler is ProductionAutomationWorkScheduler)
+        {
+            handle.Completion.Observe(ex =>
+                LogEventProcessingFailed(_logger, ex, args.Snapshot.InPort));
+        }
     }
 
     /// <summary>Starts the workflows of all enabled events of active journeys that match this InPort count.</summary>
@@ -187,6 +200,7 @@ public partial class JourneyManager : IJourneyManager
     {
         ArgumentNullException.ThrowIfNull(args);
         var queuedExecutions = new List<Task<WorkflowExecutionResult>>();
+        var queuedHandles = new List<AutomationWorkHandle>();
         var matches = new List<(Journey Journey, JourneySessionState State, JourneyEvent[] Events, JourneySessionState Snapshot, Project Definitions)>();
         lock (_stateSync)
         {
@@ -221,8 +235,13 @@ public partial class JourneyManager : IJourneyManager
             lock (_stateSync)
             {
                 if (_disposed || match.State.ResetVersion != match.Snapshot.ResetVersion) continue;
-                QueueMatchingEvents(match.Journey, match.State, match.Events, match.Definitions, args, queuedExecutions);
+                QueueMatchingEvents(match.Journey, match.State, match.Events, match.Definitions, args, queuedExecutions, queuedHandles);
             }
+        }
+
+        if (queuedHandles.Count > 0)
+        {
+            await _workScheduler.WhenAllAsync(queuedHandles, CancellationToken.None);
         }
 
         if (queuedExecutions.Count > 0)
@@ -237,7 +256,8 @@ public partial class JourneyManager : IJourneyManager
         JourneyEvent[] events,
         Project executionProject,
         InPortCountedEventArgs args,
-        List<Task<WorkflowExecutionResult>> queuedExecutions)
+        List<Task<WorkflowExecutionResult>> queuedExecutions,
+        List<AutomationWorkHandle> queuedHandles)
     {
         foreach (var journeyEvent in events)
         {
@@ -256,22 +276,33 @@ public partial class JourneyManager : IJourneyManager
 
             var inPort = journeyEvent.InPort;
             var resetVersion = state.ResetVersion;
-            _inPortCounterService.QueueIfCurrent(args, () => queuedExecutions.Add(_executionCoordinator.EnqueueAsync(new QueuedWorkflowExecution
+            _inPortCounterService.QueueIfCurrent(args, () =>
             {
-                // Workflows of one journey share its stop state and run in order; other journeys stay independent.
-                SourceKey = $"journey:{journey.Id}",
-                OwnerId = journey.Id,
-                WorkflowId = workflow.Id,
-                SourceCorrelationId = args.CorrelationId,
-                RequestFactory = () => new WorkflowExecutionRequest
+                var queued = new QueuedWorkflowExecution
                 {
-                    Project = executionProject,
-                    Workflow = workflow,
-                    Context = CreateWorkflowContext(executionProject, journey, state, inPort, resetVersion, journeyEvent.Id, args.CorrelationId),
-                    Mode = WorkflowRunMode.Live,
-                    SourceCorrelationId = args.CorrelationId
+                    // Workflows of one journey share its stop state and run in order; other journeys stay independent.
+                    SourceKey = $"journey:{journey.Id}",
+                    OwnerId = journey.Id,
+                    WorkflowId = workflow.Id,
+                    SourceCorrelationId = args.CorrelationId,
+                    RequestFactory = () => new WorkflowExecutionRequest
+                    {
+                        Project = executionProject,
+                        Workflow = workflow,
+                        Context = CreateWorkflowContext(executionProject, journey, state, inPort, resetVersion, journeyEvent.Id, args.CorrelationId),
+                        Mode = WorkflowRunMode.Live,
+                        SourceCorrelationId = args.CorrelationId
+                    }
+                };
+                if (_executionCoordinator is WorkflowExecutionCoordinator ownedCoordinator)
+                {
+                    queuedHandles.Add(ownedCoordinator.EnqueueOwned(queued));
                 }
-            })));
+                else
+                {
+                    queuedExecutions.Add(_executionCoordinator.EnqueueAsync(queued));
+                }
+            });
         }
     }
 

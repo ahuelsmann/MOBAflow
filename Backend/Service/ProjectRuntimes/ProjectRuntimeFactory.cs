@@ -9,8 +9,6 @@ using Interface;
 
 using Interlocking;
 
-using Manager;
-
 using Microsoft.Extensions.Logging;
 
 /// <summary>
@@ -35,34 +33,25 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
         var z21 = lease.Z21;
         var loggers = shared.LoggerFactory;
 
-        var counters = new InPortCounterService(
+        var counters = ProjectRuntimeComposition.CreateCounterService(
             z21,
             shared.Settings,
             shared.TimeProvider,
-            loggers.CreateLogger<InPortCounterService>(),
+            loggers,
             shared.CounterPersistence(project.Id));
         var interlocking = new InterlockingRuntimeService(
             z21,
             bus,
             shared.TimeProvider,
             loggers.CreateLogger<InterlockingRuntimeService>());
-        var workflowService = new WorkflowService(
+        var workflowService = ProjectRuntimeComposition.CreateWorkflowService(
             shared.ActionExecutor,
-            new WorkflowServiceDependencies
-            {
-                Validator = shared.WorkflowDependencies.Validator,
-                EffectPlanner = shared.WorkflowDependencies.EffectPlanner,
-                EventBus = bus,
-                TraceStore = shared.WorkflowDependencies.TraceStore,
-                TimeProvider = shared.WorkflowDependencies.TimeProvider,
-                Logger = shared.WorkflowDependencies.Logger
-            });
-        var executionContext = new ActionExecutionContext
-        {
-            Z21 = z21,
-            SpeechOutput = shared.SharedExecutionContext.SpeechOutput,
-            SoundPlayer = shared.SharedExecutionContext.SoundPlayer
-        };
+            shared.WorkflowDependencies,
+            bus);
+        var executionContext = ProjectRuntimeComposition.CreateActionExecutionContext(
+            z21,
+            shared.SharedExecutionContext.SpeechOutput,
+            shared.SharedExecutionContext.SoundPlayer);
         var unavailableReason = lease.ConflictProjectName is { } owner
             ? $"Z21 {Z21ConnectionRegistry.ToKey(project.Z21)} is already used by project '{owner}'"
             : null;
@@ -73,7 +62,7 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
                 ExecutionContextFactory = new ActionExecutionContextFactory(executionContext),
                 Settings = shared.Settings,
                 EventBus = bus,
-                JourneyManagerFactory = new JourneyManagerFactory(
+                JourneyManagerFactory = ProjectRuntimeComposition.CreateJourneyManagerFactory(
                     workflowService,
                     shared.StopTransitionService,
                     shared.RuntimeStateStore,
@@ -85,10 +74,10 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
                 EndpointSource = new ProjectZ21EndpointSource(project, unavailableReason)
             },
             loggers.CreateLogger<MobaRuntimeService>());
-        var whistle = new LocomotiveWhistleAutomationService(
+        var whistle = ProjectRuntimeComposition.CreateWhistleAutomationService(
             bus,
             new MobaRuntimeLocomotiveFunctionCommandGateway(runtime),
-            loggers.CreateLogger<LocomotiveWhistleAutomationService>(),
+            loggers,
             shared.TimeProvider);
 
         return new ProjectRuntime(project, runtime, lease, counters, interlocking, whistle);

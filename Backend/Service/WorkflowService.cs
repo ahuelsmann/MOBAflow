@@ -2,6 +2,8 @@
 
 namespace Moba.Backend.Service;
 
+using AutomationScheduling;
+
 using Common.Events;
 
 using Domain;
@@ -30,6 +32,8 @@ public sealed class WorkflowServiceDependencies
 
     /// <summary>Gets the workflow logger.</summary>
     public required ILogger<WorkflowService> Logger { get; init; }
+
+    internal IAutomationWorkScheduler? WorkScheduler { get; init; }
 }
 
 /// <summary>Validates, executes, dry-runs, and traces workflow sequences.</summary>
@@ -41,6 +45,7 @@ public partial class WorkflowService : IWorkflowService
     private readonly IEventBus _eventBus;
     private readonly IWorkflowTraceStore _traceStore;
     private readonly TimeProvider _timeProvider;
+    private readonly IAutomationWorkScheduler _workScheduler;
     private readonly ILogger<WorkflowService> _logger;
 
     /// <summary>Creates the Workflow 2.0 execution service.</summary>
@@ -62,6 +67,7 @@ public partial class WorkflowService : IWorkflowService
         _eventBus = dependencies.EventBus;
         _traceStore = dependencies.TraceStore;
         _timeProvider = dependencies.TimeProvider;
+        _workScheduler = dependencies.WorkScheduler ?? new ProductionAutomationWorkScheduler(dependencies.TimeProvider);
         _logger = dependencies.Logger;
     }
 
