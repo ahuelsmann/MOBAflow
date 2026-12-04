@@ -2,6 +2,8 @@
 
 namespace Moba.Backend.Service;
 
+using AutomationScheduling;
+
 using Interface;
 
 /// <summary>Provides per-source FIFO execution with independent cancellation ownership.</summary>
@@ -9,7 +11,7 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
 {
     private readonly object _sync = new();
     private readonly IWorkflowService _workflowService;
-    private readonly TimeProvider _timeProvider;
+    private readonly IAutomationWorkScheduler _workScheduler;
     private readonly Dictionary<string, QueuedEntry> _sourceTails = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, HashSet<QueuedEntry>> _ownerEntries = [];
     private bool _disposed;
@@ -18,16 +20,30 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
     /// <param name="workflowService">Validated graph executor.</param>
     /// <param name="timeProvider">Time source used for cancellable source delays.</param>
     public WorkflowExecutionCoordinator(IWorkflowService workflowService, TimeProvider timeProvider)
+        : this(workflowService, timeProvider, new ProductionAutomationWorkScheduler(timeProvider))
+    {
+    }
+
+    internal WorkflowExecutionCoordinator(
+        IWorkflowService workflowService,
+        TimeProvider timeProvider,
+        IAutomationWorkScheduler workScheduler)
     {
         ArgumentNullException.ThrowIfNull(workflowService);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(workScheduler);
 
         _workflowService = workflowService;
-        _timeProvider = timeProvider;
+        _workScheduler = workScheduler;
     }
 
     /// <inheritdoc />
     public Task<WorkflowExecutionResult> EnqueueAsync(
+        QueuedWorkflowExecution execution,
+        CancellationToken cancellationToken = default) =>
+        EnqueueOwned(execution, cancellationToken).ResultTask;
+
+    internal AutomationWorkHandle<WorkflowExecutionResult> EnqueueOwned(
         QueuedWorkflowExecution execution,
         CancellationToken cancellationToken = default)
     {
@@ -40,10 +56,14 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
             ObjectDisposedException.ThrowIf(_disposed, this);
 
             var predecessor = _sourceTails.TryGetValue(execution.SourceKey, out var tail)
-                ? tail.Completion
-                : Task.CompletedTask;
+                ? tail.Handle
+                : null;
             var entry = new QueuedEntry(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
-            entry.Completion = ExecuteQueuedAsync(entry, predecessor, execution);
+            entry.Handle = _workScheduler.StartOwned(
+                $"workflow:{execution.SourceKey}:{execution.WorkflowId:N}",
+                execution.OwnerId,
+                (_, ct) => ExecuteQueuedAsync(entry, predecessor, execution, ct),
+                entry.Cancellation.Token);
             _sourceTails[execution.SourceKey] = entry;
 
             if (!_ownerEntries.TryGetValue(execution.OwnerId, out var entries))
@@ -53,7 +73,7 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
             }
 
             entries.Add(entry);
-            return entry.Completion;
+            return entry.Handle;
         }
     }
 
@@ -104,24 +124,29 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
 
     private async Task<WorkflowExecutionResult> ExecuteQueuedAsync(
         QueuedEntry entry,
-        Task predecessor,
-        QueuedWorkflowExecution execution)
+        AutomationWorkHandle? predecessor,
+        QueuedWorkflowExecution execution,
+        CancellationToken token)
     {
-        await Task.Yield();
         try
         {
-            await AwaitPredecessorAsync(predecessor).ConfigureAwait(false);
-            entry.Cancellation.Token.ThrowIfCancellationRequested();
+            await _workScheduler.DeferTurnAsync(token);
+            if (predecessor is not null)
+            {
+                await _workScheduler.JoinIgnoreFaultAsync(predecessor, CancellationToken.None);
+            }
+
+            token.ThrowIfCancellationRequested();
 
             if (execution.Delay > TimeSpan.Zero)
             {
-                await Task.Delay(execution.Delay, _timeProvider, entry.Cancellation.Token).ConfigureAwait(false);
+                await _workScheduler.DelayAsync(execution.Delay, token);
             }
 
             var request = execution.RequestFactory();
-            return await _workflowService.ExecuteAsync(request, entry.Cancellation.Token).ConfigureAwait(false);
+            return await _workflowService.ExecuteAsync(request, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (entry.Cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             return new WorkflowExecutionResult
             {
@@ -135,18 +160,6 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
         {
             Remove(entry, execution.SourceKey, execution.OwnerId);
             entry.Cancellation.Dispose();
-        }
-    }
-
-    private static async Task AwaitPredecessorAsync(Task predecessor)
-    {
-        try
-        {
-            await predecessor.ConfigureAwait(false);
-        }
-        catch
-        {
-            // A failed source execution is observed by its caller and must not poison the FIFO tail.
         }
     }
 
@@ -189,6 +202,6 @@ public sealed class WorkflowExecutionCoordinator : IWorkflowExecutionCoordinator
     {
         public CancellationTokenSource Cancellation { get; } = cancellation;
 
-        public Task<WorkflowExecutionResult> Completion { get; set; } = null!;
+        public AutomationWorkHandle<WorkflowExecutionResult> Handle { get; set; } = null!;
     }
 }
