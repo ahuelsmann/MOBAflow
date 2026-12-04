@@ -21,6 +21,7 @@ public sealed partial class SpeechOutput : ISpeechOutput, IAsyncDisposable
     private readonly Lock _lifetimeGate = new();
     private readonly Lock _diagnosticGate = new();
     private SpeechDiagnostic? _lastDiagnostic;
+    private string? _reportedUnknownProviderId;
     private TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _activeCalls;
     private Task? _shutdownTask;
@@ -64,7 +65,20 @@ public sealed partial class SpeechOutput : ISpeechOutput, IAsyncDisposable
     public ISpeechProvider? ResolveProvider()
     {
         var id = _settings.Speech.ProviderId;
-        if (!string.IsNullOrWhiteSpace(id) && _providers.TryGetValue(id, out var selected)) return selected;
+        if (!string.IsNullOrWhiteSpace(id) && _providers.TryGetValue(id, out var selected))
+        {
+            lock (_diagnosticGate) { _reportedUnknownProviderId = null; }
+            return selected;
+        }
+        // Record once per distinct invalid ID so repeated health ticks do not flood the diagnostics.
+        var invalidId = id ?? string.Empty;
+        bool firstReport;
+        lock (_diagnosticGate)
+        {
+            firstReport = !string.Equals(_reportedUnknownProviderId, invalidId, StringComparison.Ordinal);
+            _reportedUnknownProviderId = invalidId;
+        }
+        if (!firstReport) return _providers.GetValueOrDefault("system-speech");
         UnknownProvider(_logger);
         RecordDiagnostic(SpeechDiagnosticKind.UnknownProvider, id ?? string.Empty, "system-speech",
             "Unknown or missing speech provider ID; selecting system-speech.");
@@ -222,6 +236,8 @@ public sealed partial class SpeechOutput : ISpeechOutput, IAsyncDisposable
 
     private IEnumerable<ISpeechProvider> GetFallbackCandidates(string failedProviderId)
     {
+        // An empty fallback ID is the explicit "None" choice: no fallback at all.
+        if (string.IsNullOrWhiteSpace(_settings.Speech.FallbackProviderId)) yield break;
         var seen = new HashSet<string>(StringComparer.Ordinal) { failedProviderId };
         var preferredIds = new[] { _settings.Speech.FallbackProviderId, "piper", "system-speech" };
         foreach (var candidateId in preferredIds)

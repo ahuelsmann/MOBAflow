@@ -383,6 +383,59 @@ internal sealed class SpeechOutputTests
         }
     }
 
+    [Test]
+    public async Task UnknownProviderId_IsDiagnosedOncePerDistinctInvalidId()
+    {
+        var settings = new AppSettings();
+        settings.Speech.ProviderId = "removed-engine";
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[new FakeProvider("system-speech")], new FakePlayer(), NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty());
+        await using var outputLifetime = output.ConfigureAwait(false);
+        var recorded = 0;
+        output.DiagnosticRecorded += (_, _) => recorded++;
+
+        output.ResolveProvider();
+        output.ResolveProvider();
+        output.ResolveProvider();
+        var afterSameId = recorded;
+        settings.Speech.ProviderId = "another-removed-engine";
+        output.ResolveProvider();
+        output.ResolveProvider();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterSameId, Is.EqualTo(1));
+            Assert.That(recorded, Is.EqualTo(2));
+        }
+    }
+
+    [Test]
+    public async Task EmptyFallbackProviderId_DisablesFallback()
+    {
+        var settings = new AppSettings();
+        settings.Speech.ProviderId = "azure";
+        settings.Speech.FallbackProviderId = string.Empty;
+        var azure = new FakeProvider("azure")
+        {
+            IsLocal = false,
+            Result = SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech service is unreachable.")
+        };
+        var piper = new FakeProvider("piper");
+        var system = new FakeProvider("system-speech");
+        var player = new FakePlayer();
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, piper, system], player, NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty());
+        await using var outputLifetime = output.ConfigureAwait(false);
+
+        var result = await output.SpeakAsync("No fallback wanted.").ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(piper.Requests, Is.Empty);
+            Assert.That(system.Requests, Is.Empty);
+            Assert.That(player.PlayCount, Is.Zero);
+        }
+    }
+
     internal sealed class FakeProvider(string id) : ISpeechProvider
     {
         public string Id => id;

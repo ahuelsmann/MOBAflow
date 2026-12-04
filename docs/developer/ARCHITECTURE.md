@@ -130,12 +130,12 @@ which stays joinable until its audio has played and been stored, while each call
 cancellation. The last cancelled waiter cancels the shared synthesis;
 host disposal cancels and awaits synthesis and playback. Clearing the cache invalidates writes from older work.
 When a provider fails as `Unavailable` or `Failed`, `SpeechOutput` falls back to the first available local provider
-other than the failed one (configured `Speech.FallbackProviderId`, then Piper if configured, then System Speech), records
+other than the failed one (an empty `Speech.FallbackProviderId` means "None" and disables fallback; otherwise configured `Speech.FallbackProviderId`, then Piper if configured, then System Speech), records
 a `SpeechDiagnostic` (`FallbackUsed` / `AnnouncementSkipped`) surfaced by `SpeechHealthCheck`, `HealthCheckService`,
 `SystemStatusViewModel`, and `SettingsPageViewModel`, and—for transient non-local `Unavailable` misses—enqueues a
 background `PendingSynthesisQueue` entry that writes completed WAVs into `AudioCache` with exponential backoff without
 replaying missed announcements. `Speech.Azure` reads its region from `AppSettings` and its subscription key from
-`ISpeechCredentialStore` (`WindowsCredentialStore` on Windows), keeping keys out of settings JSON, logs, diagnostics,
+`ISpeechCredentialStore` (`WindowsSpeechCredentialStore` on Windows), keeping keys out of settings JSON, logs, diagnostics,
 and SHA-256 cache keys.
 
 #### Adding a speech provider

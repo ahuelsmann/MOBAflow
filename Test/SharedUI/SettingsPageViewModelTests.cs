@@ -640,6 +640,25 @@ internal sealed class SettingsPageViewModelTests
     }
 
     [Test]
+    public void AzureApiKey_OversizedKeyIsRejectedWithAStatusMessageInsteadOfThrowing()
+    {
+        var secret = new string('k', 1500);
+        var store = new InMemoryCredentialStore { RejectOnWrite = true };
+        var (viewModel, _, _, _) = Create(speechProviders: Providers(), credentialStore: store);
+
+        bool saved = false;
+        Assert.DoesNotThrow(() => saved = viewModel.SaveAzureApiKey(secret));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved, Is.False);
+            Assert.That(viewModel.HasAzureApiKey, Is.False);
+            Assert.That(viewModel.AzureApiKeyStatus, Does.Contain("too long"));
+            Assert.That(viewModel.AzureApiKeyStatus, Does.Not.Contain(secret));
+        }
+    }
+
+    [Test]
     public void AzureApiKey_StoreFailureReportsAGenericMessageWithoutTheKey()
     {
         const string secret = "secret-key-456";
@@ -785,11 +804,13 @@ internal sealed class SettingsPageViewModelTests
     {
         private readonly Dictionary<string, string> _secrets = [];
         public bool FailOnWrite { get; init; }
+        public bool RejectOnWrite { get; init; }
         public string GetSecret(string providerId) => _secrets.GetValueOrDefault(providerId, string.Empty);
 
         public void SetSecret(string providerId, string secret)
         {
             if (FailOnWrite) throw new InvalidOperationException("Credential store unavailable.");
+            if (RejectOnWrite) throw new ArgumentException("Speech credential exceeds the supported size.", nameof(secret));
             _secrets[providerId] = secret;
         }
 

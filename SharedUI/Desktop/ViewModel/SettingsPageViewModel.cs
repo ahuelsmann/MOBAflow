@@ -1071,6 +1071,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         {
             _credentialStore.SetSecret(AzureProviderId, key);
         }
+        catch (ArgumentException ex)
+        {
+            LogAzureKeyStorageFailed(_logger, ex.GetType().Name);
+            AzureApiKeyStatus = "The API key is too long to be stored.";
+            return false;
+        }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
         {
             LogAzureKeyStorageFailed(_logger, ex.GetType().Name);

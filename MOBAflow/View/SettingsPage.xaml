@@ -201,7 +201,6 @@
                         <!--  Selected provider availability  -->
                         <TextBlock
                             AutomationProperties.LiveSetting="Polite"
-                            AutomationProperties.Name="Speech provider status"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Text="{x:Bind ViewModel.SelectedProviderStatusMessage, Mode=OneWay}"
                             TextWrapping="Wrap"
@@ -268,6 +267,7 @@
                                 HorizontalAlignment="Left"
                                 AutomationProperties.Name="Azure API key"
                                 Header="API Key"
+                                MaxLength="1024"
                                 PlaceholderText="Paste the Azure AI Speech key">
                                 <PasswordBox.Description>
                                     <TextBlock
@@ -472,7 +472,6 @@
                             </NumberBox>
                             <TextBlock
                                 AutomationProperties.LiveSetting="Polite"
-                                AutomationProperties.Name="Audio cache size"
                                 Text="{x:Bind ViewModel.SpeechCacheSizeDisplay, Mode=OneWay}" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button
@@ -495,14 +494,12 @@
                                 TextWrapping="Wrap" />
                             <TextBlock
                                 AutomationProperties.LiveSetting="Polite"
-                                AutomationProperties.Name="Last speech diagnostic"
                                 Text="{x:Bind ViewModel.LastSpeechDiagnosticMessage, Mode=OneWay}"
                                 TextWrapping="Wrap"
                                 Visibility="{x:Bind ViewModel.HasSpeechDiagnostic, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Pending syntheses:" />
                                 <TextBlock
-                                    AutomationProperties.Name="Pending speech syntheses"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Text="{x:Bind ViewModel.PendingSpeechSynthesisCount, Mode=OneWay}" />
                             </StackPanel>

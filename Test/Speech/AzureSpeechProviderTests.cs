@@ -294,6 +294,37 @@ internal static partial class AzureSpeechProviderTests
         }
     }
 
+    [Test]
+    public static async Task ConfigurationFailures_AreNotTransientSoTheyAreNeverQueued()
+    {
+        using var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("HTTP must not be called."));
+        using var httpClient = new HttpClient(handler);
+        var request = new SpeechRequest("Test", "", "", 0, 90);
+
+        var noRegion = new AppSettings();
+        noRegion.Speech.Azure.Region = string.Empty;
+        var noRegionResult = await new AzureSpeechProvider(noRegion, new InMemoryCredentialStore(), httpClient, NullLogger<AzureSpeechProvider>.Instance)
+            .SynthesizeAsync(request).ConfigureAwait(false);
+
+        var noKey = new AppSettings();
+        noKey.Speech.Azure.Region = "westeurope";
+        var noKeyResult = await new AzureSpeechProvider(noKey, new InMemoryCredentialStore(), httpClient, NullLogger<AzureSpeechProvider>.Instance)
+            .SynthesizeAsync(request).ConfigureAwait(false);
+
+        var storeResult = await new AzureSpeechProvider(noKey, new ThrowingCredentialStore(), httpClient, NullLogger<AzureSpeechProvider>.Instance)
+            .SynthesizeAsync(request).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(noRegionResult.FailureKind, Is.EqualTo(SpeechFailureKind.Unavailable));
+            Assert.That(noRegionResult.IsTransientFailure, Is.False);
+            Assert.That(noKeyResult.FailureKind, Is.EqualTo(SpeechFailureKind.Unavailable));
+            Assert.That(noKeyResult.IsTransientFailure, Is.False);
+            Assert.That(storeResult.FailureKind, Is.EqualTo(SpeechFailureKind.Unavailable));
+            Assert.That(storeResult.IsTransientFailure, Is.False);
+        }
+    }
+
     private sealed partial class FakeHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {

@@ -126,7 +126,7 @@ public sealed partial class AzureSpeechProvider(
         }
         if (string.IsNullOrWhiteSpace(region))
         {
-            return SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech region or key is not configured.");
+            return SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech region or key is not configured.", isTransient: false);
         }
         if (!IsValidRegion(region))
         {
@@ -141,12 +141,12 @@ public sealed partial class AzureSpeechProvider(
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
             CredentialStoreUnavailable(_logger);
-            return SpeechResult.Failure(SpeechFailureKind.Unavailable, "Windows Credential Manager is unavailable.");
+            return SpeechResult.Failure(SpeechFailureKind.Unavailable, "Windows Credential Manager is unavailable.", isTransient: false);
         }
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech region or key is not configured.");
+            return SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure speech region or key is not configured.", isTransient: false);
         }
 
         var endpoint = new Uri(string.Create(CultureInfo.InvariantCulture,

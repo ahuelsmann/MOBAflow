@@ -464,7 +464,6 @@
                     MaxWidth="190"
                     VerticalAlignment="Center"
                     AutomationProperties.LiveSetting="Polite"
-                    AutomationProperties.Name="Speech status"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.SystemStatus.SpeechStatusDisplayText, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis"
