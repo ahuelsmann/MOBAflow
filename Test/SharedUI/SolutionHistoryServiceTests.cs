@@ -8,6 +8,8 @@ using Moba.SharedUI.Service;
 [TestFixture]
 internal static class SolutionHistoryServiceTests
 {
+    private static readonly string[] ExpectedRollbackOrder = ["undo-3", "undo-1"];
+
     [Test]
     public static void Record_BeyondMaxCapacity_EvictsOldestAndKeeps100Steps()
     {
@@ -135,15 +137,150 @@ internal static class SolutionHistoryServiceTests
             throw new NotSupportedException("handler");
         };
 
-        var ex = Assert.Throws<InvalidOperationException>(() => history.Undo());
+        var ex = Assert.Throws<AggregateException>(() => history.Undo());
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ex, Has.Message.EqualTo("original"));
+            Assert.That(ex?.InnerException, Is.TypeOf<InvalidOperationException>());
             Assert.That(applied, Is.EqualTo(1), "A failed step still notifies so partial changes are persisted.");
             Assert.That(history.UndoCount, Is.EqualTo(1));
             Assert.That(history.RedoCount, Is.Zero);
             Assert.That(history.IsApplyingHistory, Is.False);
             Assert.That(history.StatusMessage, Does.Contain("failed"));
+        }
+    }
+
+    [Test]
+    public static void NestedScopes_CollapseIntoOneStepReplayedInOrder()
+    {
+        var (history, log) = (new SolutionHistoryService(), new List<string>());
+        using (var outer = history.BeginScope("Compound"))
+        {
+            history.Record("S1", () => log.Add("undo-1"), () => log.Add("redo-1"));
+            using (var inner = history.BeginScope("Inner"))
+            {
+                history.Record("S2", () => log.Add("undo-2"), () => log.Add("redo-2"));
+                inner.Complete();
+            }
+
+            outer.Complete();
+        }
+
+        history.Undo();
+        history.Redo();
+        Assert.That((history.UndoCount, history.UndoDescription, log), Is.EqualTo((1, "Compound", new List<string> { "undo-2", "undo-1", "redo-1", "redo-2" })));
+    }
+
+    [Test]
+    public static void AbortedScope_RaisesStepAppliedWithOwnersSoItIsPersisted()
+    {
+        var history = new SolutionHistoryService();
+        var (project, applied, flagsDuring) = (new object(), new List<HistoryAppliedEventArgs>(), new List<bool>());
+        history.StepApplied += (_, e) => applied.Add(e);
+        history.StepApplying += (_, _) => flagsDuring.Add(history.IsApplyingHistory);
+        var value = 1;
+
+        using (var scope = history.BeginScope("Aborted"))
+        {
+            value = 2;
+            history.Record("Edit", () => value = 1, () => value = 2, owner: project);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(value, Is.EqualTo(1));
+            Assert.That(applied, Has.Count.EqualTo(1));
+            Assert.That(applied[0].Owners, Is.EqualTo(new[] { project }));
+            Assert.That(applied[0].IsUndo, Is.True);
+            Assert.That(history.UndoCount, Is.Zero);
+        }
+    }
+
+    [Test]
+    public static void Rollback_ContinuesAfterFailureAndThrowsOneAggregate()
+    {
+        var history = new SolutionHistoryService();
+        var log = new List<string>();
+        var scope = history.BeginScope("Fail");
+        history.Record("S1", () => log.Add("undo-1"), () => { });
+        history.Record("S2", () => throw new InvalidOperationException("boom-2"), () => { });
+        history.Record("S3", () => log.Add("undo-3"), () => { });
+
+        var ex = Assert.Throws<AggregateException>(scope.Rollback);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(log, Is.EqualTo(ExpectedRollbackOrder));
+            Assert.That(ex?.InnerExceptions, Has.Count.EqualTo(1));
+            Assert.That(history.IsApplyingHistory, Is.False);
+        }
+    }
+
+    [Test]
+    public static void Dispose_DoesNotMaskInFlightException()
+    {
+        var history = new SolutionHistoryService();
+        var rolledBack = false;
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var scope = history.BeginScope("Fail");
+            history.Record("S1", () => rolledBack = true, () => { });
+            history.Record("S2", () => throw new ArgumentException("rollback failure"), () => { });
+            throw new InvalidOperationException("original");
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex, Has.Message.EqualTo("original"));
+            Assert.That(rolledBack, Is.True, "Remaining steps are still rolled back.");
+            Assert.That(history.StatusMessage, Does.Contain("failed for 1 step"));
+        }
+    }
+
+    [Test]
+    public static void CompositeUndoFailingMidway_CompensatesAppliedPartAndKeepsStacksConsistent()
+    {
+        var (history, b, notified) = (new SolutionHistoryService(), 2, 0);
+        using (var scope = history.BeginScope("Composite"))
+        {
+            history.Record("A", () => throw new InvalidOperationException("boom"), () => { });
+            history.Record("B", () => b = 1, () => b = 2);
+            scope.Complete();
+        }
+
+        history.Record("Redoable", () => { }, () => { });
+        history.Undo();
+        history.StepApplied += (_, _) => notified++;
+        var ex = Assert.Throws<AggregateException>(() => history.Undo());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex?.InnerExceptions, Has.Count.EqualTo(1));
+            Assert.That(b, Is.EqualTo(2), "Step B was undone first and compensated via its redo.");
+            Assert.That((history.UndoCount, history.RedoCount), Is.EqualTo((1, 1)), "Both stacks stay as they were.");
+            Assert.That(history.StatusMessage, Does.Contain("reverted"));
+            Assert.That(notified, Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    public static void CompositeFailureWithFailingCompensation_ResetsHistory()
+    {
+        var history = new SolutionHistoryService();
+        history.Record("Older", () => { }, () => { });
+        history.Record("Redoable", () => { }, () => { });
+        history.Undo();
+        using (var scope = history.BeginScope("Composite"))
+        {
+            history.Record("A", () => throw new InvalidOperationException("boom"), () => { });
+            history.Record("B", () => { }, () => throw new InvalidOperationException("no compensation"));
+            scope.Complete();
+        }
+
+        var ex = Assert.Throws<AggregateException>(() => history.Undo());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex?.InnerExceptions, Has.Count.EqualTo(2));
+            Assert.That(history.UndoCount, Is.Zero);
+            Assert.That(history.RedoCount, Is.Zero, "No stale redo stack survives an unknown model state.");
+            Assert.That(history.StatusMessage, Does.Contain("history was reset"));
         }
     }
 

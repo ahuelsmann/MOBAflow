@@ -4,8 +4,6 @@ namespace Moba.SharedUI.Service;
 
 using CommunityToolkit.Mvvm.ComponentModel;
 
-using System.Runtime.ExceptionServices;
-
 using Interface;
 
 /// <summary>Bounded, zero-dependency in-house Undo/Redo history (<see cref="DefaultMaxCapacity"/> = 100 steps).</summary>
@@ -16,6 +14,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
     private readonly LinkedList<Entry> _undo = [];
     private readonly Stack<Entry> _redo = [];
+    private readonly List<Scope> _scopes = [];
     private int _applyDepth;
 
     /// <summary>Initializes a new instance of the <see cref="SolutionHistoryService"/> class.</summary>
@@ -76,6 +75,12 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
         SetStatus(null);
         var step = new Step(description, undo, redo, canApply, owner);
+        if (_scopes.Count > 0)
+        {
+            _scopes[^1].Steps.Add(step);
+            return HistoryRecordResult.DeferredToScope;
+        }
+
         if (!string.IsNullOrEmpty(coalesceKey)
             && _undo.Last?.Value is { IsSealed: false, Steps.Count: 1 } top
             && string.Equals(top.CoalesceKey, coalesceKey, StringComparison.Ordinal))
@@ -92,6 +97,21 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         PushUndo(new Entry(description, [step], coalesceKey));
         NotifyChanged();
         return HistoryRecordResult.Recorded;
+    }
+
+    /// <inheritdoc />
+    public ISolutionHistoryScope BeginScope(string description)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        if (IsApplyingHistory)
+        {
+            return new Scope(this, description) { IsClosed = true };
+        }
+
+        CommitCoalescing();
+        var scope = new Scope(this, description);
+        _scopes.Add(scope);
+        return scope;
     }
 
     /// <inheritdoc />
@@ -116,6 +136,13 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
     /// <inheritdoc />
     public void Clear()
     {
+        foreach (var scope in _scopes)
+        {
+            scope.IsClosed = true;
+            scope.Steps.Clear();
+        }
+
+        _scopes.Clear();
         foreach (var entry in _undo)
         {
             entry.Release();
@@ -137,9 +164,11 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
     }
 
+    private static IReadOnlyList<object> OwnersOf(IEnumerable<Step> steps) => [.. steps.Select(static s => s.Owner).OfType<object>().Distinct()];
+
     private bool Apply(Entry entry, bool isUndo)
     {
-        var (action, description) = (isUndo ? "undo" : "redo", entry.Description);
+        var (action, description, owners) = (isUndo ? "undo" : "redo", entry.Description, OwnersOf(entry.Steps));
         if (!entry.CanApply())
         {
             entry.Release();
@@ -149,77 +178,212 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
 
         SetStatus(null);
-        StepApplying?.Invoke(this, EventArgs.Empty);
-        Exception? failure = null;
-        _applyDepth++;
-        OnPropertyChanged(nameof(IsApplyingHistory));
-        try
-        {
-            Replay(entry.Steps, isUndo);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            failure = ex;
-        }
-        finally
-        {
-            _applyDepth--;
-            OnPropertyChanged(nameof(IsApplyingHistory));
-        }
-
-        // A failed step keeps its place, so both stacks stay aligned with the model.
-        if (failure is null)
+        var (compensated, error) = Replay(entry.Steps, isUndo);
+        if (error is null)
         {
             entry.Seal();
+            if (isUndo)
+            {
+                _redo.Push(entry);
+            }
+            else
+            {
+                PushUndo(entry);
+            }
         }
+        else if (compensated)
+        {
+            // The model is back at its pre-step state, so both stacks stay consistent.
+            if (isUndo)
+            {
+                _undo.AddLast(entry);
+            }
+            else
+            {
+                _redo.Push(entry);
+            }
 
-        if (isUndo == (failure is null))
-        {
-            _redo.Push(entry);
-        }
-        else if (isUndo)
-        {
-            _undo.AddLast(entry);
+            SetStatus($"The {action} step '{description}' failed and was reverted.");
         }
         else
         {
-            PushUndo(entry);
-        }
-
-        if (failure is not null)
-        {
-            SetStatus($"The {action} step '{description}' failed.");
+            // The model is in an unknown state: no stored step can be trusted any more.
+            entry.Release();
+            Clear();
+            SetStatus($"The {action} step '{description}' failed; the history was reset.");
         }
 
         try
         {
             NotifyChanged();
-            StepApplied?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description, OwnersOf(entry.Steps)));
+            StepApplied?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description, owners));
         }
-        catch (Exception ex) when (failure is not null && ex is not OutOfMemoryException)
+        catch (Exception ex) when (error is not null && ex is not OutOfMemoryException)
         {
-            // A notification failure must not replace the original failure.
+            // Keep the original failure; a notification failure must not replace it.
         }
 
-        if (failure is not null)
+        if (error is not null)
         {
-            ExceptionDispatchInfo.Throw(failure);
+            throw error;
         }
 
         return true;
     }
 
-    private static void Replay(List<Step> steps, bool isUndo)
+    /// <summary>Replays all steps in order; on the first failure the already applied steps are compensated.</summary>
+    private (bool Compensated, AggregateException? Error) Replay(List<Step> steps, bool isUndo)
     {
-        for (var i = 0; i < steps.Count; i++)
+        StepApplying?.Invoke(this, EventArgs.Empty);
+        var (n, applied, errors) = (steps.Count, 0, new List<Exception>());
+        BeginApply();
+        try
         {
-            var step = steps[isUndo ? steps.Count - 1 - i : i];
-            (isUndo ? step.Undo : step.Redo)();
+            try
+            {
+                for (; applied < n; applied++)
+                {
+                    var step = steps[isUndo ? n - 1 - applied : applied];
+                    (isUndo ? step.Undo : step.Redo)();
+                }
+
+                return (true, null);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                errors.Add(ex);
+            }
+
+            var compensated = true;
+            for (var i = applied - 1; i >= 0; i--)
+            {
+                var step = steps[isUndo ? n - 1 - i : i];
+                try
+                {
+                    (isUndo ? step.Redo : step.Undo)();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    errors.Add(ex);
+                    compensated = false;
+                }
+            }
+
+            return (compensated, new AggregateException(errors));
+        }
+        finally
+        {
+            EndApply();
         }
     }
 
-    private static IReadOnlyList<object> OwnersOf(IEnumerable<Step> steps) =>
-        [.. steps.Select(static s => s.Owner).OfType<object>().Distinct()];
+    /// <summary>Undoes every step in reverse order even when some fail, then throws one <see cref="AggregateException"/>.</summary>
+    private void RollbackSteps(string description, List<Step> steps)
+    {
+        if (steps.Count == 0)
+        {
+            return;
+        }
+
+        StepApplying?.Invoke(this, EventArgs.Empty);
+        var errors = new List<Exception>();
+        BeginApply();
+        try
+        {
+            for (var i = steps.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    if (steps[i].CanApply?.Invoke() ?? true)
+                    {
+                        steps[i].Undo();
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    errors.Add(ex);
+                }
+            }
+        }
+        finally
+        {
+            EndApply();
+        }
+
+        // The rolled-back state must be persisted and applied to the runtime like an undo.
+        try
+        {
+            StepApplied?.Invoke(this, new HistoryAppliedEventArgs(true, description, OwnersOf(steps)));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            errors.Add(ex);
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new AggregateException(errors);
+        }
+    }
+
+    private void TryRollback(string description, List<Step> steps, bool rethrow = false)
+    {
+        try
+        {
+            RollbackSteps(description, steps);
+        }
+        catch (AggregateException ex) when (!rethrow)
+        {
+            SetStatus($"Rolling back '{description}' failed for {ex.InnerExceptions.Count} step(s).");
+            NotifyChanged();
+        }
+        finally
+        {
+            steps.Clear();
+        }
+    }
+
+    private void CloseScope(Scope scope, bool rollback, bool throwOnFailure)
+    {
+        var index = _scopes.IndexOf(scope);
+        if (index < 0)
+        {
+            return;
+        }
+
+        // Scopes opened inside this one that were never disposed are aborted first (innermost first).
+        for (var i = _scopes.Count - 1; i > index; i--)
+        {
+            var leaked = _scopes[i];
+            _scopes.RemoveAt(i);
+            leaked.IsClosed = true;
+            TryRollback(leaked.Description, leaked.Steps);
+        }
+
+        _scopes.RemoveAt(index);
+        if (rollback)
+        {
+            TryRollback(scope.Description, scope.Steps, throwOnFailure);
+            return;
+        }
+
+        if (scope.Steps.Count == 0)
+        {
+            return;
+        }
+
+        if (index > 0)
+        {
+            _scopes[index - 1].Steps.AddRange(scope.Steps);
+            return;
+        }
+
+        SetStatus(null);
+        ClearRedo();
+        PushUndo(new Entry(scope.Description, [.. scope.Steps], null));
+        scope.Steps.Clear();
+        NotifyChanged();
+    }
 
     private void PushUndo(Entry entry)
     {
@@ -239,6 +403,18 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
     }
 
+    private void BeginApply()
+    {
+        _applyDepth++;
+        OnPropertyChanged(nameof(IsApplyingHistory));
+    }
+
+    private void EndApply()
+    {
+        _applyDepth--;
+        OnPropertyChanged(nameof(IsApplyingHistory));
+    }
+
     private void SetStatus(string? message)
     {
         if (!string.Equals(StatusMessage, message, StringComparison.Ordinal))
@@ -250,13 +426,18 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
     private void NotifyChanged()
     {
-        OnPropertyChanged(string.Empty);
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoCount));
+        OnPropertyChanged(nameof(RedoCount));
+        OnPropertyChanged(nameof(UndoDescription));
+        OnPropertyChanged(nameof(RedoDescription));
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed record Step(string Description, Action Undo, Action Redo, Func<bool>? CanApply, object? Owner);
 
-    private sealed class Entry(string description, List<Step> steps, string? coalesceKey = null)
+    private sealed class Entry(string description, List<Step> steps, string? coalesceKey)
     {
         public string Description { get; set; } = description;
         public List<Step> Steps { get; } = steps;
@@ -275,6 +456,35 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         {
             Steps.Clear();
             Seal();
+        }
+    }
+
+    private sealed class Scope(SolutionHistoryService owner, string description) : ISolutionHistoryScope
+    {
+        private bool _completed;
+
+        public string Description { get; } = description;
+        public List<Step> Steps { get; } = [];
+        public bool IsClosed { get; set; }
+
+        public void Complete() => _completed |= !IsClosed;
+
+        public void Rollback()
+        {
+            if (!IsClosed)
+            {
+                IsClosed = true;
+                owner.CloseScope(this, rollback: true, throwOnFailure: true);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (!IsClosed)
+            {
+                IsClosed = true;
+                owner.CloseScope(this, rollback: !_completed, throwOnFailure: false);
+            }
         }
     }
 }

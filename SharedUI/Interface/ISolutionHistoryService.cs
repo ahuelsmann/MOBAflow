@@ -13,17 +13,33 @@ public enum HistoryRecordResult
     /// <summary>The mutation was merged into the open entry with the same coalesce key.</summary>
     Coalesced,
 
+    /// <summary>The mutation was appended to an open transaction scope.</summary>
+    DeferredToScope,
+
     /// <summary>The mutation was ignored because history replay is active.</summary>
     Ignored,
 }
 
-/// <summary>Raised after an undo or redo was applied to the model.</summary>
-/// <param name="isUndo">Whether the step was reverted.</param>
+/// <summary>
+/// Atomic transaction scope. <see cref="Complete"/> before disposing commits one undoable step; disposing without
+/// it rolls the recorded mutations back (best effort, never throws, failures go to the status message).
+/// </summary>
+public interface ISolutionHistoryScope : IDisposable
+{
+    /// <summary>Marks the scope as complete so disposal commits its recorded mutations.</summary>
+    void Complete();
+
+    /// <summary>Rolls back now; every step is attempted and failures surface as one <see cref="AggregateException"/>.</summary>
+    void Rollback();
+}
+
+/// <summary>Raised after an undo, redo or scope rollback was applied to the model.</summary>
+/// <param name="isUndo">Whether the step was reverted (undo or rollback).</param>
 /// <param name="description">Description of the applied step.</param>
 /// <param name="owners">Distinct owner objects recorded with the affected edits (for example the owning project).</param>
 public sealed class HistoryAppliedEventArgs(bool isUndo, string description, IReadOnlyList<object>? owners = null) : EventArgs
 {
-    /// <summary>Gets whether the applied step was an undo.</summary>
+    /// <summary>Gets whether the applied step was an undo (or rollback).</summary>
     public bool IsUndo { get; } = isUndo;
 
     /// <summary>Gets the description of the applied step.</summary>
@@ -42,7 +58,7 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// <summary>Raised immediately before a step starts mutating the model.</summary>
     event EventHandler? StepApplying;
 
-    /// <summary>Raised after a step (also a failed one) touched the model.</summary>
+    /// <summary>Raised after a step (also a partially failed one or a scope rollback) mutated the model.</summary>
     event EventHandler<HistoryAppliedEventArgs>? StepApplied;
 
     /// <summary>Gets the maximum number of retained undo steps (default 100).</summary>
@@ -66,7 +82,7 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// <summary>Gets the description of the next redo step, or <c>null</c>.</summary>
     string? RedoDescription { get; }
 
-    /// <summary>Gets whether an undo or redo is currently mutating the model.</summary>
+    /// <summary>Gets whether an undo, redo or rollback is currently mutating the model.</summary>
     bool IsApplyingHistory { get; }
 
     /// <summary>Gets the latest user-facing status or warning message.</summary>
@@ -87,10 +103,19 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
         string? coalesceKey = null,
         object? owner = null);
 
+    /// <summary>
+    /// Begins a transaction scope. Disposing an outer scope first rolls back inner scopes that were leaked
+    /// (never disposed); disposing a scope twice or after that is a no-op.
+    /// </summary>
+    ISolutionHistoryScope BeginScope(string description);
+
     /// <summary>Seals the open coalescing entry so the next edit becomes a distinct step.</summary>
     void CommitCoalescing();
 
-    /// <summary>Reverts the latest step, or skips it when its target is gone; a failing step keeps its place, sets the status message and is rethrown after <see cref="StepApplied"/>.</summary>
+    /// <summary>
+    /// Reverts the latest step, or skips it with <see cref="StatusMessage"/> when its target is gone. A failing step is
+    /// compensated; throws <see cref="AggregateException"/> after the model was restored (or the history was reset).
+    /// </summary>
     bool Undo();
 
     /// <summary>Reapplies the latest undone step; same failure contract as <see cref="Undo"/>.</summary>
