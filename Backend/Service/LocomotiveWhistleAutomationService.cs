@@ -2,6 +2,7 @@
 
 namespace Moba.Backend.Service;
 
+using AutomationScheduling;
 using Common.Events;
 using Domain;
 using Domain.Enum;
@@ -24,6 +25,7 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
     private readonly ILocomotiveFunctionCommandGateway _gateway;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LocomotiveWhistleAutomationService> _logger;
+    private readonly IAutomationWorkScheduler _workScheduler;
     private readonly Dictionary<FunctionKey, FunctionExecution> _executions = [];
     private readonly Guid _subscriptionId;
     private CancellationTokenSource _lifetime = new();
@@ -35,11 +37,22 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
         ILocomotiveFunctionCommandGateway gateway,
         ILogger<LocomotiveWhistleAutomationService> logger,
         TimeProvider timeProvider)
+        : this(eventBus, gateway, logger, timeProvider, new ProductionAutomationWorkScheduler(timeProvider))
+    {
+    }
+
+    internal LocomotiveWhistleAutomationService(
+        IEventBus eventBus,
+        ILocomotiveFunctionCommandGateway gateway,
+        ILogger<LocomotiveWhistleAutomationService> logger,
+        TimeProvider timeProvider,
+        IAutomationWorkScheduler workScheduler)
     {
         _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _workScheduler = workScheduler ?? throw new ArgumentNullException(nameof(workScheduler));
         _subscriptionId = _eventBus.Subscribe<FeedbackReceivedEvent>(OnFeedbackReceived);
     }
 
@@ -106,6 +119,14 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
 
     public Task HandleFeedbackAsync(int inPort, CancellationToken cancellationToken = default)
     {
+        var handles = TriggerFeedbackHandles(inPort, cancellationToken);
+        return handles.Length == 0
+            ? Task.CompletedTask
+            : Task.WhenAll(handles.Select(handle => handle.Completion));
+    }
+
+    private AutomationWorkHandle[] TriggerFeedbackHandles(int inPort, CancellationToken cancellationToken)
+    {
         if (inPort <= 0)
             throw new ArgumentOutOfRangeException(nameof(inPort));
 
@@ -121,19 +142,23 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
         if (matches.Length == 0)
         {
             _logger.LogWarning("Feedback input {InPort} has no enabled whistle rule with an addressable locomotive", inPort);
-            return Task.CompletedTask;
+            return [];
         }
 
-        return Task.WhenAll(matches.Select(match => TriggerAsync(match.Rule, match.Address, lifetimeToken, cancellationToken)));
+        return matches
+            .Select(match => TriggerOwned(match.Rule, match.Address, lifetimeToken, cancellationToken))
+            .Where(handle => handle is not null)
+            .Cast<AutomationWorkHandle>()
+            .ToArray();
     }
 
-    private Task TriggerAsync(LocomotiveWhistleRule rule, int address, CancellationToken lifetimeToken, CancellationToken callerToken)
+    private AutomationWorkHandle? TriggerOwned(LocomotiveWhistleRule rule, int address, CancellationToken lifetimeToken, CancellationToken callerToken)
     {
         var errors = Validate(rule);
         if (errors.Count != 0)
         {
             _logger.LogWarning("Whistle rule {RuleId} was ignored: {Errors}", rule.Id, string.Join(" ", errors));
-            return Task.CompletedTask;
+            return null;
         }
 
         FunctionExecution execution;
@@ -164,9 +189,15 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
                 execution.Pulse.Dispose();
                 execution.Pulse = new CancellationTokenSource();
             }
-            if (execution.Runner is null || execution.Runner.IsCompleted)
-                execution.Runner = RunExecutionAsync(execution, lifetimeToken, callerToken);
-            return execution.Runner;
+            if (execution.Handle is null || execution.Handle.IsCompleted)
+            {
+                execution.Handle = _workScheduler.StartOwned(
+                    $"whistle:{key.Address}:{key.FunctionIndex}",
+                    rule.Id,
+                    (_, ct) => RunExecutionAsync(execution, lifetimeToken, ct),
+                    callerToken);
+            }
+            return execution.Handle;
         }
     }
 
@@ -261,7 +292,7 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, pulse);
         try
         {
-            await Task.Delay(delay, _timeProvider, linked.Token).ConfigureAwait(false);
+            await _workScheduler.DelayAsync(delay, linked.Token);
         }
         catch (OperationCanceledException) when (pulse.IsCancellationRequested && !lifetime.IsCancellationRequested)
         {
@@ -270,7 +301,14 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
 
     private void OnFeedbackReceived(FeedbackReceivedEvent feedback)
     {
-        _ = ObserveAsync(HandleFeedbackAsync(feedback.InPort, CancellationToken.None));
+        var handles = TriggerFeedbackHandles(feedback.InPort, CancellationToken.None);
+        if (_workScheduler is ProductionAutomationWorkScheduler)
+        {
+            foreach (var handle in handles)
+            {
+                _ = ObserveAsync(handle.Completion);
+            }
+        }
     }
 
     private async Task ObserveAsync(Task task)
@@ -313,6 +351,6 @@ public sealed class LocomotiveWhistleAutomationService : ILocomotiveWhistleAutom
         public DateTimeOffset ActivateAt { get; set; }
         public DateTimeOffset ActiveUntil { get; set; }
         public CancellationTokenSource Pulse { get; set; } = new();
-        public Task? Runner { get; set; }
+        public AutomationWorkHandle? Handle { get; set; }
     }
 }

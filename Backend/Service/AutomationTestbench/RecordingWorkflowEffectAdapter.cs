@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+
+namespace Moba.Backend.Service.AutomationTestbench;
+
+using Common.Events;
+
+using Domain;
+
+using Interface;
+
+/// <summary>
+/// Isolated <see cref="IWorkflowEffectAdapter"/> that captures validated workflow action intents
+/// with zero filesystem probes, processes, audio synthesis, display calls, or network I/O.
+/// </summary>
+internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder recorder) : IWorkflowEffectAdapter
+{
+    private const string RedactedArgumentsMarker = "ArgumentsRedacted";
+    private readonly AutomationTraceRecorder _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+
+    public Task ExecuteAsync(WorkflowEffectRequest request, ActionExecutionContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var workflowId = ResolveWorkflowId(request.ActionId, context.CurrentProject);
+        var journeyId = context.CurrentJourney?.Id;
+        var inPort = context.FeedbackInPort;
+        var correlationId = context.SourceEvent is FeedbackReceivedEvent fb ? fb.CorrelationId : Guid.Empty;
+
+        var effect = ProjectSafeEffect(request, workflowId, journeyId, inPort);
+        _recorder.TryRecord(
+            correlationId,
+            (seq, ticks, ts, corr) => new AutomationTraceEntry
+            {
+                Sequence = seq,
+                VirtualTicks = ticks,
+                TimestampUtc = ts,
+                CorrelationId = corr,
+                Kind = AutomationTraceEntryKind.EffectRecorded,
+                JourneyId = journeyId,
+                WorkflowId = workflowId,
+                ActionId = request.ActionId,
+                InPort = inPort,
+                Effect = effect
+            });
+
+        return Task.CompletedTask;
+    }
+
+    private static AutomationRecordedEffect ProjectSafeEffect(
+        WorkflowEffectRequest request,
+        Guid? workflowId,
+        Guid? journeyId,
+        uint? inPort) => request switch
+        {
+            WorkflowCommandEffectRequest cmd => new AutomationRecordedEffect
+            {
+                Kind = AutomationEffectKind.Command,
+                WorkflowId = workflowId,
+                ActionId = cmd.ActionId,
+                ActionName = cmd.ActionName,
+                JourneyId = journeyId,
+                InPort = inPort,
+                CommandByteCount = cmd.Bytes.Length
+            },
+            WorkflowAudioEffectRequest audio => new AutomationRecordedEffect
+            {
+                Kind = AutomationEffectKind.Audio,
+                WorkflowId = workflowId,
+                ActionId = audio.ActionId,
+                ActionName = audio.ActionName,
+                JourneyId = journeyId,
+                InPort = inPort,
+                SanitizedPath = SanitizePath(audio.FilePath)
+            },
+            WorkflowAnnouncementEffectRequest announcement => new AutomationRecordedEffect
+            {
+                Kind = AutomationEffectKind.Announcement,
+                WorkflowId = workflowId,
+                ActionId = announcement.ActionId,
+                ActionName = announcement.ActionName,
+                JourneyId = journeyId,
+                InPort = inPort,
+                RenderedText = announcement.RenderedText,
+                StationIndex = announcement.StationIndex
+            },
+            WorkflowScriptEffectRequest script => new AutomationRecordedEffect
+            {
+                Kind = AutomationEffectKind.Script,
+                WorkflowId = workflowId,
+                ActionId = script.ActionId,
+                ActionName = script.ActionName,
+                JourneyId = journeyId,
+                InPort = inPort,
+                SanitizedPath = SanitizePath(script.ScriptPath),
+                ArgumentsRedacted = true,
+                RedactionMarker = RedactedArgumentsMarker
+            },
+            WorkflowSignalEffectRequest signal => new AutomationRecordedEffect
+            {
+                Kind = AutomationEffectKind.SignalAspect,
+                WorkflowId = workflowId,
+                ActionId = signal.ActionId,
+                ActionName = signal.ActionName,
+                JourneyId = journeyId,
+                InPort = inPort,
+                SignalAspect = signal.Aspect,
+                Address = signal.Command.DccAddress,
+                DccOutput = signal.Command.Output,
+                SignalActivate = signal.Command.Activate
+            },
+            WorkflowDisplayEffectRequest display => new AutomationRecordedEffect
+            {
+                Kind = AutomationEffectKind.Display,
+                WorkflowId = workflowId,
+                ActionId = display.ActionId,
+                ActionName = display.ActionName,
+                JourneyId = journeyId,
+                InPort = inPort,
+                DisplayDeviceId = display.DisplayDeviceId,
+                ClearBeforeRender = display.ClearBeforeRender
+            },
+            _ => throw new NotSupportedException($"Unsupported workflow effect request type '{request.GetType().Name}'.")
+        };
+
+    private static Guid? ResolveWorkflowId(Guid actionId, Project? project)
+    {
+        if (project is null)
+        {
+            return null;
+        }
+
+        foreach (var workflow in project.Workflows)
+        {
+            if (workflow.Actions.Any(a => a.Id == actionId))
+            {
+                return workflow.Id;
+            }
+        }
+
+        return null;
+    }
+
+    internal static string SanitizePath(string rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = rawPath.Trim();
+        var normalized = trimmed.Replace('\\', '/');
+        if (normalized.Contains(':', StringComparison.Ordinal)
+            || normalized.StartsWith('/')
+            || normalized.Contains("..", StringComparison.Ordinal)
+            || Path.IsPathRooted(trimmed))
+        {
+            var lastSlash = normalized.LastIndexOf('/');
+            return lastSlash >= 0 ? normalized[(lastSlash + 1)..] : normalized;
+        }
+
+        return normalized;
+    }
+}
