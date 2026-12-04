@@ -4,14 +4,16 @@ import { InertButton } from './InertButton';
 
 const hint = 'Available in the MOBAflow desktop app';
 
-it('leaves the form unchanged and exposes the unavailable control and its hint', () => {
+it('is an enabled control that leaves the form unchanged and describes what the desktop app does', () => {
   const submit = vi.fn((event: React.FormEvent<HTMLFormElement>) => event.preventDefault());
   render(<form onSubmit={submit}><InertButton>Reset</InertButton></form>);
   const button = screen.getByRole('button', { name: 'Reset' });
-  expect(button).toHaveAttribute('aria-disabled', 'true');
+  expect(button).toBeEnabled();
+  expect(button).not.toHaveAttribute('aria-disabled');
   expect(button).toHaveAccessibleDescription(hint);
   fireEvent.click(button);
   expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole('tooltip')).toHaveTextContent(hint);
 });
 
 it('shows the hint through both hover and focus', () => {
@@ -27,16 +29,25 @@ it('shows the hint through both hover and focus', () => {
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 });
 
-it('toggles a custom hint on tap without changing the pressed state', () => {
+it('toggles its own pressed state on click and keeps a custom hint as description', () => {
   render(<InertButton hint="Read-only preview" pressed>Power</InertButton>);
   const button = screen.getByRole('button', { name: 'Power' });
   expect(button).toHaveAccessibleDescription('Read-only preview');
-  fireEvent.click(button);
-  expect(screen.getByRole('tooltip')).toHaveTextContent('Read-only preview');
   expect(button).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(button);
+  expect(button).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  fireEvent.click(button);
   expect(button).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('leaves a controlled pressed state to the caller and reports each activation', () => {
+  const activate = vi.fn();
+  render(<InertButton pressed={false} onActivate={activate}>BR 110</InertButton>);
+  const button = screen.getByRole('button', { name: 'BR 110' });
+  fireEvent.click(button);
+  expect(activate).toHaveBeenCalledTimes(1);
+  expect(button).toHaveAttribute('aria-pressed', 'false');
 });
 
 it('closes a tapped hint when another element is pressed', () => {

@@ -1,5 +1,5 @@
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { defaultSources, parseExamples } from '../../examples/loader';
 import texts from '../../examples/texts.json';
 import type { WorkflowNode, WorkflowNodeState, WorkflowNodeType } from '../../examples/types';
@@ -89,6 +89,11 @@ function buildEdgePath(from: WorkflowNode, to: WorkflowNode): string {
 export function WorkflowsPage() {
   const workflow = useMemo(() => parseExamples(defaultSources).workflow, []);
   const searchHintId = useId();
+  const [selectedId, setSelectedId] = useState(workflow.selectedId);
+  const [search, setSearch] = useState('');
+  const [graphView, setGraphView] = useState(true);
+  const query = search.trim().toLowerCase();
+  const library = query ? workflow.list.filter((item) => item.name.toLowerCase().includes(query)) : workflow.list;
   const dotPatternId = useId();
   const arrowMarkerId = useId();
   const propertyPrefixId = useId();
@@ -127,11 +132,10 @@ export function WorkflowsPage() {
               type="search"
               className="workflows-field"
               aria-label="Search workflows"
-              aria-disabled="true"
               aria-describedby={searchHintId}
               placeholder="Search workflows..."
-              value=""
-              readOnly
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
             />
             <span id={searchHintId} className="workflows-search-hint">
               {texts.inertHint}
@@ -139,11 +143,11 @@ export function WorkflowsPage() {
           </div>
 
           <ul className="workflows-list" aria-label="Workflow library">
-            {workflow.list.map((item) => {
-              const selected = item.id === workflow.selectedId;
+            {library.map((item) => {
+              const selected = item.id === selectedId;
               return (
                 <li key={item.id}>
-                  <InertButton className="workflows-list-item" pressed={selected}>
+                  <InertButton className="workflows-list-item" pressed={selected} onActivate={() => setSelectedId(item.id)}>
                     <svg className="workflows-icon" viewBox="0 0 16 16" aria-hidden="true">
                       <path d="M2.5 4.5h4v3h-4zM9.5 2.5h4v3h-4zM9.5 10.5h4v3h-4zM6.5 6h1.5v-2h1.5M8 6v6h1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
                     </svg>
@@ -159,10 +163,10 @@ export function WorkflowsPage() {
           <div className="workflows-pane-header">
             <h2 className="moba-col-title"><ColumnBadge role="helper" />Actions<ColumnPin /></h2>
             <fieldset className="workflows-view-toggle" aria-label="View mode">
-              <InertButton className="workflows-toolbar-button" pressed={false}>
+              <InertButton className="workflows-toolbar-button" pressed={!graphView} onActivate={() => setGraphView(false)}>
                 List view
               </InertButton>
-              <InertButton className="workflows-toolbar-button" pressed={true}>
+              <InertButton className="workflows-toolbar-button" pressed={graphView} onActivate={() => setGraphView(true)}>
                 Graph view
               </InertButton>
             </fieldset>

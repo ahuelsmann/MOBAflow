@@ -74,8 +74,12 @@
   position: absolute;
 }
 
-.demo-nav-entry[aria-disabled='true'] {
-  color: var(--navigation-disabled-text);
+.demo-desktop-only {
+  padding: 1.5rem;
+}
+
+.demo-desktop-only p {
+  color: var(--text-secondary);
 }
 
 .demo-theme-toggle:focus-visible,
