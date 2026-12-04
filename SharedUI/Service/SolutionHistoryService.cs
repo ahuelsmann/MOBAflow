@@ -231,10 +231,13 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         return true;
     }
 
-    /// <summary>Replays all steps in order; on the first failure the already applied steps are compensated.</summary>
+    /// <summary>
+    /// Replays all steps in order; on the first failure the already applied steps are compensated. A failing step is
+    /// assumed to have made no change itself.
+    /// </summary>
     private (bool Compensated, AggregateException? Error) Replay(List<Step> steps, bool isUndo)
     {
-        StepApplying?.Invoke(this, EventArgs.Empty);
+        Raise(() => StepApplying?.Invoke(this, EventArgs.Empty));
         var (n, applied, errors) = (steps.Count, 0, new List<Exception>());
         BeginApply();
         try
@@ -285,7 +288,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
             return;
         }
 
-        StepApplying?.Invoke(this, EventArgs.Empty);
+        Raise(() => StepApplying?.Invoke(this, EventArgs.Empty));
         var errors = new List<Exception>();
         BeginApply();
         try
@@ -378,7 +381,6 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
             return;
         }
 
-        SetStatus(null);
         ClearRedo();
         PushUndo(new Entry(scope.Description, [.. scope.Steps], null));
         scope.Steps.Clear();
@@ -403,16 +405,30 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
     }
 
+    // The counter changes before any subscriber runs and subscriber failures never escape, so a throwing
+    // PropertyChanged or StepApplying handler can neither leave IsApplyingHistory stuck nor lose the entry.
     private void BeginApply()
     {
         _applyDepth++;
-        OnPropertyChanged(nameof(IsApplyingHistory));
+        Raise(() => OnPropertyChanged(nameof(IsApplyingHistory)));
     }
 
     private void EndApply()
     {
         _applyDepth--;
-        OnPropertyChanged(nameof(IsApplyingHistory));
+        Raise(() => OnPropertyChanged(nameof(IsApplyingHistory)));
+    }
+
+    private static void Raise(Action notify)
+    {
+        try
+        {
+            notify();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A faulty subscriber must not corrupt or mask the history operation.
+        }
     }
 
     private void SetStatus(string? message)
@@ -420,19 +436,18 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         if (!string.Equals(StatusMessage, message, StringComparison.Ordinal))
         {
             StatusMessage = message;
-            OnPropertyChanged(nameof(StatusMessage));
+            Raise(() => OnPropertyChanged(nameof(StatusMessage)));
         }
     }
 
     private void NotifyChanged()
     {
-        OnPropertyChanged(nameof(CanUndo));
-        OnPropertyChanged(nameof(CanRedo));
-        OnPropertyChanged(nameof(UndoCount));
-        OnPropertyChanged(nameof(RedoCount));
-        OnPropertyChanged(nameof(UndoDescription));
-        OnPropertyChanged(nameof(RedoDescription));
-        HistoryChanged?.Invoke(this, EventArgs.Empty);
+        foreach (var name in (string[])[nameof(CanUndo), nameof(CanRedo), nameof(UndoCount), nameof(RedoCount), nameof(UndoDescription), nameof(RedoDescription)])
+        {
+            Raise(() => OnPropertyChanged(name));
+        }
+
+        Raise(() => HistoryChanged?.Invoke(this, EventArgs.Empty));
     }
 
     private sealed record Step(string Description, Action Undo, Action Redo, Func<bool>? CanApply, object? Owner);

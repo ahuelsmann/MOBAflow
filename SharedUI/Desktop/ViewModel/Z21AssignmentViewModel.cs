@@ -154,7 +154,8 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
 
     private void OnSessionModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is ProjectViewModel && e.PropertyName is nameof(ProjectViewModel.Z21IpAddress))
+        // An empty name is the session's notice after undo/redo or a scope rollback: any Z21 assignment may have changed.
+        if (string.IsNullOrEmpty(e.PropertyName) || (sender is ProjectViewModel && e.PropertyName is nameof(ProjectViewModel.Z21IpAddress)))
         {
             RebuildUnassigned();
         }

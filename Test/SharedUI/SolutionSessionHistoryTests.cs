@@ -4,11 +4,13 @@ namespace Moba.Test.SharedUI;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
+using Moba.Backend.Discovery;
 using Moba.Backend.Interface;
 using Moba.Backend.Service;
 using Moba.Common.Configuration;
 using Moba.Domain;
 using Moba.SharedUI.Desktop.Service;
+using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
 using Moba.Test.Helpers;
 
@@ -49,6 +51,25 @@ internal static partial class SolutionSessionHistoryTests
         runtime.Verify(x => x.ReplaceAsync(projectA, It.IsAny<CancellationToken>()), Times.Once);
         runtime.Verify(x => x.ReplaceAsync(projectB, It.IsAny<CancellationToken>()), Times.Never);
         runtime.Verify(x => x.UpdateAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Test]
+    public static async Task UndoOfZ21Assignment_ListsTheFreedZ21AsUnassignedAgain()
+    {
+        var session = CreateSession(new Solution { Projects = [new Project { Name = "A" }] }, out _, out _);
+        var discovery = new Mock<IZ21DiscoveryService>();
+        discovery.Setup(x => x.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new DiscoveredZ21("192.168.0.50", 21105, 7)]);
+        var assignment = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
+        await assignment.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
+        assignment.AssignToProject(assignment.UnassignedZ21s[0], session.SelectedProject!);
+        var assignedCount = assignment.UnassignedZ21s.Count;
+
+        while (session.History.Undo())
+        {
+        }
+
+        Assert.That((assignedCount, assignment.UnassignedZ21s.Count), Is.EqualTo((0, 1)));
     }
 
     [Test]

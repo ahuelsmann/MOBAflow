@@ -116,9 +116,11 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// Reverts the latest step, or skips it with <see cref="StatusMessage"/> when its target is gone. A failing step is
     /// compensated; throws <see cref="AggregateException"/> after the model was restored (or the history was reset).
     /// </summary>
+    /// <returns><see langword="true"/> when a step was reverted; <see langword="false"/> when nothing was left or the step was skipped.</returns>
     bool Undo();
 
     /// <summary>Reapplies the latest undone step; same failure contract as <see cref="Undo"/>.</summary>
+    /// <returns><see langword="true"/> when a step was reapplied; <see langword="false"/> when nothing was left or the step was skipped.</returns>
     bool Redo();
 
     /// <summary>Clears all history state and releases stored references.</summary>

@@ -284,6 +284,59 @@ internal static class SolutionHistoryServiceTests
         }
     }
 
+    [Test]
+    public static void ThrowingPropertyChangedSubscriber_NeverLeavesApplyFlagStuckOrLosesEntry()
+    {
+        var (history, value) = (new SolutionHistoryService(), 1);
+        history.Record("Edit", () => value = 0, () => value = 1);
+        history.PropertyChanged += (_, e) => throw new InvalidOperationException(e.PropertyName);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(history.Undo(), Is.True);
+            Assert.That((value, history.IsApplyingHistory, history.RedoCount), Is.EqualTo((0, false, 1)));
+        }
+    }
+
+    [Test]
+    public static void ThrowingStepApplyingHandler_StillAppliesStepAndKeepsEntry()
+    {
+        var (history, value) = (new SolutionHistoryService(), 1);
+        history.Record("Edit", () => value = 0, () => value = 1);
+        history.StepApplying += (_, _) => throw new InvalidOperationException("handler");
+        var scope = history.BeginScope("Scope");
+        history.Record("Inner", () => value = 5, () => { });
+
+        scope.Rollback();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(value, Is.EqualTo(5), "The scope rollback ran despite the failing handler.");
+            Assert.That(history.IsApplyingHistory, Is.False);
+            Assert.That(history.Undo(), Is.True);
+            Assert.That((value, history.RedoCount), Is.EqualTo((0, 1)));
+        }
+    }
+
+    [Test]
+    public static void LeakedInnerScopeWithFailingRollback_SetsStatusAndOuterScopeStillCommits()
+    {
+        var history = new SolutionHistoryService();
+        var outer = history.BeginScope("Outer");
+        history.Record("Outer step", () => { }, () => { });
+        _ = history.BeginScope("Leaked");
+        history.Record("Leaked step", () => throw new InvalidOperationException("boom"), () => { });
+        outer.Complete();
+
+        outer.Dispose();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(history.StatusMessage, Does.Contain("Leaked").And.Contain("failed"));
+            Assert.That((history.UndoCount, history.UndoDescription), Is.EqualTo((1, "Outer")));
+        }
+    }
+
     private static WeakReference RecordWithPayload(SolutionHistoryService history)
     {
         var payload = new byte[64 * 1024];
