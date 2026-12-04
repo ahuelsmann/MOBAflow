@@ -157,7 +157,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         {
             Replay(entry.Steps, isUndo);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             failure = ex;
         }
@@ -196,7 +196,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
             NotifyChanged();
             StepApplied?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description, OwnersOf(entry.Steps)));
         }
-        catch (Exception) when (failure is not null)
+        catch (Exception ex) when (failure is not null && ex is not OutOfMemoryException)
         {
             // A notification failure must not replace the original failure.
         }
