@@ -234,7 +234,7 @@
                             <InfoBar
                                 IsClosable="False"
                                 IsOpen="True"
-                                Message="Azure AI Speech is a cloud service. Announcements are cached locally and the fallback provider speaks while Azure is unreachable."
+                                Message="Azure AI Speech is a cloud service. Announcements are cached locally and the fallback provider speaks while Azure is unreachable, unless Fallback Provider is set to None, which turns fallback off."
                                 Severity="Informational" />
 
                             <TextBox

@@ -274,6 +274,18 @@ internal static partial class AzureSpeechProviderTests
     }
 
     [Test]
+    public static void WindowsSpeechCredentialStore_SetSecretAboveSizeLimit_ThrowsArgumentExceptionBeforeAnyOsCall()
+    {
+        // 1025 UTF-16 characters are 2050 bytes, above the 2048-byte limit; the size check runs before Credential Manager is touched.
+        var store = new WindowsSpeechCredentialStore("MOBAflow.UnitTests:" + Guid.NewGuid().ToString("N") + ":");
+        var oversized = new string('x', 1025);
+
+        var exception = Assert.Throws<ArgumentException>(() => store.SetSecret("azure", oversized));
+
+        Assert.That(exception!.ParamName, Is.EqualTo("secret"));
+    }
+
+    [Test]
     public static async Task CredentialStoreFailure_ReturnsUnavailableWithoutThrowing()
     {
         var settings = new AppSettings();
