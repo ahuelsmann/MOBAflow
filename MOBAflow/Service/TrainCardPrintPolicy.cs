@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.MOBAflow.Service;
 
+using System.Runtime.InteropServices;
 using Moba.SharedUI.Interface;
 
 /// <summary>
@@ -38,4 +39,42 @@ internal static class TrainCardPrintPolicy
             $"Printing failed while {stage}. The planned consist card remains open; check the selected printer and try again.",
             UsedRequestedA5Portrait: usedA5Portrait,
             MediaNote: mediaNote);
+
+    /// <summary>
+    /// Runs <paramref name="body"/> behind the print callback exception boundary. Only the exception types WinRT print
+    /// APIs are known to raise are handled; anything else propagates. On a handled failure <paramref name="finish"/>
+    /// runs best effort (its own handled failures are ignored) and <paramref name="onFailure"/> runs exactly once.
+    /// </summary>
+    /// <returns><see langword="true"/> when <paramref name="body"/> completed without a handled failure.</returns>
+    public static bool RunGuarded(Action body, Action? finish, Action<Exception> onFailure)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(onFailure);
+
+        try
+        {
+            body();
+            return true;
+        }
+        catch (Exception ex) when (IsHandledCallbackException(ex))
+        {
+            if (finish is not null)
+            {
+                try
+                {
+                    finish();
+                }
+                catch (Exception finishEx) when (IsHandledCallbackException(finishEx))
+                {
+                    // The driver already failed; the session is still reported as failed below.
+                }
+            }
+
+            onFailure(ex);
+            return false;
+        }
+    }
+
+    private static bool IsHandledCallbackException(Exception ex) =>
+        ex is COMException or InvalidOperationException or ArgumentException or NotSupportedException or UnauthorizedAccessException;
 }

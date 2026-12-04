@@ -105,6 +105,9 @@ internal sealed partial class TrainsPage
     [LoggerMessage(Level = LogLevel.Warning, Message = "Showing train consist card dialog failed")]
     private static partial void LogTrainCardDialogFailed(ILogger logger, Exception ex);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "XamlRoot unavailable for train consist card dialog")]
+    private static partial void LogXamlRootUnavailable(ILogger logger, Exception ex);
+
     private async Task ShowTrainCardDialogAsync()
     {
         if (_isTrainCardDialogOpen)
@@ -117,8 +120,9 @@ internal sealed partial class TrainsPage
         {
             xamlRoot = XamlRoot ?? _windowContext.RequireXamlRoot();
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException ex)
         {
+            LogXamlRootUnavailable(_logger, ex);
             xamlRoot = null;
         }
 
