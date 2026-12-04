@@ -15,12 +15,13 @@ public enum SpeechFailureKind
 /// <summary>WAV bytes on success, or an expected failure with a display-safe reason.</summary>
 public sealed class SpeechResult
 {
-    private SpeechResult(ReadOnlyMemory<byte> waveAudio, SpeechFailureKind? failureKind, string reason, bool isCacheable)
+    private SpeechResult(ReadOnlyMemory<byte> waveAudio, SpeechFailureKind? failureKind, string reason, bool isCacheable, bool isTransientFailure)
     {
         WaveAudio = waveAudio;
         FailureKind = failureKind;
         Reason = reason;
         IsCacheable = isCacheable;
+        IsTransientFailure = isTransientFailure;
     }
 
     /// <summary>Generated WAV data, empty on failure or when speech is disabled.</summary>
@@ -36,14 +37,20 @@ public sealed class SpeechResult
     /// missing voice, so restoring them later synthesizes again instead of replaying the substitute.
     /// </summary>
     public bool IsCacheable { get; }
+    /// <summary>Whether an unavailable failure is transient and suitable for background retry.</summary>
+    public bool IsTransientFailure { get; }
     /// <summary>Creates a successful, cacheable result.</summary>
     public static SpeechResult Success(byte[] waveAudio) => Success(waveAudio, isCacheable: true);
     /// <summary>Creates a successful result that may be marked as not cacheable.</summary>
     public static SpeechResult Success(byte[] waveAudio, bool isCacheable)
     {
         ArgumentNullException.ThrowIfNull(waveAudio);
-        return new SpeechResult(waveAudio, null, string.Empty, isCacheable);
+        return new SpeechResult(waveAudio, null, string.Empty, isCacheable, isTransientFailure: false);
     }
     /// <summary>Creates a failure without audio.</summary>
-    public static SpeechResult Failure(SpeechFailureKind kind, string reason) => new(ReadOnlyMemory<byte>.Empty, kind, reason, isCacheable: false);
+    public static SpeechResult Failure(SpeechFailureKind kind, string reason) =>
+        Failure(kind, reason, isTransient: kind == SpeechFailureKind.Unavailable);
+    /// <summary>Creates a failure without audio, specifying whether a background retry makes sense.</summary>
+    public static SpeechResult Failure(SpeechFailureKind kind, string reason, bool isTransient) =>
+        new(ReadOnlyMemory<byte>.Empty, kind, reason, isCacheable: false, isTransient && kind == SpeechFailureKind.Unavailable);
 }

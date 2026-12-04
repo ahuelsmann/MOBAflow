@@ -37,7 +37,7 @@ using Moq;
 [TestFixture]
 internal sealed class MobaWinUiServiceCollectionExtensionsTests
 {
-    private static readonly string[] SpeechProviderIds = ["piper", "system-speech"];
+    private static readonly string[] SpeechProviderIds = ["piper", "system-speech", "azure"];
 
     [Test]
     public async Task UsageReaderAndProjection_ResolveTheExistingDesktopOwnerAndSharedPageInstance()
@@ -176,6 +176,7 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(provider.GetRequiredService<IPiperProcessRunner>(), Is.InstanceOf<PiperProcessRunner>());
+            Assert.That(provider.GetRequiredService<ISpeechCredentialStore>(), Is.Not.Null);
             Assert.That(provider.GetServices<ISpeechProvider>().Select(speechProvider => speechProvider.Id),
                 Is.EqualTo(SpeechProviderIds));
             Assert.That(provider.GetRequiredService<IWavePlayer>(), Is.InstanceOf<CancellableWavePlayer>());

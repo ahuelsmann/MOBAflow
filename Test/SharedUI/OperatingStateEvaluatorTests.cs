@@ -8,9 +8,10 @@ using Moba.SharedUI.Desktop.ViewModel;
 [TestFixture]
 internal sealed class OperatingStateEvaluatorTests
 {
-    [TestCase("Speech: Unavailable")]
-    [TestCase("Speech: Check Failed")]
-    public void UnavailableSpeechDegradesTheConnectedOperatingState(string speechStatus)
+    [TestCase("Speech: Unavailable", "Speech provider unavailable")]
+    [TestCase("Speech: Check Failed", "Speech provider unavailable")]
+    [TestCase("Speech: Announcement skipped", "Speech announcement skipped")]
+    public void UnavailableSpeechDegradesTheConnectedOperatingState(string speechStatus, string expectedIssue)
     {
         var presentation = OperatingStateEvaluator.Evaluate(new OperatingStateInput
         {
@@ -20,7 +21,7 @@ internal sealed class OperatingStateEvaluatorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(presentation.State, Is.EqualTo(OperatingStateKind.Degraded));
-            Assert.That(presentation.DetailText, Does.Contain("Speech provider unavailable"));
+            Assert.That(presentation.DetailText, Does.Contain(expectedIssue));
         }
     }
 

@@ -314,6 +314,7 @@ public sealed partial class MainWindow
         var foreground = ResolveOperatingStateBadgeForeground(state);
         OperatingStateBadgeIcon.Foreground = foreground;
         OperatingStateBadgeText.Foreground = foreground;
+        SpeechHealthFontIcon.Foreground = ResolveSpeechHealthBrush(ViewModel.SystemStatus.SpeechHealthColor);
     }
 
     private void SettingsPage_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -443,6 +444,12 @@ public sealed partial class MainWindow
 
     private Brush ResolveOperatingStateBadgeForeground(OperatingStateKind state) =>
         OperatingStateToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
+
+    private Brush ResolveSpeechHealthBrush(string? resourceKey) =>
+        ThemeResourceResolver.ResolveBrush(
+            RootGrid,
+            string.IsNullOrWhiteSpace(resourceKey) ? "SystemFillColorCautionBrush" : resourceKey,
+            Microsoft.UI.Colors.Orange);
 
     internal static InfoBarSeverity ResolveOperatingStateSeverity(OperatingStateKind state) =>
         OperatingStateToInfoBarSeverityConverter.ResolveSeverity(state);

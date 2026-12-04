@@ -4,7 +4,7 @@
 
 **Spec Kit**: Required
 
-**Status**: Approved; slices 1 and 2 merged in [PR #244](https://github.com/ahuelsmann/MOBAflow/pull/244) and [PR #250](https://github.com/ahuelsmann/MOBAflow/pull/250), after prerequisite #207 merged. Slice 3 implemented in draft [PR #278](https://github.com/ahuelsmann/MOBAflow/pull/278); current CI/Sonar evidence is tracked in that PR. T011 manual UI acceptance and slices 4-6 remain pending.
+**Status**: Approved; slices 1, 2, and 3 merged (`PR #244`, `PR #250`, `PR #278`). Slices 4, 5, and 6 code/docs/automated tests are implemented and verified locally (`feat/136-slice-4-azure-fallback`, `feat/136-slice-5-settings-diagnostics`, `feat/136-slice-6-docs`) pending final Opus review, push to `main`, SonarCloud PR verification, and maintainer manual acceptance checks (`T011`, `T024`, `T027`).
 
 Input: [spec.md](spec.md), [plan.md](plan.md).
 
@@ -96,21 +96,25 @@ in later slices; no desktop application, hardware or paid cloud synthesis was st
 
 ## Slice 4 - Azure provider and fallback
 
-- [ ] T017 Create `Speech.Azure` (net10.0-windows): REST synthesis with RIFF PCM output, voice list, region from the app settings and key from the Windows credential store; use `11d1c821` as reference
-- [ ] T018 Add the fallback provider setting and the fallback path in `SpeechOutput`: first available local provider other than the failed one (configured fallback, Piper if configured, then System Speech), with a diagnostic
-- [ ] T019 Add `PendingSynthesisQueue`: merged by cache key, background retry with backoff, synthesis into the cache without playback, stop on shutdown
-- [ ] T020 Tests with a fake `HttpMessageHandler` and fake providers: unreachable cloud service, failing local provider (Piper selected and failing falls back to System Speech), deferred synthesis, no replay, cancellation with fallback and the pending queue enabled (including one cancelled caller sharing synthesis with another), and that the key never reaches logs, diagnostics or cache file names; run suites for validation
+- [X] T017 Create `Speech.Azure` (net10.0-windows): REST synthesis with RIFF PCM output, voice list, region from the app settings and key from the Windows credential store; use `11d1c821` as reference
+- [X] T018 Add the fallback provider setting and the fallback path in `SpeechOutput`: first available local provider other than the failed one (configured fallback, Piper if configured, then System Speech), with a diagnostic
+- [X] T019 Add `PendingSynthesisQueue`: merged by cache key, background retry with backoff (max 10 attempts, bounded capacity, transient failures only), synthesis into the cache without playback, stop on shutdown
+- [X] T020 Tests with a fake `HttpMessageHandler` and fake providers: unreachable cloud service, failing local provider (Piper selected and failing falls back to System Speech), deferred synthesis, no replay, cancellation with fallback and the pending queue enabled (including one cancelled caller sharing synthesis with another), and that the key never reaches logs, diagnostics or cache file names; run suites for validation
 - [ ] T021 Slice PR with the Sonar quality gate (SonarCloud) green and zero open issues
+
+Slice 4 local validation (`feat/136-slice-4-azure-fallback`): `MOBApi` Release, `MOBAsmart` Release (`RunAOTCompilation=false`, verified no `Speech.Azure` reference), `MOBAflow` FastDebug, portable and Windows Release analyzer baselines (`1137` and `967` groups), 210 portable and 276 Windows targeted Speech/Architecture/DI tests, documentation consistency, mutation lane coverage, internal links, and line endings all passed. Final Opus review & push to `main` pending.
 
 ## Slice 5 - Settings and diagnostics
 
-- [ ] T022 Extend the local-provider Settings ViewModel controls delivered in T010: provider list with capabilities, only supported options enabled, Azure and fallback configuration, cache size display and "Clear cache" command, Azure key entry saved to the credential store
-- [ ] T023 Extend the Settings page bindings delivered in T010 with the T022 controls (English text, ThemeResources); extend the converted speech health check and diagnostics to show fallback and skipped announcements
-- [ ] T024 ViewModel tests; MOBAflow FastDebug build; Settings page checked in Light and Dark by the maintainer (launch approval) for validation
+- [X] T022 Extend the local-provider Settings ViewModel controls delivered in T010: provider list with capabilities, only supported options enabled, Azure and fallback configuration, cache size display and "Clear cache" command, Azure key entry saved to the credential store
+- [X] T023 Extend the Settings page bindings delivered in T010 with the T022 controls (English text, ThemeResources); extend the converted speech health check and diagnostics to show fallback and skipped announcements
+- [ ] T024 ViewModel tests; MOBAflow FastDebug build; Settings page checked in Light and Dark by the maintainer (launch approval) for validation *(automated tests, analyzer baselines, FastDebug & Release builds passed; manual Light/Dark launch check open)*
 - [ ] T025 Slice PR with the Sonar quality gate (SonarCloud) green and zero open issues
+
+Slice 5 local validation (`feat/136-slice-5-settings-diagnostics`): `MOBAflow` FastDebug & Release (0 warnings, 0 errors), portable (`3136` diagnostics / `1137` groups) and Windows (`2426` diagnostics / `967` groups) Release analyzer baselines, 415 targeted Windows tests (including `AccessibleNameArchitectureTests` & `SolutionArchitectureTests`), 241 targeted portable tests, mutation lane coverage, and `head-of-ui-ux` UI/UX review (`VERDICT: PASS`) all passed. Final Opus review, push to `main`, and maintainer Light/Dark launch check (`T024`) pending.
 
 ## Slice 6 - Documentation and closure
 
-- [ ] T026 Update `docs/wiki/PIPER-TTS-SETUP.md`, the user guide speech section and `docs/developer/ARCHITECTURE.md`; add a short "add a provider" guide
+- [X] T026 Update `docs/wiki/PIPER-TTS-SETUP.md`, the user guide speech section and `docs/developer/ARCHITECTURE.md`; add a short "add a provider" guide
 - [ ] T027 Maintainer acceptance on the PC: test message per provider and one fallback run with the network off; comment on #47 that RF-29 lost its speech part
 - [ ] T028 Final PR with the Sonar quality gate (SonarCloud) green and zero open issues; close #136

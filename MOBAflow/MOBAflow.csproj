@@ -56,6 +56,7 @@
     </ItemGroup>
     <!-- Project References -->
     <ItemGroup>
+        <ProjectReference Include="..\Speech.Azure\Speech.Azure.csproj" />
         <ProjectReference Include="..\Speech.Piper\Speech.Piper.csproj" />
         <ProjectReference Include="..\Speech.SystemSpeech\Speech.SystemSpeech.csproj" />
         <ProjectReference Include="..\Backend\Backend.csproj" />
