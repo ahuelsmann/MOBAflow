@@ -55,6 +55,8 @@ public class SpeechSettings
 {
     /// <summary>Provider selected for the next announcement.</summary>
     public string ProviderId { get; set; } = "system-speech";
+    /// <summary>Preferred local fallback provider when the selected provider is unavailable.</summary>
+    public string FallbackProviderId { get; set => field = value ?? string.Empty; } = "piper";
     /// <summary>Maximum retained speech WAV size in MiB; zero disables storage.</summary>
     public int CacheSizeLimitMegabytes { get; set => field = Math.Max(0, value); } = 500;
     /// <summary>Speech rate from -10 to 10.</summary>
@@ -71,6 +73,8 @@ public class SpeechSettings
     public PiperSpeechSettings Piper { get; set; } = new();
     /// <summary>Windows speech synthesis options.</summary>
     public SystemSpeechSettings SystemSpeech { get; set; } = new();
+    /// <summary>Non-secret Azure AI Speech options; the subscription key lives in the Windows credential store.</summary>
+    public AzureSpeechSettings Azure { get; set; } = new();
 }
 
 /// <summary>Local executable, model and pronunciation options for Piper.</summary>
@@ -99,6 +103,15 @@ public class SystemSpeechSettings
 {
     /// <summary>Default Windows voice when the shared voice is empty.</summary>
     public string DefaultVoiceName { get; set; } = string.Empty;
+}
+
+/// <summary>Non-secret Azure AI Speech region and voice defaults.</summary>
+public class AzureSpeechSettings
+{
+    /// <summary>Azure AI Speech resource region, for example germanywestcentral.</summary>
+    public string Region { get; set => field = (value ?? string.Empty).Trim(); } = string.Empty;
+    /// <summary>Default neural voice when the shared voice is empty or belongs to another provider.</summary>
+    public string DefaultVoiceName { get; set => field = value ?? string.Empty; } = string.Empty;
 }
 
 /// <summary>

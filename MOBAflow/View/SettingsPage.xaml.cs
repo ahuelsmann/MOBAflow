@@ -32,6 +32,24 @@ internal sealed partial class SettingsPage
         _layout = layout;
         _logger = logger;
         InitializeComponent();
+        Loaded += SettingsPage_Loaded;
+    }
+
+    private void SettingsPage_Loaded(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        ViewModel.RefreshSpeechCacheSizeCommand.Execute(null);
+    }
+
+    private void SaveAzureApiKey_Click(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        // The key stays in the credential store; clear the box at once so it is not kept in the UI tree.
+        var key = AzureApiKeyBox.Password;
+        AzureApiKeyBox.Password = string.Empty;
+        ViewModel.SaveAzureApiKey(key);
     }
 
     private void BrowsePhotoFolder_Click(object sender, RoutedEventArgs e)

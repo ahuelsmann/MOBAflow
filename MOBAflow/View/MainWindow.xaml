@@ -446,17 +446,24 @@
                                 Command="{x:Bind ViewModel.SettingsPage.SelectSpeechProviderCommand}"
                                 CommandParameter="piper"
                                 Text="Piper TTS" />
+                            <MenuFlyoutItem
+                                Command="{x:Bind ViewModel.SettingsPage.SelectSpeechProviderCommand}"
+                                CommandParameter="azure"
+                                Text="Azure AI Speech" />
                         </MenuFlyout>
                     </DropDownButton.Flyout>
                 </DropDownButton>
                 <FontIcon
+                    x:Name="SpeechHealthFontIcon"
                     VerticalAlignment="Center"
+                    AutomationProperties.AccessibilityView="Raw"
                     FontSize="14"
-                    Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                    Foreground="{x:Bind ResolveSpeechHealthBrush(ViewModel.SystemStatus.SpeechHealthColor), Mode=OneWay}"
                     Glyph="{x:Bind ViewModel.SystemStatus.SpeechHealthIcon, Mode=OneWay}" />
                 <TextBlock
-                    MaxWidth="104"
+                    MaxWidth="190"
                     VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.SystemStatus.SpeechStatusDisplayText, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis"
