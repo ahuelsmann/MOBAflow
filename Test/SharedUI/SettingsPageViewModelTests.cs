@@ -646,7 +646,7 @@ internal sealed class SettingsPageViewModelTests
         var store = new InMemoryCredentialStore { RejectOnWrite = true };
         var (viewModel, _, _, _) = Create(speechProviders: Providers(), credentialStore: store);
 
-        bool saved = false;
+        var saved = false;
         Assert.DoesNotThrow(() => saved = viewModel.SaveAzureApiKey(secret));
 
         using (Assert.EnterMultipleScope())
