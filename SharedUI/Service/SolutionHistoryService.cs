@@ -164,7 +164,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         return true;
     }
 
-    private void Replay(List<Step> steps, bool isUndo)
+    private static void Replay(List<Step> steps, bool isUndo)
     {
         for (var i = 0; i < steps.Count; i++)
         {

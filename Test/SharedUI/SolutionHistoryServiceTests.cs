@@ -68,9 +68,12 @@ internal static class SolutionHistoryServiceTests
         history.Undo();
         history.Undo();
         history.Redo();
-        Assert.That(owners, Has.Count.EqualTo(3));
-        Assert.That(owners[1], Is.EqualTo(new[] { project }));
-        Assert.That(owners[0], Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(owners, Has.Count.EqualTo(3));
+            Assert.That(owners[1], Is.EqualTo(new[] { project }));
+            Assert.That(owners[0], Is.Empty);
+        }
     }
 
     [Test]
@@ -81,7 +84,7 @@ internal static class SolutionHistoryServiceTests
         var ex = Assert.Throws<InvalidOperationException>(() => history.Undo());
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(ex.Message, Is.EqualTo("original"));
+            Assert.That(ex, Has.Message.EqualTo("original"));
             Assert.That(history.IsApplyingHistory, Is.False);
             Assert.That(history.StatusMessage, Does.Contain("failed"));
         }
