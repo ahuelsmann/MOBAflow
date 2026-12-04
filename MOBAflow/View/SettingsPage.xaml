@@ -499,11 +499,9 @@
                                 Visibility="{x:Bind ViewModel.HasSpeechDiagnostic, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <TextBlock
-                                    x:Name="PendingSynthesesLabel"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Text="Pending syntheses:" />
                                 <TextBlock
-                                    AutomationProperties.LabeledBy="{x:Bind PendingSynthesesLabel}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Text="{x:Bind ViewModel.PendingSpeechSynthesisCount, Mode=OneWay}" />
                             </StackPanel>
