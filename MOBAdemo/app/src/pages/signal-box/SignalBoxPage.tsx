@@ -260,6 +260,7 @@ function CanvasElementGraphic({
 export function SignalBoxPage() {
   const signalBox = useMemo(() => parseExamples(defaultSources).signalBox, []);
   const reducedMotion = usePrefersReducedMotion();
+  const [preparedAspectId, setPreparedAspectId] = useState(signalBox.signal.preparedAspect);
 
   const { width, height, cellSize } = signalBox.grid;
   const viewWidth = width * cellSize;
@@ -270,7 +271,7 @@ export function SignalBoxPage() {
   const cropHeight = VIEW_ROWS * cellSize;
 
   const selectedSignalElement = signalBox.elements.find((element) => element.id === signalBox.signal.elementId);
-  const preparedAspect = signalBox.signal.aspects.find((aspect) => aspect.id === signalBox.signal.preparedAspect);
+  const preparedAspect = signalBox.signal.aspects.find((aspect) => aspect.id === preparedAspectId);
   const straightTurnout = signalBox.elements.find((element) => element.type === 'Turnout' && element.position === 'straight');
   const divergingTurnout = signalBox.elements.find((element) => element.type === 'Turnout' && element.position === 'diverging');
   const detectorElement = signalBox.elements.find((element) => element.type === 'Detector');
@@ -395,11 +396,15 @@ export function SignalBoxPage() {
           <h3>Select Signal Aspect</h3>
           <ul className="signal-box-aspects">
             {signalBox.signal.aspects.map((aspect) => {
-              const isPrepared = aspect.id === signalBox.signal.preparedAspect;
+              const isPrepared = aspect.id === preparedAspectId;
               const isFlashing = aspect.id === 'Ks2';
               return (
                 <li key={aspect.id}>
-                  <InertButton className="signal-box-aspect-tile" pressed={isPrepared}>
+                  <InertButton
+                    className="signal-box-aspect-tile"
+                    pressed={isPrepared}
+                    onActivate={() => setPreparedAspectId(aspect.id)}
+                  >
                     <SignalAspectGlyph aspectId={aspect.id} />
                     <span className="signal-aspect-code">{aspect.name}</span>
                     <span className="signal-aspect-desc">{aspect.description}</span>

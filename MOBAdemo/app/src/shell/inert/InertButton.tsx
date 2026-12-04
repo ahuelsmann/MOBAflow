@@ -7,8 +7,11 @@ interface InertButtonProps {
   label?: string;
   className?: string;
   hint?: string;
+  /** Initial toggle state; the button then toggles on click unless onActivate controls it. */
   pressed?: boolean;
   expanded?: boolean;
+  /** Controlled activation, e.g. for a selection group; the caller owns the pressed state. */
+  onActivate?: () => void;
 }
 
 interface InertNumberBoxProps {
@@ -22,13 +25,26 @@ export function InertButton(props: Readonly<InertButtonProps>) {
 }
 
 export function InertNumberBox({ label, className, value }: Readonly<InertNumberBoxProps>) {
-  return <InertControl label={label} className={className} numberValue={value} />;
+  const [current, setCurrent] = useState(value);
+  return (
+    <input
+      type="number"
+      className={className}
+      aria-label={label}
+      min={0}
+      value={current}
+      onChange={(event) => setCurrent(Number(event.currentTarget.value) || 0)}
+    />
+  );
 }
 
 function InertControl({
-  children, label, className, hint = texts.inertHint, pressed, expanded, numberValue,
-}: Readonly<Omit<InertButtonProps, 'children'> & { children?: ReactNode; numberValue?: number }>) {
+  children, label, className, hint = texts.inertHint, pressed, expanded, onActivate,
+}: Readonly<Omit<InertButtonProps, 'children'> & { children?: ReactNode }>) {
   const hintId = useId();
+  const [localPressed, setLocalPressed] = useState(pressed);
+  const isToggle = pressed !== undefined;
+  const isPressed = onActivate ? pressed : localPressed;
   const triggerRef = useRef<HTMLElement>(null);
   const hintRef = useRef<HTMLSpanElement>(null);
   const [hovered, setHovered] = useState(false);
@@ -91,11 +107,22 @@ function InertControl({
     ref: (node: HTMLElement | null) => { triggerRef.current = node; },
     className,
     'aria-label': label,
-    'aria-disabled': true,
     'aria-describedby': hintId,
     onFocus: () => { setFocused(true); setDismissed(false); },
     onBlur: () => { setFocused(false); setTapped(false); },
-    onClick: () => { setDismissed(tapped); setTapped(!tapped); },
+    onClick: () => {
+      if (onActivate) {
+        onActivate();
+        return;
+      }
+      if (isToggle) {
+        setLocalPressed((value) => !value);
+        return;
+      }
+      // Plain command: the demo has no backend, so the click only reveals what the desktop app does.
+      setDismissed(tapped);
+      setTapped(!tapped);
+    },
   };
 
   return (
@@ -104,13 +131,9 @@ function InertControl({
       onPointerEnter={() => { setHovered(true); setDismissed(false); }}
       onPointerLeave={() => setHovered(false)}
     >
-      {numberValue === undefined ? (
-        <button {...triggerProps} type="button" aria-pressed={pressed} aria-expanded={expanded}>
-          {children}
-        </button>
-      ) : (
-        <input {...triggerProps} type="number" readOnly value={numberValue} />
-      )}
+      <button {...triggerProps} type="button" aria-pressed={isPressed} aria-expanded={expanded}>
+        {children}
+      </button>
       <span ref={hintRef} id={hintId} className="demo-inert-hint" role="tooltip" hidden={!visible}>
         {hint}
       </span>

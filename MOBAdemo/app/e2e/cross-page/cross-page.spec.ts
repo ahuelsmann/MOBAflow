@@ -103,7 +103,7 @@ test.describe('MOBAdemo cross-page browser checks (slice 19)', () => {
 
       await expect(
         page.getByRole('navigation', { name: 'MOBAflow pages' }).getByRole('button', { name: 'Locomotives' }),
-      ).toHaveAttribute('aria-disabled', 'true');
+      ).not.toHaveAttribute('aria-disabled');
 
       for (const title of ['Workflows', 'Track Plan', 'Signal Box'] as const) {
         await openDemoPage(page, title);

@@ -4,16 +4,6 @@ import { assertNoHostLeak, clickAtCenter } from '../helpers';
 
 const INERT_HINT = 'Available in the MOBAflow desktop app';
 
-async function snapshotMainWithoutHints(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const main = document.querySelector('main');
-    if (!main) return '';
-    const clone = main.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('[role="tooltip"]').forEach((el) => el.remove());
-    return clone.innerHTML;
-  });
-}
-
 async function openTrackPlan(page: Page): Promise<void> {
   await page.goto('/', { waitUntil: 'networkidle' });
   await expect(page.getByRole('main')).toBeVisible();
@@ -113,7 +103,7 @@ test.describe('Track Plan browser checks (slice 15)', () => {
     }
   });
 
-  test('keeps every button and zoom slider on Track Plan inert with identical DOM snapshot (SC-004)', async ({
+  test('keeps every Track Plan button clickable and zooms the canvas in the browser (SC-004)', async ({
     browser,
   }) => {
     const context = await browser.newContext({
@@ -121,47 +111,35 @@ test.describe('Track Plan browser checks (slice 15)', () => {
     });
     try {
       const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
       await openTrackPlan(page);
 
       const main = page.getByRole('main');
-      const nav = page.getByRole('navigation', { name: 'MOBAflow pages' });
-      const trackPlanEntry = nav.getByRole('button', { name: 'Track Plan' });
       const zoomGroup = main.getByRole('group', { name: 'Zoom controls' });
       const zoomSlider = zoomGroup.getByRole('slider', { name: 'Zoom' });
-
-      const initialSnapshot = await snapshotMainWithoutHints(page);
-      const initialStatusText = await page.getByRole('contentinfo', { name: 'Demo status' }).textContent();
 
       const buttons = main.locator('button');
       const count = await buttons.count();
       expect(count).toBe(43); // 15 toolbar + 24 catalogue + 2 zoom +/- + 2 context section buttons
-
       for (let i = 0; i < count; i++) {
         const button = buttons.nth(i);
-        await expect(button).toHaveAttribute('aria-disabled', 'true');
+        await expect(button).toBeEnabled();
+        await expect(button).not.toHaveAttribute('aria-disabled');
         await expect(button).toHaveAccessibleDescription(INERT_HINT);
-        await clickAtCenter(page, button);
-        await expect(page.getByRole('tooltip')).toContainText(INERT_HINT);
-        await page.keyboard.press('Escape');
       }
 
-      // Drag/click and key interaction on the inert zoom slider must leave 100% intact.
-      await expect(zoomSlider).toHaveAttribute('aria-disabled', 'true');
-      await expect(zoomSlider).toHaveAccessibleDescription(INERT_HINT);
-      const sliderBox = await zoomSlider.boundingBox();
-      expect(sliderBox).not.toBeNull();
-      await page.mouse.click(sliderBox!.x + sliderBox!.width * 0.85, sliderBox!.y + sliderBox!.height / 2);
-      await zoomSlider.focus();
-      await expect(zoomGroup.getByRole('tooltip')).toHaveText(INERT_HINT);
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('Escape');
-      await page.locator('body').focus();
+      await expect(zoomSlider).not.toHaveAttribute('aria-disabled');
+      await zoomSlider.fill('200');
+      await expect(zoomGroup).toContainText('200%');
+      await clickAtCenter(page, zoomGroup.getByRole('button', { name: 'Zoom out' }));
+      await expect(zoomGroup).toContainText('190%');
 
-      await expect(zoomSlider).toHaveValue('100');
-      await expect(zoomGroup).toContainText('100%');
-      await expect(trackPlanEntry).toHaveAttribute('aria-current', 'page');
-      expect(await snapshotMainWithoutHints(page)).toBe(initialSnapshot);
-      expect(await page.getByRole('contentinfo', { name: 'Demo status' }).textContent()).toBe(initialStatusText);
+      const toolbar = main.getByRole('toolbar', { name: 'Track Plan toolbar' });
+      const grid = toolbar.getByRole('button', { name: 'Grid' });
+      await clickAtCenter(page, grid);
+      await expect(grid).toHaveAttribute('aria-pressed', 'true');
+      expect(errors).toEqual([]);
     } finally {
       await context.close();
     }
