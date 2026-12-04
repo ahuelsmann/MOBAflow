@@ -10,6 +10,9 @@ public enum HistoryRecordResult
     /// <summary>A new undoable entry was pushed.</summary>
     Recorded,
 
+    /// <summary>The mutation was merged into the open entry with the same coalesce key.</summary>
+    Coalesced,
+
     /// <summary>The mutation was ignored because history replay is active.</summary>
     Ignored,
 }
@@ -74,10 +77,20 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// <param name="undo">Restores the state before the edit.</param>
     /// <param name="redo">Reapplies the edit.</param>
     /// <param name="canApply">Optional check that the target still exists before replay.</param>
+    /// <param name="coalesceKey">Optional key merging consecutive unsealed edits of the same target.</param>
     /// <param name="owner">Optional owner (for example the owning project) reported in <see cref="HistoryAppliedEventArgs.Owners"/>.</param>
-    HistoryRecordResult Record(string description, Action undo, Action redo, Func<bool>? canApply = null, object? owner = null);
+    HistoryRecordResult Record(
+        string description,
+        Action undo,
+        Action redo,
+        Func<bool>? canApply = null,
+        string? coalesceKey = null,
+        object? owner = null);
 
-    /// <summary>Reverts the latest step, or skips it when its target is gone; a failing step is dropped and rethrown.</summary>
+    /// <summary>Seals the open coalescing entry so the next edit becomes a distinct step.</summary>
+    void CommitCoalescing();
+
+    /// <summary>Reverts the latest step, or skips it when its target is gone; a failing step keeps its place, sets the status message and is rethrown after <see cref="StepApplied"/>.</summary>
     bool Undo();
 
     /// <summary>Reapplies the latest undone step; same failure contract as <see cref="Undo"/>.</summary>

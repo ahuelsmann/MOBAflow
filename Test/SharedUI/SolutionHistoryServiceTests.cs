@@ -77,16 +77,87 @@ internal static class SolutionHistoryServiceTests
     }
 
     [Test]
-    public static void FailingStep_ResetsApplyFlagSetsStatusAndRethrows()
+    public static void Coalescing_MergesUntilCommittedAndNewEditDiscardsRedo()
     {
         var history = new SolutionHistoryService();
+        var r1 = history.Record("Rename", () => { }, () => { }, coalesceKey: "k");
+        var r2 = history.Record("Rename", () => { }, () => { }, coalesceKey: "k");
+        history.CommitCoalescing();
+        var r3 = history.Record("Rename", () => { }, () => { }, coalesceKey: "k");
+        history.Undo();
+        history.Record("Other", () => { }, () => { });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new[] { r1, r2, r3 }, Is.EqualTo(new[] { HistoryRecordResult.Recorded, HistoryRecordResult.Coalesced, HistoryRecordResult.Recorded }));
+            Assert.That(history.UndoCount, Is.EqualTo(2));
+            Assert.That(history.CanRedo, Is.False);
+        }
+    }
+
+    [Test]
+    public static void Coalescing_KeepsOriginalUndoValueAndLatestRedoValue()
+    {
+        var (history, name) = (new SolutionHistoryService(), "a");
+        history.Record("Rename", () => name = "a", () => name = "ab", coalesceKey: "k");
+        history.Record("Rename", () => name = "ab", () => name = "abc", coalesceKey: "k");
+        name = "abc";
+        history.Undo();
+        var afterUndo = name;
+        history.Redo();
+        Assert.That((afterUndo, name), Is.EqualTo(("a", "abc")));
+    }
+
+    [Test]
+    public static void EvictionAndRedoDiscard_ReleaseClosuresForGc()
+    {
+        var history = new SolutionHistoryService(maxCapacity: 1);
+        var evicted = RecordWithPayload(history);
+        var kept = RecordWithPayload(history);
+        ForceGc();
+        Assert.That(evicted.IsAlive, Is.False, "Evicted entry must release its closures.");
+
+        history.Undo();
+        history.Record("New branch", () => { }, () => { });
+        ForceGc();
+        Assert.That(kept.IsAlive, Is.False, "Discarded redo entry must release its closures.");
+    }
+
+    [Test]
+    public static void FailingStep_KeepsItsPlaceRethrowsOriginalAndSurvivesFailingHandler()
+    {
+        var history = new SolutionHistoryService();
+        var applied = 0;
         history.Record("Fail", () => throw new InvalidOperationException("original"), () => { });
+        history.StepApplied += (_, _) =>
+        {
+            applied++;
+            throw new NotSupportedException("handler");
+        };
+
         var ex = Assert.Throws<InvalidOperationException>(() => history.Undo());
         using (Assert.EnterMultipleScope())
         {
             Assert.That(ex, Has.Message.EqualTo("original"));
+            Assert.That(applied, Is.EqualTo(1), "A failed step still notifies so partial changes are persisted.");
+            Assert.That(history.UndoCount, Is.EqualTo(1));
+            Assert.That(history.RedoCount, Is.Zero);
             Assert.That(history.IsApplyingHistory, Is.False);
             Assert.That(history.StatusMessage, Does.Contain("failed"));
         }
+    }
+
+    private static WeakReference RecordWithPayload(SolutionHistoryService history)
+    {
+        var payload = new byte[64 * 1024];
+        history.Record("payload", () => _ = payload.Length, () => _ = payload.Length);
+        return new WeakReference(payload);
+    }
+
+    private static void ForceGc()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 }

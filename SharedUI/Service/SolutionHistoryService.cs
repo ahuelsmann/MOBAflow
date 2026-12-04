@@ -4,6 +4,8 @@ namespace Moba.SharedUI.Service;
 
 using CommunityToolkit.Mvvm.ComponentModel;
 
+using System.Runtime.ExceptionServices;
+
 using Interface;
 
 /// <summary>Bounded, zero-dependency in-house Undo/Redo history (<see cref="DefaultMaxCapacity"/> = 100 steps).</summary>
@@ -62,7 +64,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
     /// <inheritdoc />
     public HistoryRecordResult Record(
-        string description, Action undo, Action redo, Func<bool>? canApply = null, object? owner = null)
+        string description, Action undo, Action redo, Func<bool>? canApply = null, string? coalesceKey = null, object? owner = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(description);
         ArgumentNullException.ThrowIfNull(undo);
@@ -73,11 +75,27 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
 
         SetStatus(null);
+        var step = new Step(description, undo, redo, canApply, owner);
+        if (!string.IsNullOrEmpty(coalesceKey)
+            && _undo.Last?.Value is { IsSealed: false, Steps.Count: 1 } top
+            && string.Equals(top.CoalesceKey, coalesceKey, StringComparison.Ordinal))
+        {
+            ClearRedo();
+            top.Description = description;
+            top.Steps[0] = top.Steps[0] with { Description = description, Redo = redo, CanApply = canApply, Owner = owner };
+            NotifyChanged();
+            return HistoryRecordResult.Coalesced;
+        }
+
+        CommitCoalescing();
         ClearRedo();
-        PushUndo(new Entry(description, [new Step(description, undo, redo, canApply, owner)]));
+        PushUndo(new Entry(description, [step], coalesceKey));
         NotifyChanged();
         return HistoryRecordResult.Recorded;
     }
+
+    /// <inheritdoc />
+    public void CommitCoalescing() => _undo.Last?.Value.Seal();
 
     /// <inheritdoc />
     public bool Undo()
@@ -88,6 +106,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
 
         _undo.RemoveLast();
+        CommitCoalescing();
         return Apply(entry, isUndo: true);
     }
 
@@ -131,18 +150,16 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
         SetStatus(null);
         StepApplying?.Invoke(this, EventArgs.Empty);
+        Exception? failure = null;
         _applyDepth++;
         OnPropertyChanged(nameof(IsApplyingHistory));
         try
         {
             Replay(entry.Steps, isUndo);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            entry.Release();
-            SetStatus($"The {action} step '{description}' failed.");
-            NotifyChanged();
-            throw;
+            failure = ex;
         }
         finally
         {
@@ -150,17 +167,45 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
             OnPropertyChanged(nameof(IsApplyingHistory));
         }
 
-        if (isUndo)
+        // A failed step keeps its place, so both stacks stay aligned with the model.
+        if (failure is null)
+        {
+            entry.Seal();
+        }
+
+        if (isUndo == (failure is null))
         {
             _redo.Push(entry);
+        }
+        else if (isUndo)
+        {
+            _undo.AddLast(entry);
         }
         else
         {
             PushUndo(entry);
         }
 
-        NotifyChanged();
-        StepApplied?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description, OwnersOf(entry.Steps)));
+        if (failure is not null)
+        {
+            SetStatus($"The {action} step '{description}' failed.");
+        }
+
+        try
+        {
+            NotifyChanged();
+            StepApplied?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description, OwnersOf(entry.Steps)));
+        }
+        catch (Exception) when (failure is not null)
+        {
+            // A notification failure must not replace the original failure.
+        }
+
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+
         return true;
     }
 
@@ -211,13 +256,25 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
     private sealed record Step(string Description, Action Undo, Action Redo, Func<bool>? CanApply, object? Owner);
 
-    private sealed class Entry(string description, List<Step> steps)
+    private sealed class Entry(string description, List<Step> steps, string? coalesceKey = null)
     {
-        public string Description { get; } = description;
+        public string Description { get; set; } = description;
         public List<Step> Steps { get; } = steps;
+        public string? CoalesceKey { get; private set; } = coalesceKey;
+        public bool IsSealed { get; private set; } = coalesceKey is null;
+
+        public void Seal()
+        {
+            IsSealed = true;
+            CoalesceKey = null;
+        }
 
         public bool CanApply() => Steps.Count > 0 && Steps.All(static s => s.CanApply?.Invoke() ?? true);
 
-        public void Release() => Steps.Clear();
+        public void Release()
+        {
+            Steps.Clear();
+            Seal();
+        }
     }
 }
