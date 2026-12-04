@@ -15,7 +15,7 @@ using Moba.Test.Helpers;
 using Moq;
 
 [TestFixture]
-internal static class SolutionSessionHistoryTests
+internal static partial class SolutionSessionHistoryTests
 {
     [Test]
     public static async Task Undo_OfEditOnProjectThatIsNoLongerSelected_RefreshesOwningProjectRuntime()
@@ -227,7 +227,7 @@ internal static class SolutionSessionHistoryTests
             solution, io.Object, CreateDispatcher(), runtime.Object, NullLogger<SolutionSession>.Instance, TestViewModelServices.Default);
     }
 
-    private sealed class UiOnlySource : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
+    private sealed partial class UiOnlySource : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
     {
         private bool _isSelected;
         private string _searchText = string.Empty;
