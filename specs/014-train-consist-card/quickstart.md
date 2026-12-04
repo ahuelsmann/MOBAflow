@@ -2,7 +2,7 @@
 
 **Source Issue**: https://github.com/ahuelsmann/MOBAflow/issues/321
 
-**Current state**: Planning only. No product implementation, prototype, UI launch, rendered card, print job, device or hardware check has been performed. The commands/scenarios below describe later implementation validation and are not authorization to run the app.
+**Current state**: Slices 1–3 are implemented and verified by automated builds, analyzers and NUnit tests (Slice 1 merged on `origin/main` `d43ef0615`; Slices 2–3 with DI wiring, lifetime tests and the architecture note merged on `origin/main` on 2026-12-04 after the P1 re-review passed; the first review's findings are fixed). Live UI launch (`T018`), generated A5 digital pages (`T019`) and physical A5 paper output (`T020`) are **NOT EXECUTED** (`Practical/HW pending`).
 
 ## Prerequisites for later implementation
 
@@ -57,7 +57,17 @@ A physical A5 print remains a separate actual check. Record printer/media/scale,
 
 ## Evidence record
 
-Record commit/comparison, date/time+zone, configuration, fixture, executed command/action, actual result, and limits. Keep rows separate for automated tests, Windows compile, keyboard/focus, Light/Dark/200%, digital A5, physical A5 and CI/Sonar. All feature rows are currently **NOT EXECUTED**. If actual print acceptance is unavailable, name the exact remaining check rather than marking the feature complete.
+Record commit/comparison, date/time+zone, configuration, fixture, executed command/action, actual result, and limits. Keep rows separate for automated tests, Windows compile, keyboard/focus, Light/Dark/200%, digital A5, physical A5 and CI/Sonar. If actual print acceptance is unavailable, name the exact remaining check rather than marking the feature complete.
+
+| Check Category | Commit / Ref | Date / Time (Zone) | Configuration & Fixture | Command / Action | Actual Result | Remaining Limits |
+| --- | --- | --- | --- | --- | --- | --- |
+| Automated SharedUI & cross-platform tests (`T002`–`T006`, `T010`–`T012`, `T015`) | `d43ef0615` (`origin/main`) | 2026-12-03 CET | `Release`, `net10.0`, synthetic 7-pos & 60-pos fixtures | `dotnet test Test/Test.csproj -p:TargetFrameworks=net10.0 -f net10.0 --configuration Release --filter "TestCategory!=Hardware"` & `"FullyQualifiedName~TrainCard"` | **PASS**: `19/19` TrainCard tests, `3809/3809` portable tests, cross-platform analyzer baseline `3136/1137`, Opus `PASS` | Pure synthetic tests only; does not cover live WinUI COM rendering or printer output |
+| Windows compile, analyzer baseline & targeted Windows tests (`T007`, `T008`, `T013`, `T014`, `T016`) | `87fe7b44e` (`feat/321-slice-2-winui-print`) | 2026-12-03 CET | `FastDebug` & `Release`, `net10.0-windows10.0.22621.0`, synthetic test host | `dotnet build MOBAflow/MOBAflow.csproj` (`FastDebug`/`Release`), `Test-AnalyzerBaseline.ps1`, `dotnet test --filter "TrainCard\|TrainsPage\|MobaWinUiServiceCollectionExtensionsTests\|AccessibleNameArchitectureTests"` | **PASS**: `0` build warnings/errors; `3136/1137` (`net10.0`) & `2428/967` (`win10`) analyzer match; `114/114` Windows tests (incl. `22/22` `MobaWinUiServiceCollectionExtensionsTests`) | P1 re-review PASS; merged on `origin/main` 2026-12-04 |
+| Actual Windows UI keyboard & focus (`T018`) | Pending (`MOBAflow.exe` not launched) | — | — | Live keyboard open, Print cancel focus return, Close focus return | **NOT EXECUTED** | Requires explicit launch permission and interactive UI check |
+| Light / Dark / 200% text scaling (`T018`) | Pending (`MOBAflow.exe` not launched) | — | — | Live visual inspection across Light, Dark, High Contrast, 200% text | **NOT EXECUTED** | Static XAML + `head-of-ui-ux` `PASS` only; live UI verification pending |
+| Actual digital A5 output (`T019`) | Pending | — | 7-pos, 60-pos, overheight & tall-name A5 PDF/XPS check | Native `PrintDocument` digital A5 spool inspection | **NOT EXECUTED** | Requires live Windows print dialog / virtual PDF driver verification |
+| Actual physical A5 paper print (`T020`) | Pending | — | Physical A5 printer, physical paper | Physical A5 paper print & readability comparison | **NOT EXECUTED** (`Practical/HW pending`) | Physical paper output not checked; spooler/preview never substitutes |
+| CI & Sonar quality gate (`T023`) | Pending merge to `main` | — | Full PR CI & SonarCloud scan | Pull Request CI workflow & SonarCloud gate | **NOT EXECUTED** | Runs on `main` after the 2026-12-04 merge |
 
 ## Documentation and integration
 

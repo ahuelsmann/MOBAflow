@@ -298,6 +298,8 @@ public static class MobaWinUiServiceCollectionExtensions
 
         // DialogService resolves XamlRoot lazily to avoid startup deadlocks.
         services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingletonWithInterface<TrainCardBuilder, ITrainCardBuilder>();
+        services.AddTransient<ITrainCardPrintService, TrainCardPrintService>();
         services.AddSingleton<IFunctionAppearancePicker, WinUiFunctionAppearancePicker>();
         // The desktop runs its runtimes itself; it has no remote MOBAflow session to route to.
         services.AddSingleton<IRuntimeRoutingState, NullRuntimeRoutingState>();
@@ -399,6 +401,7 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<WorkflowsPageViewModel>();
         services.AddSingleton<JourneysPageViewModel>();
         services.AddSingleton<TrainsPageViewModel>();
+        services.AddTransient<TrainCardViewModel>();
         // OverviewPage and the Event Manager share the counter state; MonitorPage owns the traffic monitor.
         // No shell surface binds either, so MainWindowLifecycleService disposes both at shutdown.
         services.AddSingleton<InPortCounterViewModel>();

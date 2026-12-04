@@ -374,6 +374,12 @@ Passenger Wagons, Goods Wagons, Trains, Workflows, Stations, Journeys, Timetable
 Manager, Journey Map, Train Control, Track Plan, Signal Box, ESP32 Display,
 Matrix Images, Monitor, Recorder, Help, Info and Settings.
 
+On the **Trains** page, `TrainCardDialog` presents an ephemeral read-only
+**Planned consist · Edited Solution data** card produced by `TrainCardBuilder`
+and `TrainCardViewModel`, with optional A5 portrait print preparation through
+`ITrainCardPrintService` / `TrainCardPrintService`, without mutating Solution
+models, saving JSON, or calling runtime/hardware paths.
+
 Page availability and Preview labels are controlled by the keyed
 `FeatureToggles.Pages` entries of the SharedUI `UiSettings` root; pages without an entry use the defaults of
 `FeatureToggleRegistry`.
