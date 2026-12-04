@@ -427,8 +427,9 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
             lock (_sync)
             {
                 waiter.WaitingHandle.Data.WaitingOn.Remove(waiter.TargetHandle);
-                if (!waitingOwner.IsCompleted && waiter.WaitingHandle.Data.WaitingOn.Count == 0)
+                if (!waitingOwner.IsCompleted && waiter.WaitingHandle.Data.WaitingOn.Count == 0 && !waiter.Group.Resumed)
                 {
+                    waiter.Group.Resumed = true;
                     waitingOwner.State = AutomationWorkState.Ready;
                     _readyQueue.Enqueue((waiter.WaitingHandle, waiter.Continuation));
                 }
@@ -570,6 +571,7 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
 
             var waiterBase = waiter.Owner;
             waiterBase.State = AutomationWorkState.WaitingChildren;
+            var group = new JoinWaiterGroup();
             foreach (var target in incomplete)
             {
                 waiter.Data.WaitingOn.Add(target);
@@ -579,7 +581,8 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
                     _waiters.Add(target, list);
                 }
 
-                var entry = new WaiterEntry(waiter, target, continuation);
+                var entry = new WaiterEntry(waiter, target, continuation, group);
+                group.Entries.Add(entry);
                 if (ct.CanBeCanceled)
                 {
                     entry.Registration = ct.Register(static state =>
@@ -598,16 +601,28 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
     {
         lock (_sync)
         {
-            if (_waiters.TryGetValue(entry.TargetHandle, out var list))
+            var group = entry.Group;
+            if (group.Resumed)
             {
-                list.Remove(entry);
-                if (list.Count == 0)
-                {
-                    _waiters.Remove(entry.TargetHandle);
-                }
+                return;
             }
 
-            entry.DisposeCancellation();
+            // Resume each waiter at most once: detach every sibling registration of the same wait.
+            group.Resumed = true;
+            foreach (var sibling in group.Entries)
+            {
+                if (_waiters.TryGetValue(sibling.TargetHandle, out var list))
+                {
+                    list.Remove(sibling);
+                    if (list.Count == 0)
+                    {
+                        _waiters.Remove(sibling.TargetHandle);
+                    }
+                }
+
+                sibling.DisposeCancellation();
+            }
+
             var waitingOwner = entry.WaitingHandle.Owner;
             entry.WaitingHandle.Data.WaitingOn.Clear();
             if (!waitingOwner.IsCompleted)
@@ -798,8 +813,15 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
         public void DisposeCancellation() => Registration.Dispose();
     }
 
-    private sealed class WaiterEntry(IDeterministicHandle waitingHandle, IDeterministicHandle targetHandle, Action continuation)
+    private sealed class JoinWaiterGroup
     {
+        public List<WaiterEntry> Entries { get; } = [];
+        public bool Resumed { get; set; }
+    }
+
+    private sealed class WaiterEntry(IDeterministicHandle waitingHandle, IDeterministicHandle targetHandle, Action continuation, JoinWaiterGroup group)
+    {
+        public JoinWaiterGroup Group { get; } = group;
         public IDeterministicHandle WaitingHandle { get; } = waitingHandle;
         public IDeterministicHandle TargetHandle { get; } = targetHandle;
         public Action Continuation { get; } = continuation;

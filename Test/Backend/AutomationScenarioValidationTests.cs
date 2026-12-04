@@ -81,7 +81,7 @@ internal static class AutomationScenarioValidationTests
         var sibling = new AutomationScenario { Id = Guid.NewGuid(), Name = "Other" };
 
         var validator = new AutomationScenarioValidator();
-        var result = validator.Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench, [sibling]);
+        var result = validator.Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench, new[] { sibling });
 
         using (Assert.EnterMultipleScope())
         {
@@ -132,7 +132,7 @@ internal static class AutomationScenarioValidationTests
         var (project, scenario, journey, _) = CreateValidProjectAndScenario();
         var stop1 = new Station { Name = "Stop 1" };
         var stop2 = new Station { Name = "Stop 2" };
-        journey.Stations.AddRange([stop1, stop2]);
+        journey.Stations.AddRange(new[] { stop1, stop2 });
 
         scenario.InitialState.JourneyStates[0].CurrentStopId = stop2.Id;
         scenario.InitialState.JourneyStates[0].CurrentStopIndex = 0;
@@ -268,6 +268,38 @@ internal static class AutomationScenarioValidationTests
         var result = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
 
         Assert.That(result.IsValid, Is.True, string.Join("; ", result.Issues.Select(i => i.Message)));
+    }
+
+    [Test]
+    public static async Task NullPayloadsAndDuplicateProjectIds_ProduceInvalidScenarioInsteadOfThrowing()
+    {
+        var (project, scenario, journey, _) = CreateValidProjectAndScenario();
+        scenario.Name = null!;
+        scenario.InitialState = null!;
+        scenario.Inputs.Add(null!);
+        scenario.Expectations.Add(null!);
+        project.Journeys.Add(new Journey { Id = journey.Id, Name = "Duplicate" });
+        project.Workflows.Add(new Workflow { Id = project.Workflows[0].Id, Name = "DuplicateWf" });
+        project.Locomotives.Add(new Locomotive { Id = Guid.Parse("00000000-0000-0000-0000-0000000000a1"), Name = "A" });
+        project.Locomotives.Add(new Locomotive { Id = Guid.Parse("00000000-0000-0000-0000-0000000000a1"), Name = "B" });
+
+        var validation = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+        var run = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(validation.IsValid, Is.False);
+            Assert.That(validation.Issues.Select(i => i.Code), Has.Member("project.duplicate_id"));
+            Assert.That(validation.Issues.Select(i => i.Message), Has.Some.Contain("Name must not be empty"));
+            Assert.That(validation.Issues.Select(i => i.Message), Has.Some.Contain("InitialState"));
+            Assert.That(validation.Issues.Select(i => i.Message), Has.Some.Contain("null entries"));
+            Assert.That(run.Status, Is.EqualTo(AutomationRunStatus.InvalidScenario));
+        }
     }
 
     private static (Project Project, AutomationScenario Scenario, Journey Journey, Workflow Workflow) CreateValidProjectAndScenario()

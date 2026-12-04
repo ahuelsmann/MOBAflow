@@ -102,11 +102,11 @@ public sealed class AutomationScenarioValidator(IWorkflowValidator workflowValid
             issues.Add(new AutomationValidationIssue("scenario.definition", "scenario", definitionIssue));
         }
 
-        var journeysById = project.Journeys.ToDictionary(j => j.Id);
-        var workflowsById = project.Workflows.ToDictionary(w => w.Id);
-        var locomotivesById = project.Locomotives.ToDictionary(l => l.Id);
-        var initialJourneys = scenario.InitialState.JourneyStates
-            .Where(s => s.JourneyId != Guid.Empty)
+        var journeysById = ToLookup(project.Journeys, j => j.Id, "journey", "project.journeys", issues);
+        var workflowsById = ToLookup(project.Workflows, w => w.Id, "workflow", "project.workflows", issues);
+        var locomotivesById = ToLookup(project.Locomotives, l => l.Id, "locomotive", "project.locomotives", issues);
+        var initialJourneys = (scenario.InitialState?.JourneyStates ?? [])
+            .Where(s => s is not null && s.JourneyId != Guid.Empty)
             .GroupBy(s => s.JourneyId)
             .ToDictionary(g => g.Key, g => g.First());
 
@@ -177,12 +177,35 @@ public sealed class AutomationScenarioValidator(IWorkflowValidator workflowValid
             }
         }
 
-        foreach (var expectation in scenario.Expectations)
+        foreach (var expectation in scenario.Expectations.Where(e => e is not null))
         {
             ValidateExpectation(expectation, project, journeysById, workflowsById, locomotivesById, issues);
         }
 
         return new AutomationValidationResult(issues);
+    }
+
+    private static Dictionary<Guid, T> ToLookup<T>(
+        IEnumerable<T> items,
+        Func<T, Guid> idSelector,
+        string kind,
+        string fieldPath,
+        List<AutomationValidationIssue> issues)
+    {
+        var lookup = new Dictionary<Guid, T>();
+        foreach (var item in items)
+        {
+            var id = idSelector(item);
+            if (!lookup.TryAdd(id, item))
+            {
+                issues.Add(new AutomationValidationIssue(
+                    "project.duplicate_id",
+                    fieldPath,
+                    $"Project contains more than one {kind} with Id {id}."));
+            }
+        }
+
+        return lookup;
     }
 
     private static void ValidateExpectation(

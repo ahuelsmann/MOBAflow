@@ -108,7 +108,7 @@ internal static class AutomationScenarioIsolationTests
             var decoratedLiveBus = new RecordingEventBusDecorator(
                 liveBus,
                 liveRecorder,
-                new RecordingEventMapperRegistry([new JourneyRecordingEventMapper(), new WorkflowLifecycleRecordingEventMapper(), new Z21RecordingEventMapper()]),
+                new RecordingEventMapperRegistry(new IRecordingEventMapper[] { new JourneyRecordingEventMapper(), new WorkflowLifecycleRecordingEventMapper(), new Z21RecordingEventMapper() }),
                 NullLogger<RecordingEventBusDecorator>.Instance);
 
             var (successProject, successScenario) = CreateSimpleScenarioProject(throwInAction: false);

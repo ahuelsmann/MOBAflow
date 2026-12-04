@@ -52,7 +52,7 @@ public sealed class AutomationScenario
             issues.Add("Scenario Id must not be empty.");
         }
 
-        var trimmedName = Name.Trim();
+        var trimmedName = Name?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(trimmedName))
         {
             issues.Add("Scenario Name must not be empty.");
@@ -67,7 +67,7 @@ public sealed class AutomationScenario
         {
             foreach (var sibling in siblingScenarios)
             {
-                if (ReferenceEquals(sibling, this))
+                if (sibling is null || ReferenceEquals(sibling, this))
                 {
                     continue;
                 }
@@ -78,7 +78,7 @@ public sealed class AutomationScenario
                 }
 
                 if (!string.IsNullOrWhiteSpace(trimmedName)
-                    && string.Equals(sibling.Name.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase))
+                    && string.Equals(sibling.Name?.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase))
                 {
                     issues.Add($"Duplicate scenario Name '{trimmedName}'.");
                 }
@@ -88,12 +88,25 @@ public sealed class AutomationScenario
         ValidateDistinctSelections(SelectedJourneyIds, "SelectedJourneyIds", issues);
         ValidateDistinctSelections(SelectedWorkflowIds, "SelectedWorkflowIds", issues);
 
-        issues.AddRange(InitialState.FindIssues(project));
+        if (InitialState is null)
+        {
+            issues.Add("InitialState must not be null.");
+        }
+        else
+        {
+            issues.AddRange(InitialState.FindIssues(project));
+        }
 
         var seenInputIds = new HashSet<Guid>();
         var seenTimeOrderPairs = new HashSet<(long AtTicks, int Order)>();
         foreach (var input in Inputs)
         {
+            if (input is null)
+            {
+                issues.Add("Synthetic inputs must not contain null entries.");
+                continue;
+            }
+
             issues.AddRange(input.FindIssues());
             if (input.Id != Guid.Empty && !seenInputIds.Add(input.Id))
             {
@@ -110,6 +123,12 @@ public sealed class AutomationScenario
         var expectationsById = new Dictionary<Guid, AutomationExpectation>();
         foreach (var expectation in Expectations)
         {
+            if (expectation is null)
+            {
+                issues.Add("Expectations must not contain null entries.");
+                continue;
+            }
+
             issues.AddRange(expectation.FindIssues());
             if (expectation.Id != Guid.Empty)
             {

@@ -63,8 +63,8 @@ internal static class AutomationScenarioFeedbackTests
         j2.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = wfInactiveJourney.Id });
 
         var project = new Project { Name = "DisabledProject" };
-        project.Workflows.AddRange([wfDisabled, wfInactiveJourney]);
-        project.Journeys.AddRange([j1, j2]);
+        project.Workflows.AddRange(new[] { wfDisabled, wfInactiveJourney });
+        project.Journeys.AddRange(new[] { j1, j2 });
 
         var scenario = new AutomationScenario { Name = "DisabledAndInactive" };
         scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = j1.Id, IsActive = true });
@@ -100,8 +100,8 @@ internal static class AutomationScenarioFeedbackTests
         jUnselected.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = wfUnselected.Id });
 
         var project = new Project { Name = "MultiJourney" };
-        project.Workflows.AddRange([wfSelected, wfUnselected]);
-        project.Journeys.AddRange([jSelected, jUnselected]);
+        project.Workflows.AddRange(new[] { wfSelected, wfUnselected });
+        project.Journeys.AddRange(new[] { jSelected, jUnselected });
 
         var scenario = new AutomationScenario { Name = "UnselectedStillRuns" };
         scenario.SelectedJourneyIds.Add(jSelected.Id);
@@ -121,7 +121,7 @@ internal static class AutomationScenarioFeedbackTests
         {
             Assert.That(result.Status, Is.EqualTo(AutomationRunStatus.CompletedWithoutExpectations));
             Assert.That(result.Trace.RecordedEffects.Where(e => e.Kind == AutomationEffectKind.Command).Select(e => e.WorkflowId),
-                Is.EquivalentTo([wfSelected.Id, wfUnselected.Id]));
+                Is.EquivalentTo(new[] { wfSelected.Id, wfUnselected.Id }));
         }
     }
 
@@ -250,8 +250,8 @@ internal static class AutomationScenarioFeedbackTests
         emptyJourney.EventPlan.Events.Add(new JourneyEvent { InPort = 2, Count = 1, Enabled = true, WorkflowId = wfEmpty.Id });
 
         var project = new Project { Name = "StopMapping" };
-        project.Workflows.AddRange([wfNonEmpty, wfEmpty]);
-        project.Journeys.AddRange([nonEmptyJourney, emptyJourney]);
+        project.Workflows.AddRange(new[] { wfNonEmpty, wfEmpty });
+        project.Journeys.AddRange(new[] { nonEmptyJourney, emptyJourney });
 
         var scenario = new AutomationScenario { Name = "Stops" };
         scenario.InitialState.JourneyStates.Add(new JourneyInitialState

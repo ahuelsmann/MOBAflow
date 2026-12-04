@@ -27,6 +27,14 @@ internal sealed class VirtualAutomationClock : TimeProvider
     /// <inheritdoc />
     public override long GetTimestamp() => Volatile.Read(ref _utcTicks) - EpochUtc.UtcTicks;
 
+    /// <summary>
+    /// Always throws: wall-clock-backed timers would break virtual-time determinism.
+    /// Use the deterministic scheduler's delay instead.
+    /// </summary>
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+        throw new InvalidOperationException(
+            "VirtualAutomationClock does not support CreateTimer; use the deterministic automation work scheduler for delays.");
+
     /// <summary>Computes a checked future deadline from the current virtual instant.</summary>
     public DateTimeOffset AddChecked(TimeSpan delta)
     {

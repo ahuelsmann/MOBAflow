@@ -27,6 +27,17 @@ internal static class AutomationWorkSchedulerTests
     private static readonly byte[] RBusFeedbackInPort1 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01];
 
     [Test]
+    public static void VirtualClock_CreateTimer_Throws()
+    {
+        var clock = new VirtualAutomationClock();
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => clock.CreateTimer(static _ => { }, null, TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan));
+
+        Assert.That(exception!.Message, Does.Contain("CreateTimer"));
+    }
+
+    [Test]
     public static void VirtualClock_UsesUtc2000EpochUtcTimeZoneAndCheckedArithmetic()
     {
         var clock = new VirtualAutomationClock();
@@ -73,7 +84,7 @@ internal static class AutomationWorkSchedulerTests
                 log.Add("child-2");
             }, ct);
 
-            await scheduler.WhenAllAsync([child1, child2], ct);
+            await scheduler.WhenAllAsync(new[] { child1, child2 }, ct);
             await scheduler.DelayAsync(TimeSpan.FromMilliseconds(500), ct);
             log.Add("after-500ms");
         }, CancellationToken.None);
@@ -95,6 +106,42 @@ internal static class AutomationWorkSchedulerTests
             Assert.That(log[^1], Is.EqualTo("after-500ms"));
             Assert.That(scheduler.HasPendingWork, Is.False);
         }
+    }
+
+    [Test]
+    public static async Task DeterministicScheduler_CancellableWhenAllOverMultipleTargets_ResumesWaiterOnce()
+    {
+        var clock = new VirtualAutomationClock();
+        var scheduler = new DeterministicAutomationWorkScheduler(clock);
+        using var cts = new CancellationTokenSource();
+        var owner = Guid.NewGuid();
+        var resumes = 0;
+
+        scheduler.StartOwned("parent", owner, async (_, _) =>
+        {
+            var child1 = scheduler.StartOwned("child-1", owner, async (_, ct) => await scheduler.DelayAsync(TimeSpan.FromSeconds(10), ct), CancellationToken.None);
+            var child2 = scheduler.StartOwned("child-2", owner, async (_, ct) => await scheduler.DelayAsync(TimeSpan.FromSeconds(10), ct), CancellationToken.None);
+            try
+            {
+                await scheduler.WhenAllAsync(new[] { child1, child2 }, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                resumes++;
+            }
+
+            // A stale second resume would re-enter the state machine while it waits here.
+            await scheduler.DelayAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
+            resumes += 10;
+        }, CancellationToken.None);
+
+        await scheduler.DrainCurrentInstantAsync().ConfigureAwait(false);
+        await cts.CancelAsync().ConfigureAwait(false);
+        await scheduler.DrainCurrentInstantAsync().ConfigureAwait(false);
+
+        Assert.That(resumes, Is.EqualTo(1));
+        await scheduler.AdvanceToNextInstantAsync().ConfigureAwait(false);
+        Assert.That(resumes, Is.EqualTo(11));
     }
 
     [Test]
