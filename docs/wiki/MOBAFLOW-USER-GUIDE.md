@@ -146,6 +146,34 @@ is connected and any locomotive the runtime has commanded or seen on its Z21.
 before you delete it." When the runtime no longer controls the locomotive, for
 example after you disconnect from the Z21, **Delete** is available again.
 
+#### Train consist card
+
+On the **Trains** page, select an existing train and activate **Train card** to
+open a read-only planned consist card without editing, saving, resetting or
+operating the layout. The action is disabled when no train is selected and
+revalidates project membership when invoked.
+
+The card header shows the train name, project identity, the provenance label
+**Planned consist · Edited Solution data**, a single frozen creation timestamp
+with time-zone offset, and a notice that the card certifies neither physical
+presence nor runtime/decoder state. Positions stay at their one-based source
+indices in order across locomotives, passenger wagons and goods wagons, keeping
+repeated occurrences separate, displaying **Reversed** orientation as text when
+set, configured locomotive DCC addresses (or **DCC not configured**), and local
+text explanations for missing, ambiguous, wrong-kind or null entries. Empty
+consists and unavailable sources are distinguished explicitly.
+
+Edits or selection changes made after opening do not silently alter an open
+card; close and reopen **Train card** to capture a fresh snapshot. Keyboard
+focus moves into the scrollable reading view, traverses **Print** and **Close**
+without editing controls, returns to **Print** after print preparation finishes
+or is cancelled, and returns to **Train card** (or the train list) on close.
+**Print** opens the window-bound Windows print dialog requesting ISO A5
+portrait paper with body text at least 11 pt scaled once by the Windows text-size
+setting, bounded repeated card identification, **Page x of y**, and honest
+status messages (including when a driver substitutes another paper size). Spooler
+submission never substitutes for a physical paper check.
+
 ### Recorder
 
 **Recorder** captures supported runtime events and operator commands in a

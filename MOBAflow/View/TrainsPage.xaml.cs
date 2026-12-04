@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.MOBAflow.View;
 
+using System.ComponentModel;
+
 using Common.Extension;
 
 using Microsoft.Extensions.Logging;
@@ -11,6 +13,7 @@ using Microsoft.UI.Xaml.Input;
 using Moba.SharedUI.ViewModel;
 using Moba.SharedUI.Desktop.ViewModel;
 
+using Service;
 using SharedUI.Desktop.Service;
 
 using Windows.ApplicationModel.DataTransfer;
@@ -20,9 +23,12 @@ using Windows.System;
 internal sealed partial class TrainsPage
 {
     public TrainsPageViewModel ViewModel { get; }
+    public TrainCardViewModel CardViewModel { get; }
 
     private readonly LayoutPersistenceService _layout;
+    private readonly WinUiWindowContext _windowContext;
     private readonly ILogger<TrainsPage> _logger;
+    private bool _isTrainCardDialogOpen;
 
     private GridLength _trainsExpandedWidth = new(0.9, GridUnitType.Star);
     private GridLength _locomotiveLibraryExpandedWidth = new(0.8, GridUnitType.Star);
@@ -32,11 +38,21 @@ internal sealed partial class TrainsPage
 
     public TrainsPage(
         TrainsPageViewModel viewModel,
+        TrainCardViewModel cardViewModel,
         LayoutPersistenceService layout,
+        WinUiWindowContext windowContext,
         ILogger<TrainsPage> logger)
     {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(cardViewModel);
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(windowContext);
+        ArgumentNullException.ThrowIfNull(logger);
+
         ViewModel = viewModel;
+        CardViewModel = cardViewModel;
         _layout = layout;
+        _windowContext = windowContext;
         _logger = logger;
         InitializeComponent();
 
@@ -46,8 +62,12 @@ internal sealed partial class TrainsPage
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        _ = sender;
+        _ = e;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        CardViewModel.PropertyChanged -= CardViewModel_PropertyChanged;
+        CardViewModel.PropertyChanged += CardViewModel_PropertyChanged;
         RestoreLayout();
     }
 
@@ -63,12 +83,85 @@ internal sealed partial class TrainsPage
         try
         {
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            CardViewModel.PropertyChanged -= CardViewModel_PropertyChanged;
             SaveLayout();
             await _layout.SaveAsync();
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Persist layout on unload failed");
+        }
+    }
+
+    private void CardViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _ = sender;
+        if (e.PropertyName == nameof(TrainCardViewModel.CurrentCard) && CardViewModel.IsOpen && !_isTrainCardDialogOpen)
+        {
+            ShowTrainCardDialogAsync().Observe(ex => LogTrainCardDialogFailed(_logger, ex));
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Showing train consist card dialog failed")]
+    private static partial void LogTrainCardDialogFailed(ILogger logger, Exception ex);
+
+    private async Task ShowTrainCardDialogAsync()
+    {
+        if (_isTrainCardDialogOpen)
+        {
+            return;
+        }
+
+        XamlRoot? xamlRoot;
+        try
+        {
+            xamlRoot = XamlRoot ?? _windowContext.RequireXamlRoot();
+        }
+        catch (InvalidOperationException)
+        {
+            xamlRoot = null;
+        }
+
+        if (xamlRoot is null)
+        {
+            CardViewModel.CloseCommand.Execute(null);
+            return;
+        }
+
+        _isTrainCardDialogOpen = true;
+        try
+        {
+            var dialog = new TrainCardDialog(CardViewModel)
+            {
+                XamlRoot = xamlRoot
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isTrainCardDialogOpen = false;
+            if (CardViewModel.CloseCommand.CanExecute(null))
+            {
+                CardViewModel.CloseCommand.Execute(null);
+            }
+
+            RestoreFocusAfterCardClose();
+        }
+    }
+
+    private void RestoreFocusAfterCardClose()
+    {
+        if (TrainCardButton.IsLoaded
+            && TrainCardButton.Visibility == Visibility.Visible
+            && TrainCardButton.IsEnabled)
+        {
+            TrainCardButton.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        if (TrainsListView.IsLoaded && TrainsListView.Visibility == Visibility.Visible)
+        {
+            TrainsListView.Focus(FocusState.Programmatic);
         }
     }
 
