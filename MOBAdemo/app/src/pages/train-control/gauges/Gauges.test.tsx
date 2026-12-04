@@ -60,19 +60,21 @@ describe('CabControlTiles (FR-036, FR-044, FR-045)', () => {
     const brake = within(region).getByRole('button', { name: /Brake/ });
     const doorRelease = within(region).getByRole('button', { name: /Door release/ });
     expect(brake).toHaveAttribute('aria-pressed', 'false');
-    expect(brake).toHaveAttribute('aria-disabled', 'true');
+    expect(brake).not.toHaveAttribute('aria-disabled');
     expect(brake).toHaveAccessibleDescription(hint);
     expect(brake).toHaveTextContent('Released');
 
     expect(doorRelease).toHaveAttribute('aria-pressed', 'false');
-    expect(doorRelease).toHaveAttribute('aria-disabled', 'true');
+    expect(doorRelease).not.toHaveAttribute('aria-disabled');
     expect(doorRelease).toHaveAccessibleDescription(hint);
     expect(doorRelease).toHaveTextContent('Locked');
 
     fireEvent.click(brake);
     fireEvent.click(doorRelease);
-    expect(brake).toHaveAttribute('aria-pressed', 'false');
-    expect(doorRelease).toHaveAttribute('aria-pressed', 'false');
+    expect(brake).toHaveAttribute('aria-pressed', 'true');
+    expect(brake).toHaveTextContent('Applied');
+    expect(doorRelease).toHaveAttribute('aria-pressed', 'true');
+    expect(doorRelease).toHaveTextContent('Released');
 
     const status = container.querySelector('.tc-cab-status');
     expect(status).not.toBeNull();

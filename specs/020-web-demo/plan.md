@@ -114,7 +114,7 @@ A unit test validates each example file against its TypeScript type and the rule
 
 - **Active** (FR-005): navigation between the four demo pages, theme toggle (Dark on first visit, a manual choice remembered in `localStorage`), the speed slider (moves its thumb and its own "Step X" value text only), dismissing the narrow-window notice.
 - **Shown expanded, inert** (FR-031): the Messages bar is rendered expanded with the first-visit entry; its expander, filters and Refresh button are inert like every other control.
-- **Inert** (FR-035): every other control keeps its WinUI appearance in the prepared state, does nothing on activation, shows the hint "Available in the MOBAflow desktop app" on hover and focus, and is exposed to assistive technology as unavailable with that description. One shared inert-control wrapper implements this for all pages, so that the behavior is tested once.
+- **Clickable preview** (FR-035, amended 2026-12-04): every control is enabled and responds in the browser only; toggles switch, selection groups and searches change the example view, and plain commands show the hint "Available in the MOBAflow desktop app". The shared wrapper in `src/shell/inert` implements toggling, controlled selection and the hint once for all pages.
 - **View state**: current page, slider position and notice state live in memory for the open tab only (FR-012).
 
 ### Frontend construction

@@ -22,16 +22,6 @@ async function openWithForwardedIp(
   return { context, page };
 }
 
-async function snapshotMainWithoutInertHints(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const main = document.querySelector('main');
-    if (!main) return '';
-    const clone = main.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('.demo-inert-hint').forEach((el) => el.remove());
-    return clone.innerHTML;
-  });
-}
-
 async function snapshotMainWithoutSlider(page: Page): Promise<string> {
   return page.evaluate(() => {
     const main = document.querySelector('main');
@@ -140,39 +130,48 @@ test.describe('Train Control browser checks (slice 13)', () => {
     }
   });
 
-  test('SC-004: activating every inert control on Train Control changes nothing except showing its hint', async ({
+  test('SC-004: every Train Control control is clickable and responds only in the browser', async ({
     browser,
   }) => {
     const { context, page } = await openWithForwardedIp(browser, '198.51.100.11');
     try {
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
       await page.goto('/', { waitUntil: 'networkidle' });
       const main = page.getByRole('main');
       await expect(main).toBeVisible();
 
       const search = main.getByRole('searchbox', { name: 'Search by series' });
-      await expect(search).toHaveAttribute('readonly');
-      await expect(search).toHaveAttribute('aria-disabled', 'true');
+      await expect(search).not.toHaveAttribute('aria-disabled');
       await expect(search).toHaveAccessibleDescription(INERT_HINT);
 
-      const initialSnapshot = await snapshotMainWithoutInertHints(page);
       const initialStatusText = await page.getByRole('contentinfo', { name: 'Demo status' }).textContent();
 
       const buttons = main.locator('button');
       const count = await buttons.count();
       expect(count).toBe(40); // stop + 2 locos + 3 drive settings + 2 cab toggles + 32 functions
-
       for (let i = 0; i < count; i++) {
         const button = buttons.nth(i);
-        await expect(button).toHaveAttribute('aria-disabled', 'true');
+        await expect(button).toBeEnabled();
+        await expect(button).not.toHaveAttribute('aria-disabled');
         await expect(button).toHaveAccessibleDescription(INERT_HINT);
-        // FR-035 buttons intentionally carry aria-disabled="true", which blocks Playwright's enabled check without force.
-        await button.click({ force: true });
-        await expect(page.getByRole('tooltip')).toContainText(INERT_HINT);
-        await page.keyboard.press('Escape');
       }
 
-      expect(await snapshotMainWithoutInertHints(page)).toBe(initialSnapshot);
+      const f2 = main.getByRole('region', { name: 'Functions' }).getByRole('button').nth(2);
+      const before = await f2.getAttribute('aria-pressed');
+      await f2.click();
+      await expect(f2).toHaveAttribute('aria-pressed', before === 'true' ? 'false' : 'true');
+
+      const br110 = main.getByRole('button', { name: 'BR 110' });
+      await br110.click();
+      await expect(br110).toHaveAttribute('aria-pressed', 'true');
+      await expect(main.getByRole('button', { name: 'BR 211' })).toHaveAttribute('aria-pressed', 'false');
+
+      await search.fill('211');
+      await expect(main.getByRole('button', { name: 'BR 110' })).toHaveCount(0);
+
       expect(await page.getByRole('contentinfo', { name: 'Demo status' }).textContent()).toBe(initialStatusText);
+      expect(errors).toEqual([]);
     } finally {
       await context.close();
     }

@@ -3,9 +3,9 @@ import { expect, it } from 'vitest';
 import { App } from '../../App';
 
 const load = async () => {};
-const initialInfo = 'Visual web demo: prepared example views, no hardware connected. Switch between the pages and the theme and try the speed slider; the other controls work in the MOBAflow desktop app.';
+const initialInfo = 'Visual web demo: example views, no hardware connected. Every control responds in your browser only; driving, switching and saving happen in the MOBAflow desktop app.';
 
-it('shows the active theme toggle beside the inert command bar', async () => {
+it('shows the theme toggle beside a clickable command bar', async () => {
   render(<App load={load} />);
   await screen.findByRole('main');
   const header = screen.getByRole('banner');
@@ -13,7 +13,8 @@ it('shows the active theme toggle beside the inert command bar', async () => {
   expect(theme).not.toHaveAttribute('aria-disabled');
   const commands = within(header).getByRole('group', { name: 'Commands' });
   for (const name of ['New', 'Open', 'Simulate', 'Reset']) {
-    expect(within(commands).getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(commands).getByRole('button', { name })).toBeEnabled();
+    expect(within(commands).getByRole('button', { name })).not.toHaveAttribute('aria-disabled');
   }
   for (const name of ['New', 'Open']) {
     expect(within(commands).getByRole('button', { name })).toHaveAccessibleDescription('Fixed example project in the web demo');
@@ -25,12 +26,13 @@ it('shows the active theme toggle beside the inert command bar', async () => {
   fireEvent.blur(open);
 
   const inPort = within(commands).getByRole('spinbutton', { name: 'Feedback Point (InPort)' });
-  expect(inPort).toHaveAttribute('readonly');
-  expect(inPort).toHaveAttribute('aria-disabled', 'true');
+  expect(inPort).not.toHaveAttribute('readonly');
   expect(inPort).toHaveValue(0);
+  fireEvent.change(inPort, { target: { value: '12' } });
+  expect(inPort).toHaveValue(12);
 });
 
-it('shows the first-visit message expanded and keeps all bars unchanged on activation', async () => {
+it('shows the first-visit message expanded and lets every bar control respond in the browser', async () => {
   render(<App load={load} />);
   const main = await screen.findByRole('main');
   const messages = screen.getByRole('region', { name: 'Messages' });
@@ -39,7 +41,7 @@ it('shows the first-visit message expanded and keeps all bars unchanged on activ
   const expander = within(messages).getByRole('button', { name: 'Messages' });
   expect(expander).toHaveAttribute('aria-expanded', 'true');
   for (const name of ['Errors 0', 'Warnings 0', 'Information 1', 'Refresh']) {
-    expect(within(messages).getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(messages).getByRole('button', { name })).not.toHaveAttribute('aria-disabled');
   }
   const segments = within(status).getAllByRole('listitem');
   expect(segments).toHaveLength(4);
@@ -49,14 +51,17 @@ it('shows the first-visit message expanded and keeps all bars unchanged on activ
   ].forEach((text, index) => expect(segments[index]).toHaveTextContent(text));
   const power = within(status).getByRole('button', { name: 'Track Power' });
   expect(power).toHaveAttribute('aria-pressed', 'false');
-  expect(within(status).getByRole('button', { name: 'Speech provider' })).toHaveAttribute('aria-disabled', 'true');
+  expect(within(status).getByRole('button', { name: 'Speech provider' })).not.toHaveAttribute('aria-disabled');
+  expect(screen.queryAllByRole('button').filter(button => button.getAttribute('aria-disabled') === 'true')).toHaveLength(0);
 
-  const heading = within(main).getByRole('heading', { level: 1 }).textContent;
-  const inert = screen.getAllByRole('button').filter(button => button.getAttribute('aria-disabled') === 'true');
-  inert.forEach(button => fireEvent.click(button));
-  expect(within(main).getByRole('heading', { level: 1 })).toHaveTextContent(heading!);
-  expect(expander).toHaveAttribute('aria-expanded', 'true');
+  // Track Power only flips its own switch: the demo has no hardware and no connection.
+  fireEvent.click(power);
+  expect(power).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(power);
   expect(power).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(within(messages).getByRole('button', { name: 'Refresh' }));
+  expect(expander).toHaveAttribute('aria-expanded', 'true');
+  expect(within(main).getByRole('heading', { level: 1 })).toHaveTextContent('Train Control');
   expect(within(messages).getByText(initialInfo)).toBeVisible();
 });
 

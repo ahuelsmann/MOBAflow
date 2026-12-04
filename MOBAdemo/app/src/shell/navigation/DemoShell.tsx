@@ -11,8 +11,8 @@ import './navigation.css';
 const landingPage = 'traincontrol';
 const disabledHint = 'Available in the MOBAflow desktop app (not included in this web demo)';
 
-const demoEntriesByKey = new Map<string, NavigationEntry>(
-  navigation.entries.filter((entry) => entry.demoPage).map((entry) => [entry.key, entry]),
+const entriesByKey = new Map<string, NavigationEntry>(
+  navigation.entries.map((entry) => [entry.key, entry]),
 );
 
 const groups = new Map<string, NavigationEntry[]>();
@@ -22,7 +22,16 @@ for (const entry of navigation.entries) {
   else groups.set(entry.category, [entry]);
 }
 
-function renderPageContent(page: string, title: string | null | undefined) {
+function DesktopOnlyPage({ title }: Readonly<{ title: string }>) {
+  return (
+    <section className="demo-desktop-only moba-page-header" aria-label={title}>
+      <h1>{title}</h1>
+      <p>{disabledHint}</p>
+    </section>
+  );
+}
+
+function renderPageContent(page: string, entry: NavigationEntry | undefined) {
   if (page === landingPage) {
     return <TrainControlFrame />;
   }
@@ -35,13 +44,13 @@ function renderPageContent(page: string, title: string | null | undefined) {
   if (page === 'workflows') {
     return <WorkflowsPage />;
   }
-  return <h1>{title ?? 'MOBAdemo'}</h1>;
+  return <DesktopOnlyPage title={entry?.title ?? 'MOBAdemo'} />;
 }
 
 export function DemoShell() {
   const [page, setPage] = useState(landingPage);
   const hintId = useId();
-  const title = demoEntriesByKey.get(page)?.title ?? null;
+  const currentEntry = entriesByKey.get(page);
 
   return (
     <div className="demo-nav-shell">
@@ -63,12 +72,11 @@ export function DemoShell() {
                     <button
                       type="button"
                       className="demo-nav-entry"
-                      aria-current={available && entry.key === page ? 'page' : undefined}
-                      aria-disabled={!available || undefined}
+                      aria-current={entry.key === page ? 'page' : undefined}
+                      data-desktop-only={available ? undefined : 'true'}
                       aria-describedby={description || undefined}
                       title={available ? entry.title : entry.title + '\n' + disabledHint}
-                      tabIndex={available ? undefined : -1}
-                      onClick={available ? () => setPage(entry.key) : undefined}
+                      onClick={() => setPage(entry.key)}
                     >
                       <NavigationIcon entry={entry} />
                       {entry.isBold ? <strong className="demo-nav-label">{entry.title}</strong> : <span className="demo-nav-label">{entry.title}</span>}
@@ -87,7 +95,7 @@ export function DemoShell() {
         </nav>
       </aside>
       <main className="app-shell">
-        {renderPageContent(page, title)}
+        {renderPageContent(page, currentEntry)}
       </main>
     </div>
   );

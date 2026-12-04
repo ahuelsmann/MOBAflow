@@ -24,7 +24,7 @@ describe('WorkflowsPage (slice 17)', () => {
     const library = within(listPane).getByRole('list', { name: 'Workflow library' });
     for (const item of workflow.list) {
       const button = within(library).getByRole('button', { name: item.name });
-      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).not.toHaveAttribute('aria-disabled');
       expect(button).toHaveAttribute('aria-pressed', String(item.id === workflow.selectedId));
       expect(button).toHaveAccessibleDescription(hint);
     }
@@ -60,7 +60,7 @@ describe('WorkflowsPage (slice 17)', () => {
       expect(slot!.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
 
       const nodeButton = within(slot!).getByRole('button');
-      expect(nodeButton).toHaveAttribute('aria-disabled', 'true');
+      expect(nodeButton).not.toHaveAttribute('aria-disabled');
       expect(nodeButton).toHaveAccessibleDescription(hint);
     }
 
@@ -85,27 +85,31 @@ describe('WorkflowsPage (slice 17)', () => {
     expect(source).not.toMatch(/\bstyle=\s*\{/);
   });
 
-  it('keeps every control on Workflows inert when activated (US2 S4, FR-035, SC-004)', () => {
+  it('lets every Workflows control respond in the browser only (US2 S4, FR-035, SC-004)', () => {
     render(<WorkflowsPage />);
 
     const search = screen.getByRole('searchbox', { name: 'Search workflows' });
-    expect(search).toHaveAttribute('readonly');
-    expect(search).toHaveAttribute('aria-disabled', 'true');
+    expect(search).not.toHaveAttribute('readonly');
+    expect(search).not.toHaveAttribute('aria-disabled');
     expect(search).toHaveAccessibleDescription(hint);
+    fireEvent.change(search, { target: { value: 'Shunting' } });
+    expect(screen.queryByRole('button', { name: 'Arrival Main Station' })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '' } });
 
     const buttons = screen.getAllByRole('button');
     expect(buttons.length).toBeGreaterThanOrEqual(17);
     for (const button of buttons) {
-      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toBeEnabled();
+      expect(button).not.toHaveAttribute('aria-disabled');
       expect(button).toHaveAccessibleDescription(hint);
-      fireEvent.click(button);
     }
 
-    expect(screen.getByRole('button', { name: 'Arrival Main Station' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Departure Main Station' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: 'Shunting Announcement' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: 'Graph view' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Departure Main Station' }));
+    expect(screen.getByRole('button', { name: 'Departure Main Station' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Arrival Main Station' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    expect(screen.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Graph view' })).toHaveAttribute('aria-pressed', 'false');
     for (const prop of workflow.properties) {
       expect(screen.getByRole('textbox', { name: prop.label })).toHaveValue(prop.value);
     }

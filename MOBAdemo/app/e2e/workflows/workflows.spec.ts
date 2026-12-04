@@ -93,56 +93,38 @@ test.describe('MOBAdemo Workflows page browser checks (slice 17)', () => {
     }
   });
 
-  test('keeps every inert control unchanged on activation (US2 S4, SC-004)', async ({ browser }) => {
-    const context = await browser.newContext({
-      extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.152' },
-    });
+  test('keeps every Workflows control clickable and switches selection, view and search in the browser (US2 S4, SC-004)', async ({ browser }) => {
+    const context = await browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.152' } });
     try {
       const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
       const main = await openWorkflows(page);
 
-      const snapshotWithoutHints = () =>
-        main.evaluate((el) => {
-          const clone = el.cloneNode(true) as HTMLElement;
-          clone.querySelectorAll('[role="tooltip"]').forEach((node) => node.remove());
-          return clone.innerHTML;
-        });
-      const initialDom = await snapshotWithoutHints();
+      await expect(main.locator('button[aria-disabled="true"]')).toHaveCount(0);
+      const buttons = main.locator('button');
+      expect(await buttons.count()).toBe(19); // 2 list actions + 3 workflow items + 2 view toggle + 7 toolbar + 5 graph nodes
 
-      const inertButtons = main.locator('button[aria-disabled="true"]');
-      const count = await inertButtons.count();
-      expect(count).toBe(19); // 2 list actions + 3 workflow items + 2 view toggle + 7 toolbar + 5 graph nodes
+      const departure = main.getByRole('button', { name: 'Departure Main Station', exact: true });
+      await departure.click();
+      await expect(departure).toHaveAttribute('aria-pressed', 'true');
+      await expect(main.getByRole('button', { name: 'Arrival Main Station', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
-      for (let index = 0; index < count; index++) {
-        const button = inertButtons.nth(index);
-        await expect(button).toBeVisible();
-        await button.scrollIntoViewIfNeeded();
-        const box = await button.boundingBox();
-        expect(box).not.toBeNull();
-        await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
-        const tooltipId = await button.getAttribute('aria-describedby');
-        expect(tooltipId).toBeTruthy();
-        await expect(page.locator(`#${tooltipId}`)).toBeVisible();
-        await page.keyboard.press('Escape');
-      }
+      const listView = main.getByRole('button', { name: 'List view', exact: true });
+      await listView.click();
+      await expect(listView).toHaveAttribute('aria-pressed', 'true');
+      await expect(main.getByRole('button', { name: 'Graph view', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
       const searchBox = main.getByRole('searchbox', { name: 'Search workflows' });
-      await searchBox.focus();
-      await page.keyboard.type('Arrival');
-      await expect(searchBox).toHaveValue('');
+      await searchBox.fill('Shunting');
+      await expect(main.getByRole('button', { name: 'Arrival Main Station', exact: true })).toHaveCount(0);
 
+      // Properties stay a read-only example: the desktop app edits workflows.
       const nameField = main.getByRole('textbox', { name: 'Name' });
       await nameField.focus();
       await page.keyboard.type('Edited');
       await expect(nameField).toHaveValue('Arrival Main Station');
-
-      await expect(main.getByRole('heading', { level: 1, name: 'Workflows' })).toBeVisible();
-      await expect(main.getByRole('button', { name: 'Arrival Main Station', exact: true })).toHaveAttribute('aria-pressed', 'true');
-      await expect(main.getByRole('button', { name: 'Departure Main Station', exact: true })).toHaveAttribute('aria-pressed', 'false');
-      await expect(main.getByRole('button', { name: 'Graph view', exact: true })).toHaveAttribute('aria-pressed', 'true');
-      await expect(main.getByRole('button', { name: 'List view', exact: true })).toHaveAttribute('aria-pressed', 'false');
-      await expect(main.getByRole('textbox', { name: 'Name' })).toHaveValue('Arrival Main Station');
-      expect(await snapshotWithoutHints()).toBe(initialDom);
+      expect(errors).toEqual([]);
     } finally {
       await context.close();
     }

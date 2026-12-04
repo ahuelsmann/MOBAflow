@@ -1,6 +1,5 @@
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
-import { useEffect, useId, useRef, useState } from 'react';
-import texts from '../../examples/texts.json';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { InertButton } from '../../shell/inert/InertButton';
 import './track-plan.css';
 
@@ -35,97 +34,49 @@ const TOOLBAR_ITEMS: readonly ToolbarItem[] = [
   { text: 'Rotate →', label: 'Rotate right' },
 ];
 
-const IGNORED_SLIDER_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
+const ZOOM_MIN = 10;
+const ZOOM_MAX = 300;
+const ZOOM_STEP = 5;
+const ZOOM_BUTTON_STEP = 10;
 
-function InertZoomSlider() {
-  const hintId = useId();
-  const sliderRef = useRef<HTMLInputElement>(null);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [tapped, setTapped] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const visible = !dismissed && (hovered || focused || tapped);
+function clampZoom(value: number) {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+}
 
-  useEffect(() => {
-    if (!visible) return;
-    function onDocumentKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      setTapped(false);
-      setDismissed(true);
-    }
-    document.addEventListener('keydown', onDocumentKeyDown);
-    return () => document.removeEventListener('keydown', onDocumentKeyDown);
-  }, [visible]);
-
-  useEffect(() => {
-    if (!tapped) return;
-    function onOutsidePointerDown(event: PointerEvent) {
-      const target = event.target;
-      if (target instanceof Node && sliderRef.current?.contains(target)) return;
-      setTapped(false);
-    }
-    document.addEventListener('pointerdown', onOutsidePointerDown);
-    return () => document.removeEventListener('pointerdown', onOutsidePointerDown);
-  }, [tapped]);
-
+/** Canvas preview with working zoom: the slider and the buttons scale the example layout picture in the browser. */
+function ZoomableCanvas() {
+  const [zoom, setZoom] = useState(100);
+  const imageRef = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    if (imageRef.current) imageRef.current.style.transform = `scale(${zoom / 100})`;
+  }, [zoom]);
   return (
-    <span
-      className="track-plan-zoom-slider-wrap"
-      onPointerEnter={() => {
-        setHovered(true);
-        setDismissed(false);
-      }}
-      onPointerLeave={() => setHovered(false)}
-    >
-      <input
-        ref={sliderRef}
-        className="track-plan-zoom-slider"
-        type="range"
-        min={10}
-        max={300}
-        step={5}
-        value={100}
-        aria-label="Zoom"
-        aria-valuetext="100%"
-        aria-disabled="true"
-        aria-describedby={hintId}
-        onFocus={() => {
-          setFocused(true);
-          setDismissed(false);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          setTapped(false);
-        }}
-        onClick={() => {
-          setDismissed(tapped);
-          setTapped(!tapped);
-        }}
-        onKeyDown={(event) => {
-          if (IGNORED_SLIDER_KEYS.has(event.key)) {
-            event.preventDefault();
-          }
-        }}
-        onInput={(event) => {
-          event.currentTarget.value = '100';
-        }}
-        onChange={(event) => {
-          event.currentTarget.value = '100';
-        }}
-      />
-      <span id={hintId} className="track-plan-zoom-hint" role="tooltip" hidden={!visible}>
-        {texts.inertHint}
-      </span>
-    </span>
+    <div className="track-plan-canvas-frame">
+      <div className="track-plan-canvas-viewport">
+        <img
+          className="track-plan-canvas-image"
+          src="/assets/track-plan.svg"
+          alt="Example model railway layout on Track Plan canvas"
+          ref={imageRef}
+        />
+      </div>
+      <fieldset className="track-plan-zoom-bar" aria-label="Zoom controls">
+        <InertButton className="track-plan-zoom-button" label="Zoom out" onActivate={() => setZoom(clampZoom(zoom - ZOOM_BUTTON_STEP))}>−</InertButton>
+        <input
+          className="track-plan-zoom-slider"
+          type="range"
+          min={ZOOM_MIN}
+          max={ZOOM_MAX}
+          step={ZOOM_STEP}
+          value={zoom}
+          aria-label="Zoom"
+          aria-valuetext={zoom + '%'}
+          onChange={(event) => setZoom(clampZoom(Number(event.currentTarget.value)))}
+        />
+        <InertButton className="track-plan-zoom-button" label="Zoom in" onActivate={() => setZoom(clampZoom(zoom + ZOOM_BUTTON_STEP))}>+</InertButton>
+        <span className="track-plan-zoom-value">{zoom}%</span>
+      </fieldset>
+    </div>
   );
 }
 
@@ -168,19 +119,7 @@ export function TrackPlanPage() {
         </section>
 
         <section className="track-plan-panel track-plan-canvas-pane" aria-label="Track Plan canvas">
-          <div className="track-plan-canvas-frame">
-            <img
-              className="track-plan-canvas-image"
-              src="/assets/track-plan.svg"
-              alt="Example model railway layout on Track Plan canvas"
-            />
-            <fieldset className="track-plan-zoom-bar" aria-label="Zoom controls">
-              <InertButton className="track-plan-zoom-button" label="Zoom out">−</InertButton>
-              <InertZoomSlider />
-              <InertButton className="track-plan-zoom-button" label="Zoom in">+</InertButton>
-              <span className="track-plan-zoom-value">100%</span>
-            </fieldset>
-          </div>
+          <ZoomableCanvas />
         </section>
 
         <aside className="track-plan-panel track-plan-context moba-col moba-col--properties" aria-label="Context properties">

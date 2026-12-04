@@ -6,6 +6,7 @@ using Common.Extension;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
+using Microsoft.UI.System;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -17,7 +18,6 @@ using Service;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
-using Windows.UI.ViewManagement;
 
 public sealed partial class MainWindow
 {
@@ -37,7 +37,8 @@ public sealed partial class MainWindow
 
     // NEU: Window Activation Service für InputActivationListener
     private readonly WindowActivationService _windowActivationService;
-    private readonly AccessibilitySettings _accessibilitySettings = new();
+    // ThemeSettings replaces AccessibilitySettings.HighContrastChanged, which throws 0x80070490 in WinUI 3 desktop windows.
+    private ThemeSettings? _themeSettings;
 
     private const double Z21TrackPowerIconOpacityConnected = 1.0;
     private const double Z21TrackPowerIconOpacityDisconnected = 0.4;
@@ -210,11 +211,12 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.FeatureTogglesChanged += SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated += OnNavigationServiceNavigated;
         RootGrid.ActualThemeChanged += OnRootGridActualThemeChanged;
-        _accessibilitySettings.HighContrastChanged += OnHighContrastChanged;
 
         if (AppWindow is not null)
         {
             AppWindow.Closing += OnAppWindowClosing;
+            _themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
+            _themeSettings.Changed += OnThemeSettingsChanged;
         }
     }
 
@@ -281,7 +283,7 @@ public sealed partial class MainWindow
         ApplyOperatingStateBadgeThemeBrushes();
     }
 
-    private void OnHighContrastChanged(AccessibilitySettings sender, object args)
+    private void OnThemeSettingsChanged(ThemeSettings sender, object args)
     {
         _ = sender;
         _ = args;
@@ -400,7 +402,11 @@ public sealed partial class MainWindow
         ViewModel.SettingsPage.FeatureTogglesChanged -= SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated -= OnNavigationServiceNavigated;
         RootGrid.ActualThemeChanged -= OnRootGridActualThemeChanged;
-        _accessibilitySettings.HighContrastChanged -= OnHighContrastChanged;
+        if (_themeSettings is not null)
+        {
+            _themeSettings.Changed -= OnThemeSettingsChanged;
+            _themeSettings = null;
+        }
 
         if (AppWindow is not null)
         {

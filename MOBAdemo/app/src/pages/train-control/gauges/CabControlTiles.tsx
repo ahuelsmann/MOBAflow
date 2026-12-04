@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { InertButton } from '../../../shell/inert/InertButton';
 import './gauges.css';
 
@@ -47,7 +48,9 @@ function DoorBlockingIcon({ active }: Readonly<{ active: boolean }>) {
   );
 }
 
-export function CabControlTiles({ brake, doorRelease, doorBlocking }: Readonly<CabControlTilesProps>) {
+export function CabControlTiles({ brake: initialBrake, doorRelease: initialDoorRelease, doorBlocking }: Readonly<CabControlTilesProps>) {
+  const [brake, setBrake] = useState(initialBrake);
+  const [doorRelease, setDoorRelease] = useState(initialDoorRelease);
   const brakeState = brake ? 'Applied' : 'Released';
   const doorReleaseState = doorRelease ? 'Released' : 'Locked';
   const doorBlockingState = doorBlocking ? 'Active' : 'Inactive';
@@ -56,12 +59,12 @@ export function CabControlTiles({ brake, doorRelease, doorBlocking }: Readonly<C
     <section className="train-control-panel tc-cab-panel" aria-label="Cab controls">
       <h2 className="sr-only">Cab controls</h2>
       <div className="tc-cab-grid">
-        <InertButton className="tc-cab-tile tc-cab-brake" pressed={brake}>
+        <InertButton className="tc-cab-tile tc-cab-brake" pressed={brake} onActivate={() => setBrake(!brake)}>
           <BrakeIcon active={brake} />
           <span className="tc-cab-label sr-only">Brake</span>
           <span className="tc-cab-state sr-only">{brakeState}</span>
         </InertButton>
-        <InertButton className="tc-cab-tile" pressed={doorRelease}>
+        <InertButton className="tc-cab-tile" pressed={doorRelease} onActivate={() => setDoorRelease(!doorRelease)}>
           <DoorReleaseIcon open={doorRelease} />
           <span className="tc-cab-label sr-only">Door release</span>
           <span className="tc-cab-state sr-only">{doorReleaseState}</span>
