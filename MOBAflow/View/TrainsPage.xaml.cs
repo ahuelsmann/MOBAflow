@@ -112,7 +112,16 @@ internal sealed partial class TrainsPage
             return;
         }
 
-        var xamlRoot = XamlRoot ?? _windowContext.RequireXamlRoot();
+        XamlRoot? xamlRoot;
+        try
+        {
+            xamlRoot = XamlRoot ?? _windowContext.RequireXamlRoot();
+        }
+        catch (InvalidOperationException)
+        {
+            xamlRoot = null;
+        }
+
         if (xamlRoot is null)
         {
             CardViewModel.CloseCommand.Execute(null);

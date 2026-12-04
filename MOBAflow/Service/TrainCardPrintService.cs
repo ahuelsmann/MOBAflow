@@ -28,9 +28,6 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
     private const double DipPerInch = 96.0;
     private const double PointsPerInch = 72.0;
     private const double MillimetersPerInch = 25.4;
-    private const double IsoA5WidthMillimeters = 148.0;
-    private const double IsoA5HeightMillimeters = 210.0;
-    private const double IsoA5ToleranceDip = 24.0;
     private const double SectionPaddingDip = 8.0;
     private const double FragmentSpacingDip = 2.0;
 
@@ -137,25 +134,8 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
 
     private static double PointsToDip(double points) => points * (DipPerInch / PointsPerInch);
 
-    private static bool IsIsoA5Portrait(PrintPageDescription description, PrintTaskOptions? options)
-    {
-        var size = description.PageSize;
-        if (!double.IsFinite(size.Width) || !double.IsFinite(size.Height) || size.Height <= size.Width)
-        {
-            return false;
-        }
-
-        var expectedWidth = (IsoA5WidthMillimeters / MillimetersPerInch) * DipPerInch;
-        var expectedHeight = (IsoA5HeightMillimeters / MillimetersPerInch) * DipPerInch;
-        var matchesDimensions = Math.Abs(size.Width - expectedWidth) <= IsoA5ToleranceDip
-            && Math.Abs(size.Height - expectedHeight) <= IsoA5ToleranceDip;
-        if (!matchesDimensions)
-        {
-            return false;
-        }
-
-        return options is null || options.MediaSize == PrintMediaSize.IsoA5;
-    }
+    private static bool IsIsoA5Portrait(PrintPageDescription description) =>
+        TrainCardPrintPolicy.IsIsoA5Portrait(description.PageSize.Width, description.PageSize.Height);
 
     private static string BuildMediaNote(PrintPageDescription description, bool usedRequestedA5Portrait)
     {
@@ -186,6 +166,9 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "ShowPrintUIForWindowAsync failed")]
     private static partial void LogShowPrintUiFailed(ILogger logger, Exception ex);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Print callback {Stage} failed; completing the print session as Failed")]
+    private static partial void LogPrintCallbackFailed(ILogger logger, string stage, Exception ex);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "ShowPrintUIForWindowAsync invalid operation")]
     private static partial void LogShowPrintUiInvalidOperation(ILogger logger, Exception ex);
@@ -276,7 +259,10 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             return await _completion.Task.ConfigureAwait(true);
         }
 
-        private void OnPrintTaskRequested(PrintManager sender, PrintTaskRequestedEventArgs args)
+        private void OnPrintTaskRequested(PrintManager sender, PrintTaskRequestedEventArgs args) =>
+            Guard("requesting the print task", () => RequestPrintTask(sender, args));
+
+        private void RequestPrintTask(PrintManager sender, PrintTaskRequestedEventArgs args)
         {
             _ = sender;
             if (_disposed || _documentSource is null)
@@ -291,7 +277,7 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             {
                 if (!_disposed && _documentSource is not null)
                 {
-                    sourceArgs.SetSource(_documentSource);
+                    Guard("attaching the document source", () => sourceArgs.SetSource(_documentSource));
                 }
             });
 
@@ -328,7 +314,10 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             }
         }
 
-        private void OnPaginate(object sender, PaginateEventArgs e)
+        private void OnPaginate(object sender, PaginateEventArgs e) =>
+            Guard("preparing the pages", () => Paginate(sender, e), FinishPreviewAsEmpty);
+
+        private void Paginate(object sender, PaginateEventArgs e)
         {
             _ = sender;
             if (_disposed || _printDocument is null)
@@ -349,7 +338,7 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             var printableWidth = imageable.Width;
             var printableHeight = imageable.Height;
 
-            _lastUsedA5Portrait = IsIsoA5Portrait(description, _activePrintTask?.Options);
+            _lastUsedA5Portrait = IsIsoA5Portrait(description);
             var mediaNote = BuildMediaNote(description, _lastUsedA5Portrait);
             _lastMediaNote = string.IsNullOrWhiteSpace(mediaNote) ? null : mediaNote;
 
@@ -401,7 +390,10 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             _printDocument.SetPreviewPageCount(_finalizedPages.Count, PreviewPageCountType.Final);
         }
 
-        private void OnGetPreviewPage(object sender, GetPreviewPageEventArgs e)
+        private void OnGetPreviewPage(object sender, GetPreviewPageEventArgs e) =>
+            Guard("preparing the preview", () => ShowPreviewPage(sender, e));
+
+        private void ShowPreviewPage(object sender, GetPreviewPageEventArgs e)
         {
             _ = sender;
             if (_disposed || _printDocument is null)
@@ -416,7 +408,10 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             }
         }
 
-        private void OnAddPages(object sender, AddPagesEventArgs e)
+        private void OnAddPages(object sender, AddPagesEventArgs e) =>
+            Guard("adding the pages", () => AddPages(sender, e), FinishAddPages);
+
+        private void AddPages(object sender, AddPagesEventArgs e)
         {
             _ = sender;
             _ = e;
@@ -443,6 +438,60 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
 
             _printDocument.AddPagesComplete();
         }
+
+        private void Guard(string stage, Action body, Action? finish = null)
+        {
+            try
+            {
+                body();
+            }
+            catch (COMException ex)
+            {
+                FailSession(stage, ex, finish);
+            }
+            catch (InvalidOperationException ex)
+            {
+                FailSession(stage, ex, finish);
+            }
+            catch (ArgumentException ex)
+            {
+                FailSession(stage, ex, finish);
+            }
+        }
+
+        private void FailSession(string stage, Exception ex, Action? finish)
+        {
+            LogPrintCallbackFailed(logger, stage, ex);
+            _finalizedPages = [];
+            _lastPaginationFailure = TrainCardPrintPolicy.CreateCallbackFailureResult(stage, _lastUsedA5Portrait, _lastMediaNote).Message;
+
+            if (finish is not null)
+            {
+                try
+                {
+                    finish();
+                }
+                catch (COMException)
+                {
+                    // The driver already failed; the session is completed as Failed below regardless.
+                }
+                catch (InvalidOperationException)
+                {
+                    // Document already finished or disposed.
+                }
+                catch (ArgumentException)
+                {
+                    // Document already finished or disposed.
+                }
+            }
+
+            _completion.TrySetResult(TrainCardPrintPolicy.CreateCallbackFailureResult(stage, _lastUsedA5Portrait, _lastMediaNote));
+        }
+
+        private void FinishPreviewAsEmpty() =>
+            _printDocument?.SetPreviewPageCount(0, PreviewPageCountType.Final);
+
+        private void FinishAddPages() => _printDocument?.AddPagesComplete();
 
         private void OnPrintTaskCompleted(PrintTask sender, PrintTaskCompletedEventArgs args)
         {

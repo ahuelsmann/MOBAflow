@@ -4,7 +4,7 @@
 
 **Input**: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md), [presentation contract](contracts/presentation.md), [quickstart.md](quickstart.md).
 
-**Status**: Slice 1 merged on `github/main` (`d43ef0615`). Slice 2 committed in `feat/321-slice-2-winui-print` (`1a934feb7`, awaiting `MobaWinUiServiceCollectionExtensions.cs` lock release & post-reset Opus review). Slice 3 documentation/evidence updated in `docs/321-slice-3-docs-board` (pending `docs/developer/ARCHITECTURE.md` lock release). Practical/UI/A5 checks (`T018`–`T020`) and final PR/CI/Sonar integration (`T022`–`T024`) remain open.
+**Status**: Slice 1 merged on `origin/main` (`d43ef0615`). Slices 2 and 3 are committed on `docs/321-slice-3-docs-board` (contains `feat/321-slice-2-winui-print`) with DI registration and the architecture note in place; no lock releases are pending. The first P1 final review requested changes on print-callback exception handling, A5 detection and status text; these are fixed in the follow-up commit and await re-review. Practical/UI/A5 checks (`T018`–`T020`) and final integration/CI/Sonar (`T022`–`T024`) remain open.
 
 **Tests**: Meaningful synthetic regression checks are required by #321 and the repository constitution. Actual UI, digital output and physical print evidence are separate. No railroad hardware test or Android gate is added.
 

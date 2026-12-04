@@ -53,6 +53,7 @@
                     CornerRadius="8">
                     <StackPanel Spacing="6">
                         <TextBlock
+                            AutomationProperties.HeadingLevel="Level1"
                             IsTextSelectionEnabled="True"
                             Style="{StaticResource SubtitleTextBlockStyle}"
                             Text="{x:Bind local:TrainCardDialog.GetTrainName(ViewModel.CurrentCard), Mode=OneWay}"
@@ -194,6 +195,7 @@
                                         <TextBlock
                                             Grid.Column="1"
                                             VerticalAlignment="Center"
+                                            AutomationProperties.HeadingLevel="Level2"
                                             FontWeight="SemiBold"
                                             IsTextSelectionEnabled="True"
                                             Text="{x:Bind Name}"
