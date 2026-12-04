@@ -366,6 +366,7 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<IFilePickerService>(),
             sp.GetRequiredService<ISoundPlayer>(),
             sp.GetRequiredService<ILoggerFactory>()));
+        services.AddSingleton<ISolutionHistoryService>(_ => new SolutionHistoryService());
         services.AddSingleton(sp => new SolutionSession(
             sp.GetRequiredService<Solution>(),
             sp.GetRequiredService<ISolutionIoService>(),

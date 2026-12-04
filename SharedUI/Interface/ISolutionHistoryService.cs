@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+
+namespace Moba.SharedUI.Interface;
+
+using System.ComponentModel;
+
+/// <summary>Outcome of attempting to record a mutation in <see cref="ISolutionHistoryService"/>.</summary>
+public enum HistoryRecordResult
+{
+    /// <summary>A new undoable entry was pushed.</summary>
+    Recorded,
+
+    /// <summary>The mutation was ignored because history replay is active.</summary>
+    Ignored,
+}
+
+/// <summary>Raised after an undo or redo was applied to the model.</summary>
+/// <param name="isUndo">Whether the step was reverted.</param>
+/// <param name="description">Description of the applied step.</param>
+/// <param name="owners">Distinct owner objects recorded with the affected edits (for example the owning project).</param>
+public sealed class HistoryAppliedEventArgs(bool isUndo, string description, IReadOnlyList<object>? owners = null) : EventArgs
+{
+    /// <summary>Gets whether the applied step was an undo.</summary>
+    public bool IsUndo { get; } = isUndo;
+
+    /// <summary>Gets the description of the applied step.</summary>
+    public string Description { get; } = description;
+
+    /// <summary>Gets the owners of the affected edits, so the right project runtime can be refreshed.</summary>
+    public IReadOnlyList<object> Owners { get; } = owners ?? [];
+}
+
+/// <summary>Bounded, platform-neutral Undo/Redo history shared across a solution session.</summary>
+public interface ISolutionHistoryService : INotifyPropertyChanged
+{
+    /// <summary>Raised whenever stacks, descriptions or the status message change.</summary>
+    event EventHandler? HistoryChanged;
+
+    /// <summary>Raised immediately before a step starts mutating the model.</summary>
+    event EventHandler? StepApplying;
+
+    /// <summary>Raised after a step (also a failed one) touched the model.</summary>
+    event EventHandler<HistoryAppliedEventArgs>? StepApplied;
+
+    /// <summary>Gets the maximum number of retained undo steps (default 100).</summary>
+    int MaxCapacity { get; }
+
+    /// <summary>Gets whether an undoable step is available.</summary>
+    bool CanUndo { get; }
+
+    /// <summary>Gets whether a redoable step is available.</summary>
+    bool CanRedo { get; }
+
+    /// <summary>Gets the number of undo steps.</summary>
+    int UndoCount { get; }
+
+    /// <summary>Gets the number of redo steps.</summary>
+    int RedoCount { get; }
+
+    /// <summary>Gets the description of the next undo step, or <c>null</c>.</summary>
+    string? UndoDescription { get; }
+
+    /// <summary>Gets the description of the next redo step, or <c>null</c>.</summary>
+    string? RedoDescription { get; }
+
+    /// <summary>Gets whether an undo or redo is currently mutating the model.</summary>
+    bool IsApplyingHistory { get; }
+
+    /// <summary>Gets the latest user-facing status or warning message.</summary>
+    string? StatusMessage { get; }
+
+    /// <summary>Records an undoable edit; ignored while <see cref="IsApplyingHistory"/> is <c>true</c>.</summary>
+    /// <param name="description">Short user-facing description.</param>
+    /// <param name="undo">Restores the state before the edit.</param>
+    /// <param name="redo">Reapplies the edit.</param>
+    /// <param name="canApply">Optional check that the target still exists before replay.</param>
+    /// <param name="owner">Optional owner (for example the owning project) reported in <see cref="HistoryAppliedEventArgs.Owners"/>.</param>
+    HistoryRecordResult Record(string description, Action undo, Action redo, Func<bool>? canApply = null, object? owner = null);
+
+    /// <summary>Reverts the latest step, or skips it when its target is gone; a failing step is dropped and rethrown.</summary>
+    bool Undo();
+
+    /// <summary>Reapplies the latest undone step; same failure contract as <see cref="Undo"/>.</summary>
+    bool Redo();
+
+    /// <summary>Clears all history state and releases stored references.</summary>
+    void Clear();
+
+    /// <summary>Clears the current <see cref="StatusMessage"/>.</summary>
+    void DismissStatusMessage();
+}
