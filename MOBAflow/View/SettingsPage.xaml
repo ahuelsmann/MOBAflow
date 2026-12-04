@@ -234,7 +234,7 @@
                             <InfoBar
                                 IsClosable="False"
                                 IsOpen="True"
-                                Message="Azure AI Speech is a cloud service. Announcements are cached locally and the fallback provider speaks while Azure is unreachable."
+                                Message="Azure AI Speech is a cloud service. Announcements are cached locally and the fallback provider speaks while Azure is unreachable, unless Fallback Provider is set to None, which turns fallback off."
                                 Severity="Informational" />
 
                             <TextBox
@@ -498,8 +498,12 @@
                                 TextWrapping="Wrap"
                                 Visibility="{x:Bind ViewModel.HasSpeechDiagnostic, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <StackPanel Orientation="Horizontal" Spacing="4">
-                                <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Pending syntheses:" />
                                 <TextBlock
+                                    x:Name="PendingSynthesesLabel"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="Pending syntheses:" />
+                                <TextBlock
+                                    AutomationProperties.LabeledBy="{x:Bind PendingSynthesesLabel}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Text="{x:Bind ViewModel.PendingSpeechSynthesisCount, Mode=OneWay}" />
                             </StackPanel>

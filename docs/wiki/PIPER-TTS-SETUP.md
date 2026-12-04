@@ -73,7 +73,7 @@ not change those terms.
 ## Automatic fallback and local audio cache
 
 Provider selection takes effect on the next announcement, including **Test Speech**.
-When the active provider fails or is unavailable (for example, an unconfigured Piper path or an unreachable **Azure AI Speech** endpoint), MOBAflow automatically falls back to the first available local provider:
+When the active provider fails or is unavailable (for example, an unconfigured Piper path or an unreachable **Azure AI Speech** endpoint), MOBAflow automatically falls back to the first available local provider (unless the **Fallback Provider** is set to **None**, which turns fallback off; the default stays Piper):
 
 1. the **Fallback Provider** selected in **Settings → Speech Synthesis** (`FallbackProviderId`),
 2. **Piper TTS** if configured and available, and
