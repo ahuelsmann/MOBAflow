@@ -30,18 +30,23 @@ describe('shell navigation', () => {
     });
   });
 
-  it('explains unavailable entries and leaves the selected page intact', async () => {
+  it('opens desktop-only entries as an explanation page and keeps every entry clickable', async () => {
     render(<App load={load} />);
     const overview = await screen.findByRole('button', { name: 'Overview' });
-    expect(overview).toHaveAttribute('aria-disabled', 'true');
+    expect(overview).not.toHaveAttribute('aria-disabled');
     expect(overview).toHaveAccessibleDescription(disabledHint);
     expect(overview).toHaveAttribute('title', 'Overview\n' + disabledHint);
     fireEvent.click(overview);
-    expect(screen.getByRole('button', { name: 'Train Control' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: 'Locomotives' })).toHaveAttribute('aria-disabled', 'true');
-    for (const demoPage of ['Train Control', 'Workflows', 'Track Plan', 'Signal Box']) {
-      expect(screen.getByRole('button', { name: demoPage })).not.toHaveAttribute('aria-disabled');
+    expect(overview).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+    expect(within(screen.getByRole('main')).getByText(disabledHint)).toBeVisible();
+    const pane = screen.getByRole('navigation');
+    for (const row of within(pane).getAllByRole('button')) {
+      expect(row).not.toHaveAttribute('aria-disabled');
+      expect(row).not.toHaveAttribute('tabindex', '-1');
     }
+    fireEvent.click(screen.getByRole('button', { name: 'Train Control' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Train Control' })).toBeVisible();
   });
 
   it('keeps the current page when changing theme and reloads to Train Control', async () => {

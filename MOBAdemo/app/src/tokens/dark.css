@@ -15,6 +15,8 @@
   --surface-card-secondary: #252525;
   --surface-control: #323232;
   --surface-control-hover: #3b3b3b;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.5442);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.7860);
   --surface-subtle-selected: #353535;
   --stroke-divider: #323232;
   --gauge-track-subtle: #3d3d3d;

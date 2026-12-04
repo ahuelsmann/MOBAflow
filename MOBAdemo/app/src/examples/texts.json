@@ -9,7 +9,7 @@
   },
   "firstVisitMessage": {
     "severity": "info",
-    "text": "Visual web demo: prepared example views, no hardware connected. Switch between the pages and the theme and try the speed slider; the other controls work in the MOBAflow desktop app."
+    "text": "Visual web demo: example views, no hardware connected. Every control responds in your browser only; driving, switching and saving happen in the MOBAflow desktop app."
   },
   "inertHint": "Available in the MOBAflow desktop app",
   "fixedProjectHint": "Fixed example project in the web demo"

@@ -115,22 +115,15 @@ test.describe('Signal Box page browser checks (slice 16)', () => {
     }
   });
 
-  test('keeps toolbox, canvas elements, toolbar and aspect tiles inert with hints (SC-004)', async ({
+  test('keeps toolbox, canvas elements, toolbar and aspect tiles clickable and moves the prepared aspect (SC-004)', async ({
     browser,
   }) => {
     const context = await newClientContext(browser, 2);
     try {
       const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
       await openSignalBox(page);
-
-      const snapshotWithoutHints = () =>
-        page.locator('main.app-shell').evaluate((main) => {
-          const clone = main.cloneNode(true) as HTMLElement;
-          clone.querySelectorAll('.demo-inert-hint').forEach((node) => node.remove());
-          return clone.innerHTML;
-        });
-
-      const initialDom = await snapshotWithoutHints();
 
       const buttons = page.getByRole('main').locator('button');
       const count = await buttons.count();
@@ -138,18 +131,19 @@ test.describe('Signal Box page browser checks (slice 16)', () => {
 
       for (let i = 0; i < count; i++) {
         const control = buttons.nth(i);
-        await expect(control).toHaveAttribute('aria-disabled', 'true');
+        await expect(control).toBeEnabled();
+        await expect(control).not.toHaveAttribute('aria-disabled');
         await expect(control).toHaveAccessibleDescription(INERT_HINT);
-        await clickAtCenter(page, control);
-        const tooltipId = await control.getAttribute('aria-describedby');
-        expect(tooltipId).toBeTruthy();
-        await expect(page.locator(`#${tooltipId}`)).toBeVisible();
-        await page.keyboard.press('Escape');
       }
 
-      const ks1Tile = page.getByRole('region', { name: 'Context' }).getByRole('button', { name: /Ks 1/ });
+      const contextPane = page.getByRole('region', { name: 'Context' });
+      const ks1Tile = contextPane.getByRole('button', { name: /Ks 1/ });
+      const ks2Tile = contextPane.getByRole('button', { name: /Ks 2/ });
       await expect(ks1Tile).toHaveAttribute('aria-pressed', 'true');
-      expect(await snapshotWithoutHints()).toBe(initialDom);
+      await clickAtCenter(page, ks2Tile);
+      await expect(ks2Tile).toHaveAttribute('aria-pressed', 'true');
+      await expect(ks1Tile).toHaveAttribute('aria-pressed', 'false');
+      expect(errors).toEqual([]);
     } finally {
       await context.close();
     }

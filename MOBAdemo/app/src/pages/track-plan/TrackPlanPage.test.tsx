@@ -23,7 +23,7 @@ describe('TrackPlanPage (FR-035, FR-038, US2 scenarios 1 & 4)', () => {
     const toolbar = main.getByRole('toolbar', { name: 'Track Plan toolbar' });
     for (const label of ['Undo', 'Redo', 'Export', 'Validate', 'Fit', '100%', 'Context', 'Snap', 'Disconnect', 'Delete', 'Grid', 'Validation Overlay', 'Track Labels', 'Rotate left', 'Rotate right']) {
       const button = within(toolbar).getByRole('button', { name: label });
-      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).not.toHaveAttribute('aria-disabled');
       expect(button).toHaveAccessibleDescription(inertHint);
     }
 
@@ -34,7 +34,7 @@ describe('TrackPlanPage (FR-035, FR-038, US2 scenarios 1 & 4)', () => {
     }
     for (const itemLabel of ['G231 (230.93 mm)', 'G239 (239.07 mm)', 'G115 (115.46 mm)', 'R1 (360 mm / 30°)', 'R2 (422 mm / 30°)', 'R3 (484 mm / 30°)', 'WL Left Turnout 15°', 'WR Right Turnout 15°', 'DKW Double Slip Switch', 'K15 Crossing 15°']) {
       const item = within(catalogue).getByRole('button', { name: itemLabel });
-      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(item).not.toHaveAttribute('aria-disabled');
       expect(item).toHaveAccessibleDescription(inertHint);
     }
 
@@ -46,8 +46,7 @@ describe('TrackPlanPage (FR-035, FR-038, US2 scenarios 1 & 4)', () => {
     const zoomSlider = within(zoomGroup).getByRole('slider', { name: 'Zoom' });
     expect(zoomSlider).toHaveValue('100');
     expect(zoomSlider).toHaveAttribute('aria-valuetext', '100%');
-    expect(zoomSlider).toHaveAttribute('aria-disabled', 'true');
-    expect(zoomSlider).toHaveAccessibleDescription(inertHint);
+    expect(zoomSlider).not.toHaveAttribute('aria-disabled');
     expect(within(zoomGroup).getByText('100%')).toBeVisible();
 
     const context = main.getByRole('complementary', { name: 'Context properties' });
@@ -59,17 +58,17 @@ describe('TrackPlanPage (FR-035, FR-038, US2 scenarios 1 & 4)', () => {
     expect(within(context).getByText('12')).toBeVisible();
     expect(within(context).getByText('11')).toBeVisible();
     expect(within(context).getByText('Open ends')).toBeVisible();
-    expect(within(context).getByRole('button', { name: 'Create Section' })).toHaveAttribute('aria-disabled', 'true');
-    expect(within(context).getByRole('button', { name: 'Toggle Isolator' })).toHaveAttribute('aria-disabled', 'true');
-    expect(within(zoomGroup).getByRole('button', { name: 'Zoom out' })).toHaveAttribute('aria-disabled', 'true');
-    expect(within(zoomGroup).getByRole('button', { name: 'Zoom in' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(context).getByRole('button', { name: 'Create Section' })).not.toHaveAttribute('aria-disabled');
+    expect(within(context).getByRole('button', { name: 'Toggle Isolator' })).not.toHaveAttribute('aria-disabled');
+    expect(within(zoomGroup).getByRole('button', { name: 'Zoom out' })).not.toHaveAttribute('aria-disabled');
+    expect(within(zoomGroup).getByRole('button', { name: 'Zoom in' })).not.toHaveAttribute('aria-disabled');
 
     const footer = main.getByRole('region', { name: 'Track Plan status' });
     expect(within(footer).getByText('Ready — Example layout loaded')).toBeVisible();
     expect(within(footer).getByText('X: 0 mm, Y: 0 mm')).toBeVisible();
   });
 
-  it('keeps every control and the zoom slider completely inert on interaction (FR-035, US2 scenario 4)', async () => {
+  it('zooms the canvas in the browser and lets toolbar toggles switch (FR-035, US2 scenario 4)', async () => {
     render(<App load={load} />);
     const nav = await screen.findByRole('navigation', { name: 'MOBAflow pages' });
     const trackPlanNav = within(nav).getByRole('button', { name: 'Track Plan' });
@@ -79,24 +78,17 @@ describe('TrackPlanPage (FR-035, FR-038, US2 scenarios 1 & 4)', () => {
     const zoomGroup = main.getByRole('group', { name: 'Zoom controls' });
     const zoomSlider = within(zoomGroup).getByRole('slider', { name: 'Zoom' }) as HTMLInputElement;
 
-    fireEvent.pointerEnter(zoomSlider);
-    expect(within(zoomGroup).getByRole('tooltip')).toHaveTextContent(inertHint);
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(within(zoomGroup).queryByRole('tooltip')).not.toBeInTheDocument();
-    fireEvent.pointerLeave(zoomSlider);
-
-    fireEvent.focus(zoomSlider);
-    expect(within(zoomGroup).getByRole('tooltip')).toHaveTextContent(inertHint);
-    fireEvent.keyDown(zoomSlider, { key: 'ArrowRight' });
-    fireEvent.input(zoomSlider, { target: { value: '150' } });
+    const image = main.getByRole('img', { name: 'Example model railway layout on Track Plan canvas' });
     fireEvent.change(zoomSlider, { target: { value: '200' } });
-    expect(zoomSlider.value).toBe('100');
-    expect(zoomSlider).toHaveAttribute('aria-valuetext', '100%');
-    expect(within(zoomGroup).getByText('100%')).toBeVisible();
-
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(within(zoomGroup).queryByRole('tooltip')).not.toBeInTheDocument();
-    fireEvent.blur(zoomSlider);
+    expect(zoomSlider.value).toBe('200');
+    expect(zoomSlider).toHaveAttribute('aria-valuetext', '200%');
+    expect(within(zoomGroup).getByText('200%')).toBeVisible();
+    expect(image.style.transform).toBe('scale(2)');
+    fireEvent.click(within(zoomGroup).getByRole('button', { name: 'Zoom out' }));
+    expect(within(zoomGroup).getByText('190%')).toBeVisible();
+    fireEvent.change(zoomSlider, { target: { value: '300' } });
+    fireEvent.click(within(zoomGroup).getByRole('button', { name: 'Zoom in' }));
+    expect(zoomSlider.value).toBe('300');
 
     const toolbar = main.getByRole('toolbar', { name: 'Track Plan toolbar' });
     for (const label of ['Export', 'Validate', 'Disconnect', 'Delete', 'Context']) {
@@ -106,8 +98,8 @@ describe('TrackPlanPage (FR-035, FR-038, US2 scenarios 1 & 4)', () => {
     const grid = within(toolbar).getByRole('button', { name: 'Grid' });
     fireEvent.click(snap);
     fireEvent.click(grid);
-    expect(snap).toHaveAttribute('aria-pressed', 'true');
-    expect(grid).toHaveAttribute('aria-pressed', 'false');
+    expect(snap).toHaveAttribute('aria-pressed', 'false');
+    expect(grid).toHaveAttribute('aria-pressed', 'true');
 
     const catalogue = main.getByRole('region', { name: 'Piko A-Track catalogue' });
     fireEvent.click(within(catalogue).getByRole('button', { name: 'G231 (230.93 mm)' }));

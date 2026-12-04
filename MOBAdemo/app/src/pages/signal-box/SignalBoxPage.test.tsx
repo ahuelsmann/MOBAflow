@@ -9,11 +9,6 @@ const examples = parseExamples(defaultSources);
 const { signalBox, texts } = examples;
 const hint = texts.inertHint;
 
-function stripHints(root: HTMLElement): string {
-  const clone = root.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('.demo-inert-hint').forEach((node) => node.remove());
-  return clone.innerHTML;
-}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -26,7 +21,7 @@ describe('SignalBoxPage (FR-039, FR-045, FR-046)', () => {
 
     for (const label of ['Straight', 'Curve', 'Turnout', 'Detector', 'Ks Signal', 'Fit to view']) {
       const button = within(toolbox).getByRole('button', { name: label });
-      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).not.toHaveAttribute('aria-disabled');
       expect(button).toHaveAccessibleDescription(hint);
     }
     expect(within(toolbox).getByText('Grid: 20 × 12 (60 px)')).toBeVisible();
@@ -59,7 +54,7 @@ describe('SignalBoxPage (FR-039, FR-045, FR-046)', () => {
     const signal = within(canvas).getByRole('button', { name: 'Ks signal G2HBFA1, selected, Ks 1' });
 
     for (const control of [w1, w2, detector, signal]) {
-      expect(control).toHaveAttribute('aria-disabled', 'true');
+      expect(control).not.toHaveAttribute('aria-disabled');
       expect(control).toHaveAccessibleDescription(hint);
     }
     expect(signal).toHaveAttribute('aria-pressed', 'true');
@@ -75,7 +70,7 @@ describe('SignalBoxPage (FR-039, FR-045, FR-046)', () => {
 
     for (const aspect of signalBox.signal.aspects) {
       const tile = within(context).getByRole('button', { name: new RegExp(aspect.name) });
-      expect(tile).toHaveAttribute('aria-disabled', 'true');
+      expect(tile).not.toHaveAttribute('aria-disabled');
       expect(tile).toHaveAccessibleDescription(hint);
       expect(tile).toHaveAttribute('aria-pressed', String(aspect.id === signalBox.signal.preparedAspect));
       expect(tile.querySelector('svg.signal-aspect-glyph')).not.toBeNull();
@@ -101,19 +96,23 @@ describe('SignalBoxPage (FR-039, FR-045, FR-046)', () => {
     expect(summary).toHaveTextContent('12 elements · Signal G2HBFA1 (Ks 1)');
   });
 
-  it('leaves the page unchanged when clicking inert toolbox, canvas, toolbar and aspect controls (SC-004)', () => {
-    const { container } = render(<SignalBoxPage />);
-    const before = stripHints(container);
-
+  it('keeps every control clickable and moves the prepared aspect to the clicked tile (SC-004)', () => {
+    render(<SignalBoxPage />);
     const buttons = screen.getAllByRole('button');
     expect(buttons.length).toBeGreaterThanOrEqual(20);
     for (const button of buttons) {
-      fireEvent.click(button);
+      expect(button).toBeEnabled();
+      expect(button).not.toHaveAttribute('aria-disabled');
     }
 
-    expect(stripHints(container)).toBe(before);
     const context = screen.getByRole('region', { name: 'Context' });
-    expect(within(context).getByRole('button', { name: /Ks 1/ })).toHaveAttribute('aria-pressed', 'true');
+    const ks1 = within(context).getByRole('button', { name: /Ks 1/ });
+    const ks2 = within(context).getByRole('button', { name: /Ks 2/ });
+    expect(ks1).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(ks2);
+    expect(ks2).toHaveAttribute('aria-pressed', 'true');
+    expect(ks1).toHaveAttribute('aria-pressed', 'false');
+    expect(within(ks2).getByText('Prepared')).toBeVisible();
   });
 
   it('shows steady Flashing text under prefers-reduced-motion: reduce and disables CSS animation (FR-046)', () => {
