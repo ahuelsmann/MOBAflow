@@ -23,6 +23,11 @@ internal static class AutomationTestbenchIsolationArchitectureTests
         "Directory",
         "StreamReader",
         "StreamWriter",
+        "FileInfo",
+        "DirectoryInfo",
+        "NetworkStream",
+        "WebSocket",
+        "Process",
     };
 
     [Test]

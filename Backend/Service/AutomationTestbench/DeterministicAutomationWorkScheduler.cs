@@ -574,6 +574,12 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
             var group = new JoinWaiterGroup();
             foreach (var target in incomplete)
             {
+                if (group.Resumed)
+                {
+                    // Cancellation fired during registration (ct.Register runs inline when already cancelled).
+                    break;
+                }
+
                 waiter.Data.WaitingOn.Add(target);
                 if (!_waiters.TryGetValue(target, out var list))
                 {
@@ -583,6 +589,7 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
 
                 var entry = new WaiterEntry(waiter, target, continuation, group);
                 group.Entries.Add(entry);
+                list.Add(entry);
                 if (ct.CanBeCanceled)
                 {
                     entry.Registration = ct.Register(static state =>
@@ -591,8 +598,6 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
                         tuple.Scheduler.CancelJoinWaiter(tuple.Entry);
                     }, (this, entry));
                 }
-
-                list.Add(entry);
             }
         }
     }

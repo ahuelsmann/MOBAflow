@@ -302,6 +302,47 @@ internal static class AutomationScenarioValidationTests
         }
     }
 
+    [Test]
+    public static async Task DuplicateProjectJourneyIdsWithValidInitialState_ProduceInvalidScenarioInsteadOfThrowing()
+    {
+        var (project, scenario, journey, _) = CreateValidProjectAndScenario();
+        project.Journeys.Add(new Journey { Id = journey.Id, Name = "Duplicate" });
+
+        var validation = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+        var run = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(validation.IsValid, Is.False);
+            Assert.That(validation.Issues.Select(i => i.Code), Has.Member("project.duplicate_id"));
+            Assert.That(run.Status, Is.EqualTo(AutomationRunStatus.InvalidScenario));
+        }
+    }
+
+    [Test]
+    public static void NullCounterSeedAndJourneyStateEntries_AreReportedAsIssues()
+    {
+        var (project, scenario, _, _) = CreateValidProjectAndScenario();
+        scenario.InitialState.CounterSeeds.Add(null!);
+        scenario.InitialState.JourneyStates.Add(null!);
+
+        var result = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+        var standalone = scenario.InitialState.FindIssues();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Issues.Select(i => i.Message), Has.Some.Contain("Counter seeds must not contain null"));
+            Assert.That(result.Issues.Select(i => i.Message), Has.Some.Contain("Journey states must not contain null"));
+            Assert.That(standalone, Has.Some.Contain("null entries"));
+        }
+    }
+
     private static (Project Project, AutomationScenario Scenario, Journey Journey, Workflow Workflow) CreateValidProjectAndScenario()
     {
         var workflow = new Workflow

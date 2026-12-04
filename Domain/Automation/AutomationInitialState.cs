@@ -57,6 +57,12 @@ public sealed class AutomationInitialState
         var seenPorts = new HashSet<uint>();
         foreach (var seed in CounterSeeds)
         {
+            if (seed is null)
+            {
+                issues.Add("Counter seeds must not contain null entries.");
+                continue;
+            }
+
             if (seed.InPort == 0)
             {
                 issues.Add("Counter seed InPort must be greater than zero.");
@@ -70,6 +76,12 @@ public sealed class AutomationInitialState
         var seenJourneys = new HashSet<Guid>();
         foreach (var state in JourneyStates)
         {
+            if (state is null)
+            {
+                issues.Add("Journey states must not contain null entries.");
+                continue;
+            }
+
             if (state.JourneyId == Guid.Empty)
             {
                 issues.Add("Journey initial state must reference a non-empty JourneyId.");
@@ -89,10 +101,16 @@ public sealed class AutomationInitialState
 
         if (project is not null)
         {
-            var journeysById = project.Journeys.ToDictionary(j => j.Id);
+            // Duplicate project journey IDs are reported by the validator; keep the first and fail closed here.
+            var journeysById = new Dictionary<Guid, Journey>();
+            foreach (var candidate in project.Journeys)
+            {
+                journeysById.TryAdd(candidate.Id, candidate);
+            }
+
             foreach (var state in JourneyStates)
             {
-                if (state.JourneyId == Guid.Empty)
+                if (state is null || state.JourneyId == Guid.Empty)
                 {
                     continue;
                 }
