@@ -186,6 +186,7 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
         private PrintDocument? _printDocument;
         private IPrintDocumentSource? _documentSource;
         private PrintTask? _activePrintTask;
+        private readonly Lock _failureLock = new();
         private List<UIElement> _finalizedPages = [];
         private bool _lastUsedA5Portrait;
         private string? _lastMediaNote;
@@ -439,53 +440,23 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             _printDocument.AddPagesComplete();
         }
 
-        private void Guard(string stage, Action body, Action? finish = null)
-        {
-            try
-            {
-                body();
-            }
-            catch (COMException ex)
-            {
-                FailSession(stage, ex, finish);
-            }
-            catch (InvalidOperationException ex)
-            {
-                FailSession(stage, ex, finish);
-            }
-            catch (ArgumentException ex)
-            {
-                FailSession(stage, ex, finish);
-            }
-        }
+        private void Guard(string stage, Action body, Action? finish = null) =>
+            TrainCardPrintPolicy.RunGuarded(body, finish, ex => FailSession(stage, ex));
 
-        private void FailSession(string stage, Exception ex, Action? finish)
+        private void FailSession(string stage, Exception ex)
         {
             LogPrintCallbackFailed(logger, stage, ex);
-            _finalizedPages = [];
-            _lastPaginationFailure = TrainCardPrintPolicy.CreateCallbackFailureResult(stage, _lastUsedA5Portrait, _lastMediaNote).Message;
 
-            if (finish is not null)
+            // SetSource callbacks can arrive off the UI thread, so the shared failure state is written under a lock.
+            TrainCardPrintResult result;
+            lock (_failureLock)
             {
-                try
-                {
-                    finish();
-                }
-                catch (COMException)
-                {
-                    // The driver already failed; the session is completed as Failed below regardless.
-                }
-                catch (InvalidOperationException)
-                {
-                    // Document already finished or disposed.
-                }
-                catch (ArgumentException)
-                {
-                    // Document already finished or disposed.
-                }
+                result = TrainCardPrintPolicy.CreateCallbackFailureResult(stage, _lastUsedA5Portrait, _lastMediaNote);
+                _finalizedPages = [];
+                _lastPaginationFailure = result.Message;
             }
 
-            _completion.TrySetResult(TrainCardPrintPolicy.CreateCallbackFailureResult(stage, _lastUsedA5Portrait, _lastMediaNote));
+            _completion.TrySetResult(result);
         }
 
         private void FinishPreviewAsEmpty() =>

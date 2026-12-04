@@ -146,7 +146,7 @@ public partial class WorkflowService
 
         await _actionExecutor.ExecuteAsync(action, context, cancellationToken).ConfigureAwait(false);
         if (action.DelayAfterMs > 0)
-            await Task.Delay(TimeSpan.FromMilliseconds(action.DelayAfterMs), _timeProvider, cancellationToken).ConfigureAwait(false);
+            await _workScheduler.DelayAsync(TimeSpan.FromMilliseconds(action.DelayAfterMs), cancellationToken);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Workflow {WorkflowId} failed at action {ActionId}")]

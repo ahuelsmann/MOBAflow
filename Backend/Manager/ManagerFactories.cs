@@ -11,6 +11,7 @@ using Interface;
 using Microsoft.Extensions.Logging;
 
 using Service;
+using Service.AutomationScheduling;
 
 public interface IJourneyManager : IDisposable
 {
@@ -61,8 +62,12 @@ public sealed class JourneyManagerFactory(
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     private readonly ILoggerFactory _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
 
-    public IJourneyManager Create(Project project, ActionExecutionContext executionContext, InPortCounterService counters) =>
-        new JourneyManager(
+    internal IAutomationWorkScheduler? WorkScheduler { get; init; }
+
+    public IJourneyManager Create(Project project, ActionExecutionContext executionContext, InPortCounterService counters)
+    {
+        var scheduler = WorkScheduler ?? new ProductionAutomationWorkScheduler(_timeProvider);
+        return new JourneyManager(
             project,
             executionContext,
             new JourneyManagerDependencies
@@ -70,10 +75,12 @@ public sealed class JourneyManagerFactory(
                 StopTransitionService = _stopTransitionService,
                 RuntimeStateStore = _runtimeStateStore,
                 EventBus = _eventBus,
-                ExecutionCoordinator = new WorkflowExecutionCoordinator(_workflowService, _timeProvider),
-                InPortCounterService = counters
+                ExecutionCoordinator = new WorkflowExecutionCoordinator(_workflowService, _timeProvider, scheduler),
+                InPortCounterService = counters,
+                WorkScheduler = scheduler
             },
             _loggerFactory.CreateLogger<JourneyManager>());
+    }
 }
 
 /// <summary>
