@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// raw sockets, HTTP clients or the file system.
 /// </summary>
 [TestFixture]
-internal sealed class AutomationTestbenchIsolationArchitectureTests
+internal static class AutomationTestbenchIsolationArchitectureTests
 {
     private static readonly HashSet<string> BannedTypes = new(StringComparer.Ordinal)
     {
@@ -26,7 +26,7 @@ internal sealed class AutomationTestbenchIsolationArchitectureTests
     };
 
     [Test]
-    public void AutomationTestbenchNamespace_ReferencesNoNetworkOrFileSystemTypes()
+    public static void AutomationTestbenchNamespace_ReferencesNoNetworkOrFileSystemTypes()
     {
         var root = FindRepositoryRoot();
         var directory = Path.Combine(root, "Backend", "Service", "AutomationTestbench");
