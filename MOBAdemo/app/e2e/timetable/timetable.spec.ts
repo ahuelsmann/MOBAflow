@@ -63,4 +63,21 @@ test.describe('MOBAdemo Timetable and Journey Map (FR-080 to FR-082)', () => {
       }
     });
   }
+
+  test('Timetable controls use the Workflows control background in the dark theme', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.236' } });
+    try {
+      const page = await context.newPage();
+      const background = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+      await open(page, /^Workflows/, 'Workflows');
+      const reference = await background('.workflows-field');
+      await page.getByRole('navigation', { name: 'MOBAflow pages' }).getByRole('button', { name: /^Timetable/ }).click();
+      await expect(page.getByRole('main').getByRole('heading', { level: 1, name: 'Timetable' })).toBeAttached();
+      expect(await background('select.timetable-input')).toBe(reference);
+      expect(await background('input.timetable-input')).toBe(reference);
+      expect(await page.locator('select.timetable-input').evaluate((el) => getComputedStyle(el).colorScheme)).toBe('dark');
+    } finally {
+      await context.close();
+    }
+  });
 });

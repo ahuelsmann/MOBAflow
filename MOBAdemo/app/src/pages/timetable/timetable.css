@@ -87,11 +87,59 @@
   text-align: start;
 }
 
-.timetable-page button[aria-pressed='true'] {
-  border-color: var(--accent-fill-default);
-  box-shadow: inset 0.25rem 0 var(--accent-fill-default);
-  color: var(--accent-text-default);
+/* Controls follow the Workflows page: default background, neutral stroke, rounded corners. */
+.timetable-page :is(.timetable-input, button) {
+  background: var(--background-default);
+  border: 1px solid var(--stroke-default);
+  border-radius: 0.375rem;
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.timetable-page button {
+  padding: 0.25rem 0.5rem;
+}
+
+.timetable-page :is(.timetable-list-item[aria-pressed='false'], .timetable-table button[aria-pressed='false']) {
+  background: transparent;
+  border-color: transparent;
+}
+
+.timetable-page :is(.timetable-list-item, .timetable-table button)[aria-pressed='true'] {
+  background: var(--selection-row-bg);
+  border-color: var(--selection-row-border);
+  box-shadow: inset 3px 0 0 var(--accent-fill-default);
+  color: var(--text-primary);
   font-weight: 600;
+}
+
+:root[data-theme='dark'] .timetable-page {
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] .timetable-page {
+  color-scheme: light;
+}
+
+.timetable-table {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1279px) {
+  .timetable-panes {
+    grid-template-columns: 14rem minmax(0, 1fr);
+  }
+
+  .timetable-table {
+    font-size: 0.8125rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timetable-page * {
+    animation: none;
+    transition: none;
+  }
 }
 
 .timetable-commands {
