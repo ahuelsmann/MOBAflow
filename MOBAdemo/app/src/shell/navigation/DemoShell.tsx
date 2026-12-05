@@ -5,8 +5,12 @@ import {
   EventManagerPage, GoodsWagonsPage, JourneysPage, LocomotivesPage, PassengerWagonsPage, SolutionPage, StationsPage, TrainsPage,
 } from '../../pages/collection/CollectionPages';
 import { JourneyMapPage } from '../../pages/journey-map/JourneyMapPage';
+import { DisplayPage } from '../../pages/tools/DisplayPage';
+import { MatrixPage } from '../../pages/tools/MatrixPage';
+import { MonitorPage } from '../../pages/tools/MonitorPage';
 import { OverviewPage } from '../../pages/overview/OverviewPage';
 import { SignalBoxPage } from '../../pages/signal-box/SignalBoxPage';
+import { RecorderPage } from '../../pages/tools/RecorderPage';
 import { TimetablePage } from '../../pages/timetable/TimetablePage';
 import { TrackPlanPage } from '../../pages/track-plan/TrackPlanPage';
 import { TrainControlFrame } from '../../pages/train-control/frame/TrainControlFrame';
@@ -82,6 +86,18 @@ function renderPageContent(page: string, entry: NavigationEntry | undefined) {
   }
   if (page === 'journeymap') {
     return <JourneyMapPage />;
+  }
+  if (page === 'monitor') {
+    return <MonitorPage />;
+  }
+  if (page === 'recorder') {
+    return <RecorderPage />;
+  }
+  if (page === 'display') {
+    return <DisplayPage />;
+  }
+  if (page === 'matrix') {
+    return <MatrixPage />;
   }
   return <DesktopOnlyPage title={entry?.title ?? 'MOBAdemo'} />;
 }

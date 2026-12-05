@@ -1,0 +1,242 @@
+.tools-page {
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100%;
+}
+
+.tools-header {
+  padding: 0.75rem 1rem 0;
+}
+
+.tools-header h1 {
+  font-size: 1.25rem;
+  margin: 0;
+}
+
+.tools-header p {
+  color: var(--text-secondary);
+  margin: 0.25rem 0 0;
+}
+
+.tools-hint {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  margin: 0;
+  padding: 0.375rem 1rem;
+}
+
+.tools-panes {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 6px;
+}
+
+.tools-wide {
+  margin: 6px 6px 0;
+}
+
+.tools-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.tools-pane-header,
+.tools-row {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+
+.tools-row {
+  justify-content: flex-start;
+}
+
+.tools-pane h2,
+.tools-pane h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.tools-pane h3 {
+  font-size: 0.875rem;
+  margin-block-start: 0.5rem;
+}
+
+.tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tools-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.tools-field label {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.tools-grow {
+  flex: 1;
+}
+
+.tools-state,
+.tools-empty {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+/* Controls follow the Workflows page: default background, neutral stroke, rounded corners. */
+.tools-page :is(.tools-input, button) {
+  background: var(--background-default);
+  border: 1px solid var(--stroke-default);
+  border-radius: 0.375rem;
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.tools-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0.375rem 0.5rem;
+}
+
+.tools-page button {
+  padding: 0.25rem 0.5rem;
+}
+
+.tools-page :is(button, .tools-input):focus-visible {
+  outline: 2px solid var(--accent-text-default);
+  outline-offset: 2px;
+}
+
+.tools-page :is(button, .tools-input):disabled {
+  opacity: 0.6;
+}
+
+.tools-page button[aria-pressed='true'] {
+  background: var(--selection-row-bg);
+  border-color: var(--selection-row-border);
+  box-shadow: inset 3px 0 0 var(--accent-fill-default);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tools-list,
+.tools-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tools-list-item {
+  inline-size: 100%;
+  text-align: start;
+}
+
+.tools-page .tools-list-item[aria-pressed='false'] {
+  background: transparent;
+  border-color: transparent;
+}
+
+.tools-log li {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.tools-table {
+  border-collapse: collapse;
+  inline-size: 100%;
+}
+
+.tools-table :is(th, td) {
+  border-block-end: 1px solid var(--stroke-divider);
+  padding: 0.25rem 0.5rem;
+  text-align: start;
+}
+
+.tools-defs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.tools-defs > div {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+
+.tools-defs dt {
+  color: var(--text-secondary);
+}
+
+.tools-defs dd {
+  margin: 0;
+}
+
+.matrix-grid {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(5, 3rem);
+}
+
+.tools-page .matrix-pixel {
+  block-size: 3rem;
+  inline-size: 3rem;
+  padding: 0;
+}
+
+.matrix-swatch {
+  border: 1px solid var(--stroke-default);
+  display: inline-block;
+  block-size: 0.875rem;
+  inline-size: 0.875rem;
+  vertical-align: middle;
+}
+
+.tools-page .matrix-color-0 { background: #e81123; }
+.tools-page .matrix-color-1 { background: #f7630c; }
+.tools-page .matrix-color-2 { background: #fce100; }
+.tools-page .matrix-color-3 { background: #107c10; }
+.tools-page .matrix-color-4 { background: #00b7c3; }
+.tools-page .matrix-color-5 { background: #0078d4; }
+.tools-page .matrix-color-6 { background: #8764b8; }
+.tools-page .matrix-color-7 { background: #ffffff; }
+
+:root[data-theme='dark'] .tools-page {
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] .tools-page {
+  color-scheme: light;
+}
+
+@media (max-width: 1279px) {
+  .tools-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tools-page * {
+    animation: none;
+    transition: none;
+  }
+}

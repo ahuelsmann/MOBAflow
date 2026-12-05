@@ -307,3 +307,26 @@ export interface JourneyMapJourney {
 export interface JourneyMapFile {
   journeys: JourneyMapJourney[];
 }
+
+export interface MonitorPacket {
+  time: string;
+  dir: 'TX' | 'RX';
+  inport: string;
+  type: string;
+}
+
+export interface RecorderEntry {
+  id: string;
+  time: string;
+  category: string;
+  source: string;
+  severity: string;
+  text: string;
+}
+
+export interface ToolsFile {
+  monitor: { packets: MonitorPacket[]; logs: string[] };
+  recorder: { categories: string[]; sources: string[]; severities: string[]; entries: RecorderEntry[] };
+  display: { endpoint: string; negotiation: { label: string; value: string }[]; health: string };
+  matrix: { size: number; colors: string[] };
+}

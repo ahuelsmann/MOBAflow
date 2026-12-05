@@ -190,7 +190,7 @@
       "pathIconData": null,
       "featureToggleKey": "Display",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "matrix",
@@ -202,7 +202,7 @@
       "pathIconData": null,
       "featureToggleKey": "Matrix",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "monitor",
@@ -214,7 +214,7 @@
       "pathIconData": null,
       "featureToggleKey": "Monitor",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "recorder",
@@ -226,7 +226,7 @@
       "pathIconData": null,
       "featureToggleKey": "Recorder",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "help",

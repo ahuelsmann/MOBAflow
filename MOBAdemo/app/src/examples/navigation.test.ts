@@ -17,8 +17,8 @@ describe('navigation.json shape (the drift test in Test/MOBAdemo/Navigation comp
         .map((entry) => entry.key)
         .sort(),
     ).toEqual([
-        'eventmanager', 'goodswagons', 'journeymap', 'journeys', 'locomotives', 'overview', 'passengerwagons',
-        'signalbox', 'solution', 'stations', 'timetable', 'trackplaneditor', 'traincontrol', 'trains', 'workflows',
+        'display', 'eventmanager', 'goodswagons', 'journeymap', 'journeys', 'locomotives', 'matrix', 'monitor', 'overview',
+        'passengerwagons', 'recorder', 'signalbox', 'solution', 'stations', 'timetable', 'trackplaneditor', 'traincontrol', 'trains', 'workflows',
       ]);
   });
 
