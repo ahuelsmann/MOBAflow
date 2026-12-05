@@ -115,7 +115,7 @@ internal static class TrainCardBuilderTests
             Assert.That(pos1.IsValid, Is.True);
             Assert.That(pos1.Name, Is.EqualTo("Regional 01"));
             Assert.That(pos1.KindLabel, Is.EqualTo("Locomotive"));
-            Assert.That(pos1.IdentityText, Does.Contain(loco1Id.ToString("D")));
+            Assert.That(pos1.IdentityText, Does.Contain("Short ID 000000000001").And.Not.Contain(loco1Id.ToString("D")));
             Assert.That(pos1.ConfiguredDccAddress, Is.EqualTo(3u));
             Assert.That(pos1.DccAddressText, Is.EqualTo("Configured DCC: 3"));
             Assert.That(pos1.IsReversed, Is.False);
@@ -142,7 +142,7 @@ internal static class TrainCardBuilderTests
             var pos4 = card.Positions[3];
             Assert.That(pos4.IsValid, Is.True);
             Assert.That(pos4.Name, Is.EqualTo("Regional 01"));
-            Assert.That(pos4.IdentityText, Does.Contain(loco2Id.ToString("D")).And.Not.Contain(loco1Id.ToString("D")));
+            Assert.That(pos4.IdentityText, Does.Contain("Short ID 000000000002").And.Not.Contain(loco2Id.ToString("D")));
             Assert.That(pos4.ConfiguredDccAddress, Is.Null);
             Assert.That(pos4.DccAddressText, Is.EqualTo("DCC not configured"));
             Assert.That(pos4.IsReversed, Is.True);
@@ -207,6 +207,43 @@ internal static class TrainCardBuilderTests
     }
 
     [Test]
+    public static void Build_LocomotiveIdentity_ShowsUppercaseLastGuidBlockAndNeverTheFullGuid()
+    {
+        var projectId = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var trainId = Guid.Parse("20000000-0000-0000-0000-000000000001");
+        var locoId = Guid.Parse("3f2a9c0b-1d4e-4a7b-8c91-0a1b2c3d4e5f");
+        var missingId = Guid.Parse("3f2a9c0b-1d4e-4a7b-8c91-ffffffffffff");
+        var train = new Train
+        {
+            Id = trainId,
+            Name = "Short ID",
+            Vehicles =
+            [
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = locoId },
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = missingId }
+            ]
+        };
+        var project = new Project
+        {
+            Id = projectId,
+            Name = "P",
+            Trains = [train],
+            Locomotives = [new Locomotive { Id = locoId, Name = "BR 218" }]
+        };
+        var solution = new Solution { Projects = [project] };
+
+        var card = Builder.Build(solution, project, train, FixedCreatedAt);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.Positions[0].IdentityText, Is.EqualTo("Locomotive · Short ID 0A1B2C3D4E5F"));
+            Assert.That(card.Positions[0].VehicleId, Is.EqualTo(locoId));
+            // A reference without a record keeps its full ID: it is the only handle to find the broken entry.
+            Assert.That(card.Positions[1].IdentityText, Does.Contain(missingId.ToString("D")));
+        }
+    }
+
+    [Test]
     public static void Build_EmptyVehiclesList_ProducesAvailableEmptyConsistWithoutDiagnostics()
     {
         var train = new Train { Name = "Light engine slot", Vehicles = [] };
@@ -222,6 +259,55 @@ internal static class TrainCardBuilderTests
             Assert.That(card.Positions, Is.Empty);
             Assert.That(card.SourceDiagnostics, Is.Empty);
         }
+    }
+
+    [Test]
+    public static void Build_LocomotivePhoto_CopiesTheStoredReferenceOnlyForValidLocomotives()
+    {
+        var locoId = Guid.Parse("30000000-0000-0000-0000-000000000001");
+        var blankId = Guid.Parse("30000000-0000-0000-0000-000000000002");
+        var missingId = Guid.Parse("30000000-0000-0000-0000-000000000003");
+        var wagonId = Guid.Parse("40000000-0000-0000-0000-000000000001");
+        var train = new Train
+        {
+            Id = Guid.Parse("20000000-0000-0000-0000-000000000001"),
+            Name = "Photos",
+            Vehicles =
+            [
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = locoId },
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = blankId },
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = missingId },
+                new Vehicle { VehicleKind = TrainVehicleKind.PassengerWagon, VehicleId = wagonId }
+            ]
+        };
+        var project = new Project
+        {
+            Id = Guid.Parse("10000000-0000-0000-0000-000000000001"),
+            Name = "P",
+            Trains = [train],
+            Locomotives =
+            [
+                new Locomotive { Id = locoId, Name = "BR 218", PhotoPath = "photos/locomotives/a.jpg" },
+                new Locomotive { Id = blankId, Name = "Blank", PhotoPath = "  " }
+            ],
+            PassengerWagons = [new PassengerWagon { Id = wagonId, Name = "Coach", PhotoPath = "photos/passenger-wagons/b.jpg" }]
+        };
+
+        var card = Builder.Build(new Solution { Projects = [project] }, project, train, FixedCreatedAt);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.Positions[0].PhotoPath, Is.EqualTo("photos/locomotives/a.jpg"));
+            Assert.That(card.Positions[0].HasPhoto, Is.True);
+            Assert.That(card.Positions[1].PhotoPath, Is.Null);
+            Assert.That(card.Positions[1].HasPhoto, Is.False);
+            Assert.That(card.Positions[2].PhotoPath, Is.Null);
+            Assert.That(card.Positions[3].PhotoPath, Is.Null);
+        }
+
+        // Editing the stored path after generation must not alter the frozen card.
+        project.Locomotives[0].PhotoPath = "photos/locomotives/changed.jpg";
+        Assert.That(card.Positions[0].PhotoPath, Is.EqualTo("photos/locomotives/a.jpg"));
     }
 
     [Test]

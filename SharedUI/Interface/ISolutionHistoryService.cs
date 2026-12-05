@@ -61,6 +61,9 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// <summary>Raised after a step (also a partially failed one or a scope rollback) mutated the model.</summary>
     event EventHandler<HistoryAppliedEventArgs>? StepApplied;
 
+    /// <summary>Raised when a subscriber of a history notification threw; the history operation itself is unaffected.</summary>
+    event EventHandler<System.IO.ErrorEventArgs>? SubscriberFailed;
+
     /// <summary>Gets the maximum number of retained undo steps (default 100).</summary>
     int MaxCapacity { get; }
 

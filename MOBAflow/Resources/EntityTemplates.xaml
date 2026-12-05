@@ -748,6 +748,14 @@
                         PlaceholderText="Enter locomotive name"
                         Text="{Binding Name, Mode=TwoWay}" />
 
+                    <TextBox
+                        AutomationProperties.HelpText="Complete locomotive ID. Read-only; select and copy it to search in solution.json."
+                        AutomationProperties.Name="Locomotive ID (GUID, read-only)"
+                        Header="ID (GUID)"
+                        IsReadOnly="True"
+                        IsTabStop="True"
+                        Text="{Binding IdText, Mode=OneWay}" />
+
                     <NumberBox
                         Header="Digital Address (optional)"
                         Maximum="10239"

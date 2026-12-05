@@ -208,6 +208,15 @@
                                         Text="{x:Bind IdentityText}"
                                         TextWrapping="Wrap" />
 
+                                    <!--  Stored locomotive photo; a missing or unreadable file leaves the Image without source and without height  -->
+                                    <Image
+                                        MaxHeight="160"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.Name="{x:Bind Name}"
+                                        Source="{x:Bind PhotoPath, Converter={StaticResource PhotoPathToImageConverter}}"
+                                        Stretch="Uniform"
+                                        Visibility="{x:Bind HasPhoto, Converter={StaticResource BoolToVisibilityConverter}}" />
+
                                     <TextBlock
                                         FontWeight="SemiBold"
                                         Text="{x:Bind local:TrainCardDialog.FormatOrientationText(OrientationText)}"
