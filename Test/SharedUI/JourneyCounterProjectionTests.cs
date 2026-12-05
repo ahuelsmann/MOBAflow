@@ -116,8 +116,8 @@ public sealed partial class JourneyCounterProjectionTests
 
         fixture.Runtime.Verify(runtime => runtime.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Once);
         journeys[1].IsActive = true;
-        fixture.Runtime.Verify(runtime => runtime.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Once,
-            "An unselected journey is not observed, so it causes no further update.");
+        fixture.Runtime.Verify(runtime => runtime.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Exactly(2),
+            "The session tracks every journey, so an unselected one also updates the runtime once.");
     }
 
     [Test]

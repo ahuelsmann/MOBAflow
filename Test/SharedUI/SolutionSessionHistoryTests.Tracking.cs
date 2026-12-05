@@ -113,8 +113,8 @@ internal static partial class SolutionSessionHistoryTests
 
         await session.NewSolutionAsync().ConfigureAwait(false);
         Assert.That(session.History.UndoCount, Is.Zero);
-        session.SelectedProject!.Name = "Fresh";
-        session.SolutionViewModel!.Name = "Fresh solution";
+        session.SolutionViewModel!.Projects[0].Name = "Fresh";
+        session.SolutionViewModel.Name = "Fresh solution";
 
         Assert.That(session.History.UndoCount, Is.EqualTo(2));
     }

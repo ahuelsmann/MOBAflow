@@ -41,6 +41,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     {
         "IsSelected", "IsExpanded", "IsHighlighted", "IsCurrentStation", "CurrentStation", "CurrentPos",
         "IsPickerSelected", "CanvasX", "CanvasY", "HasCustomPosition", "HasValidationIssue", "ValidationMessage",
+        "BackgroundColor", "ForegroundColor",
     };
 
     private static readonly Action<ILogger, Exception?> LogRuntimeUpdateFailed =
@@ -410,8 +411,21 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     partial void OnSelectedProjectChanged(ProjectViewModel? value)
     {
         // Selecting a project only decides which runtime the UI shows; every project keeps running.
-        // Change tracking does not depend on the selection: every wrapper is tracked from SolutionSession.Tracking.cs.
+        // Change tracking does not depend on the selection (SolutionSession.Tracking.cs); a selection is never untracked.
+        // A project that is not part of the solution tree, such as one a host assigns directly, is attached here.
         _projectRuntimes.SelectProject(value?.Model.Id);
+        if (value is not null)
+        {
+            TrackWrapper(value, value);
+        }
+    }
+
+    partial void OnSelectedJourneyChanged(JourneyViewModel? value)
+    {
+        if (value is not null)
+        {
+            TrackWrapper(value, SelectedProject);
+        }
     }
 
     private void OnTrackedModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

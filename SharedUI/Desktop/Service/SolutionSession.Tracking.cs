@@ -14,8 +14,8 @@ using System.Runtime.CompilerServices;
 /// </summary>
 public sealed partial class SolutionSession
 {
-    /// <summary>Marks the collections that already report to <see cref="OnWrapperCollectionChanged"/>.</summary>
-    private readonly ConditionalWeakTable<INotifyCollectionChanged, object> _watchedCollections = [];
+    /// <summary>The wrappers each watched collection held at its last change, so a reset can detach discarded ones.</summary>
+    private readonly ConditionalWeakTable<INotifyCollectionChanged, HashSet<object>> _watchedCollections = [];
 
     private void TrackSolutionTree()
     {
@@ -57,7 +57,8 @@ public sealed partial class SolutionSession
 
     private void WatchCollection(IEnumerable collection, ProjectViewModel? owner)
     {
-        foreach (var item in collection.Cast<object>().ToList())
+        var items = collection.Cast<object>().ToList();
+        foreach (var item in items)
         {
             TrackWrapper(item, owner);
         }
@@ -67,27 +68,32 @@ public sealed partial class SolutionSession
             return;
         }
 
-        _watchedCollections.Add(observable, new object());
+        _watchedCollections.Add(observable, new HashSet<object>(items, ReferenceEqualityComparer.Instance));
         observable.CollectionChanged += (sender, e) => OnWrapperCollectionChanged(sender, e, owner);
     }
 
     private void OnWrapperCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e, ProjectViewModel? owner)
     {
-        if (e.Action == NotifyCollectionChangedAction.Move)
+        if (e.Action == NotifyCollectionChangedAction.Move
+            || sender is not IEnumerable collection
+            || sender is not INotifyCollectionChanged observable
+            || !_watchedCollections.TryGetValue(observable, out var known))
         {
             return;
         }
 
-        // A reset carries no items: track what the collection holds now.
-        var added = e.Action == NotifyCollectionChangedAction.Reset ? (sender as IEnumerable)?.Cast<object>() : e.NewItems?.Cast<object>();
-        foreach (var removed in e.OldItems?.Cast<object>() ?? [])
+        // Compare with the wrappers known from the last change: a reset or replace carries no reliable item list.
+        var current = collection.Cast<object>().ToList();
+        var currentSet = new HashSet<object>(current, ReferenceEqualityComparer.Instance);
+        foreach (var removed in known.Where(item => !currentSet.Contains(item)).ToList())
         {
+            known.Remove(removed);
             UntrackWrapper(removed);
         }
 
-        foreach (var item in added?.ToList() ?? [])
+        foreach (var added in current.Where(known.Add))
         {
-            TrackWrapper(item, owner);
+            TrackWrapper(added, owner);
         }
     }
 
