@@ -97,7 +97,7 @@ export function CollectionPage({ data }: Readonly<{ data: CollectionData }>) {
 
   return (
     <div className="collection-page">
-      <div className="sr-only"><h1>{data.title}</h1></div>
+      <div className="sr-only"><h1>{data.pageTitle ?? data.title}</h1></div>
       <p className="collection-hint">{browserOnlyHint}</p>
       <div className="collection-panes">
         <section className="collection-pane moba-col moba-col--collection" aria-label={`${data.title} list`}>

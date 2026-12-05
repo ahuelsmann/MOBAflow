@@ -106,5 +106,42 @@
         ]
       }
     ]
+  },
+  "solution": {
+    "pageTitle": "Solution",
+    "title": "Projects",
+    "noun": "project",
+    "searchLabel": "Search projects",
+    "commands": ["Save solution", "Reload solution"],
+    "library": {
+      "title": "Z21 Finder",
+      "entries": ["Z21 white (example A)", "Z21 start (example B)", "Z21 XL (example C)"]
+    },
+    "items": [
+      {
+        "id": "project-demo-layout",
+        "name": "MOBAflow demo layout",
+        "fields": [
+          { "label": "Description", "kind": "text", "value": "Example layout with one loop and a station" },
+          { "label": "Use as active project", "kind": "toggle", "value": true },
+          { "label": "Locomotives", "kind": "number", "value": 3 }
+        ],
+        "lists": [
+          { "title": "Assigned Z21", "entries": ["Z21 white (example A)"] }
+        ]
+      },
+      {
+        "id": "project-shunting-yard",
+        "name": "Shunting yard",
+        "fields": [
+          { "label": "Description", "kind": "text", "value": "Example second project" },
+          { "label": "Use as active project", "kind": "toggle", "value": false },
+          { "label": "Locomotives", "kind": "number", "value": 1 }
+        ],
+        "lists": [
+          { "title": "Assigned Z21", "entries": [] }
+        ]
+      }
+    ]
   }
 }

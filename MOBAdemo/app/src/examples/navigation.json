@@ -10,7 +10,7 @@
       "pathIconData": null,
       "featureToggleKey": "Overview",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "traincontrol",
@@ -94,7 +94,7 @@
       "pathIconData": null,
       "featureToggleKey": "Solution",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "stations",

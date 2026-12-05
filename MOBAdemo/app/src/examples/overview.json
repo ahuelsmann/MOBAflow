@@ -1,0 +1,48 @@
+{
+  "restApi": {
+    "title": "REST API and Clients",
+    "rows": [
+      { "label": "Solution loaded", "value": "Yes (example)" },
+      { "label": "Solution sync", "value": "In sync" },
+      { "label": "Runtime snapshot", "value": "Fresh" },
+      { "label": "REST cache", "value": "Warm" },
+      { "label": "Hub broadcast", "value": "Idle" },
+      { "label": "Remote snapshot", "value": "Not requested" }
+    ],
+    "clientsTitle": "Connected clients",
+    "clients": ["MOBAsmart (example phone)"]
+  },
+  "z21State": {
+    "title": "Z21 System State",
+    "rows": [
+      { "label": "Main current", "value": "412 mA" },
+      { "label": "Temperature", "value": "31 °C" },
+      { "label": "Supply voltage", "value": "18100 mV" },
+      { "label": "VCC voltage", "value": "4980 mV" }
+    ]
+  },
+  "versions": {
+    "title": "Versions",
+    "rows": [
+      { "label": "Serial number", "value": "00000000 (example)" },
+      { "label": "Firmware version", "value": "1.43" },
+      { "label": "Hardware type", "value": "Z21 (example)" }
+    ]
+  },
+  "counterSettings": {
+    "title": "Counter Settings",
+    "targetLapCount": 10,
+    "useTimerFilter": true,
+    "timerFilterHint": "Prevents multiple counts from the same train pass",
+    "intervalSeconds": 10,
+    "intervalHint": "Example: 10s for 16-axle trains"
+  },
+  "trackStatistics": {
+    "title": "Track Statistics",
+    "inPorts": [
+      { "id": 1, "name": "InPort 1", "count": 7, "lastLap": "00:42", "lastSeen": "10:14:22" },
+      { "id": 2, "name": "InPort 2", "count": 3, "lastLap": "01:05", "lastSeen": "10:12:09" },
+      { "id": 3, "name": "InPort 3", "count": 0, "lastLap": "-", "lastSeen": "-" }
+    ]
+  }
+}

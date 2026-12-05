@@ -207,6 +207,8 @@ export interface CollectionItem {
 }
 
 export interface CollectionData {
+  /** Level-1 heading when it differs from the list title (the navigation title). */
+  pageTitle?: string;
   title: string;
   /** Singular noun used by the Add and Delete buttons, for example "journey". */
   noun: string;
@@ -221,4 +223,33 @@ export interface CollectionData {
 export interface CollectionsFile {
   journeys: CollectionData;
   locomotives: CollectionData;
+  solution: CollectionData;
+}
+
+export interface OverviewRow {
+  label: string;
+  value: string;
+}
+
+export interface OverviewInPort {
+  id: number;
+  name: string;
+  count: number;
+  lastLap: string;
+  lastSeen: string;
+}
+
+export interface OverviewFile {
+  restApi: { title: string; rows: OverviewRow[]; clientsTitle: string; clients: string[] };
+  z21State: { title: string; rows: OverviewRow[] };
+  versions: { title: string; rows: OverviewRow[] };
+  counterSettings: {
+    title: string;
+    targetLapCount: number;
+    useTimerFilter: boolean;
+    timerFilterHint: string;
+    intervalSeconds: number;
+    intervalHint: string;
+  };
+  trackStatistics: { title: string; inPorts: OverviewInPort[] };
 }

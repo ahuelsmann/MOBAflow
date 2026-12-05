@@ -11,3 +11,7 @@ export function JourneysPage() {
 export function LocomotivesPage() {
   return <CollectionPage data={collections.locomotives} />;
 }
+
+export function SolutionPage() {
+  return <CollectionPage data={collections.solution} />;
+}

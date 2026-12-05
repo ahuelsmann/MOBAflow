@@ -32,13 +32,13 @@ describe('shell navigation', () => {
 
   it('opens desktop-only entries as an explanation page and keeps every entry clickable', async () => {
     render(<App load={load} />);
-    const overview = await screen.findByRole('button', { name: 'Overview' });
+    const overview = await screen.findByRole('button', { name: 'Stations' });
     expect(overview).not.toHaveAttribute('aria-disabled');
     expect(overview).toHaveAccessibleDescription(disabledHint);
-    expect(overview).toHaveAttribute('title', 'Overview\n' + disabledHint);
+    expect(overview).toHaveAttribute('title', 'Stations\n' + disabledHint);
     fireEvent.click(overview);
     expect(overview).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Stations' })).toBeVisible();
     expect(within(screen.getByRole('main')).getByText(disabledHint)).toBeVisible();
     const pane = screen.getByRole('navigation');
     for (const row of within(pane).getAllByRole('button')) {

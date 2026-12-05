@@ -10,14 +10,15 @@ async function openPage(page: Page, title: string) {
 }
 
 test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
-  for (const [title, first, second] of [
+  for (const [index, [title, first, second]] of ([
     ['Journeys', 'ICE 1 Nord-Süd', 'Regional Ring'],
     ['Locomotives', 'BR 211', 'BR 103'],
-  ] as const) {
+    ['Solution', 'MOBAflow demo layout', 'Shunting yard'],
+  ] as const).entries()) {
     test(`${title}: clickable preview with hint, selection, search, add and delete`, async ({ browser }) => {
       const context = await browser.newContext({
         viewport: { width: 1280, height: 720 },
-        extraHTTPHeaders: { 'X-Forwarded-For': title === 'Journeys' ? '198.51.100.201' : '198.51.100.202' },
+        extraHTTPHeaders: { 'X-Forwarded-For': `198.51.100.${200 + index * 2 + 1}` },
       });
       try {
         const page = await context.newPage();
@@ -27,7 +28,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
         const main = await openPage(page, title);
 
         await expect(main.getByText(/Browser-only demo/)).toBeVisible();
-        const list = main.getByRole('list', { name: `${title} library` });
+        const list = main.getByRole('list', { name: { Journeys: 'Journeys library', Locomotives: 'Locomotives library', Solution: 'Projects library' }[title] });
         await expect(list.getByRole('button', { name: first })).toHaveAttribute('aria-pressed', 'true');
         await list.getByRole('button', { name: second }).click();
         await expect(list.getByRole('button', { name: second })).toHaveAttribute('aria-pressed', 'true');
@@ -36,7 +37,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
         await expect(list.getByRole('button')).toHaveCount(1);
         await main.getByRole('searchbox').fill('');
 
-        const noun = title === 'Journeys' ? 'journey' : 'locomotive';
+        const noun = { Journeys: 'journey', Locomotives: 'locomotive', Solution: 'project' }[title];
         await main.getByRole('button', { name: `Add ${noun}` }).click();
         await expect(list.getByRole('button', { name: `New ${noun} 1` })).toHaveAttribute('aria-pressed', 'true');
         await main.getByRole('button', { name: `Delete ${noun}` }).click();
@@ -56,7 +57,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
 
     test(`${title}: passes axe in dark and light`, async ({ browser }) => {
       const context = await browser.newContext({
-        extraHTTPHeaders: { 'X-Forwarded-For': title === 'Journeys' ? '198.51.100.203' : '198.51.100.204' },
+        extraHTTPHeaders: { 'X-Forwarded-For': `198.51.100.${200 + index * 2 + 2}` },
       });
       try {
         const page = await context.newPage();
