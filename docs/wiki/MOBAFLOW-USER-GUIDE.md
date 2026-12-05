@@ -102,7 +102,10 @@ such as invalid references or conflicting data.
 
 - **Locomotives:** maintain names, digital addresses, photos and function
   assignments. The management area also supports decoder/CV
-  snapshots and printable locomotive passports.
+  snapshots and printable locomotive passports. The search box finds a
+  locomotive by name, by its complete ID, or by its **short ID** (see below).
+  Each locomotive shows its complete ID as a read-only **ID (GUID)** field that
+  you can select and copy with the keyboard or mouse; it cannot be edited.
 - **Passenger Wagons** and **Goods Wagons:** maintain the wagon libraries.
 - **Trains:** compose ordered consists from locomotives and both wagon types.
 - **Train Control:** select a project locomotive, set direction, speed and
@@ -162,6 +165,20 @@ repeated occurrences separate, displaying **Reversed** orientation as text when
 set, configured locomotive DCC addresses (or **DCC not configured**), and local
 text explanations for missing, ambiguous, wrong-kind or null entries. Empty
 consists and unavailable sources are distinguished explicitly.
+
+A locomotive position shows its **short ID** instead of the long ID: the last
+12 characters of the locomotive ID in capital letters, for example
+`Locomotive · Short ID 0A1B2C3D4E5F`. The short ID is not guaranteed to be
+unique. To look a locomotive up, type the short ID (or its first four or more
+characters) into the locomotive search; if two locomotives share it, both are
+listed. The complete ID is in the **ID (GUID)** field of the locomotive and in
+`solution.json`. References that point to a locomotive that does not exist keep
+their complete ID in the explanation, because there is no record to look up.
+
+If a locomotive has a photo, the card shows it below the locomotive name, and
+the printed A5 card shows it at most 35 mm high with its proportions kept. When
+the photo file is missing or cannot be read, the card is shown and printed
+without a photo; nothing else changes.
 
 Edits or selection changes made after opening do not silently alter an open
 card; close and reopen **Train card** to capture a fresh snapshot. Keyboard

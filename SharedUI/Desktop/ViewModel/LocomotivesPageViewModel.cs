@@ -9,6 +9,7 @@ using Domain;
 using Interface;
 using Microsoft.Extensions.Logging;
 using Moba.SharedUI.Desktop.Service;
+using Moba.SharedUI.Service;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using Moba.SharedUI.ViewModel;
@@ -97,7 +98,8 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         {
             var search = LocomotiveSearchText.Trim();
             var matches = SelectedProject?.Locomotives
-                .Where(locomotive => locomotive.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+                .Where(locomotive => locomotive.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+                    || VehicleShortId.Matches(locomotive.Model.Id, search)).ToList() ?? [];
             if (!_filteredLocomotiveLibrary.SequenceEqual(matches))
                 _filteredLocomotiveLibrary = matches;
             return _filteredLocomotiveLibrary;

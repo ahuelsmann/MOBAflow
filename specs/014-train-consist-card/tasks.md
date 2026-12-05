@@ -78,6 +78,17 @@ Tests precede their behavioral implementations: T003 before T004, T005 before T0
 
 No [P] tasks are enabled under this single-writer allocation. Conceptually independent examples for later central allocation: US1 builder tests versus host reading layout after the contract stabilizes; US2 evidence preparation versus styles; US3 pure paginator versus adapter binding after fragment contracts stabilize. These are not authority to start parallel agents/writers. The smallest internal increment is US1's truthful screen card, but #321 is not deliverable without US2/US3 and the actual acceptance record.
 
+## Follow-up 2026-12-05: photo, short ID, search, read-only GUID (#321)
+
+- [x] T025 [P] Tests first: short-ID formatting, search matching (full GUID, last block, case-insensitive, prefix, duplicates), builder short ID and no full vehicle GUID, photo reference copied, missing photo path handled (FR-017, FR-019)
+- [x] T026 Add `VehicleShortId` helper and apply it to card position identity text (FR-006, FR-017)
+- [x] T027 Carry the locomotive photo reference in `TrainCardPosition` (FR-019)
+- [x] T028 Extend locomotive search in `LocomotivesPageViewModel` with GUID/short-ID matching (FR-017)
+- [x] T029 Add the read-only copyable GUID text box with accessible name to the locomotive details (FR-018)
+- [x] T030 Show the photo on the dialog card and in the A5 print layout, tolerant of missing/unreadable files (FR-019)
+- [x] T031 Update user guide: short ID, search, read-only GUID, photo on card
+- [ ] T032 Run gates and record that Windows UI, digital A5 and physical print acceptance remain unperformed (FR-016)
+
 ## Requirement coverage
 
 | Requirement | Tasks |
@@ -87,7 +98,7 @@ No [P] tasks are enabled under this single-writer allocation. Conceptually indep
 | FR-003 | T002-T004, T007 |
 | FR-004 | T002-T004, T007 |
 | FR-005 | T002-T004, T007 |
-| FR-006 | T002-T004, T007 |
+| FR-006 | T002-T004, T007, T026 |
 | FR-007 | T002-T007, T021 |
 | FR-008 | T002-T006, T011-T014, T019 |
 | FR-009 | T001, T003-T007, T012-T013, T017, T022 |
@@ -97,7 +108,10 @@ No [P] tasks are enabled under this single-writer allocation. Conceptually indep
 | FR-013 | T010-T013, T016, T019 |
 | FR-014 | T012-T014, T016, T018-T019 |
 | FR-015 | T002-T004, T007, T017, T021 |
-| FR-016 | T001, T009, T013, T015-T016, T018-T024 |
+| FR-016 | T001, T009, T013, T015-T016, T018-T024, T032 |
+| FR-017 | T025-T026, T028, T031 |
+| FR-018 | T029, T031 |
+| FR-019 | T025, T027, T030-T031 |
 | SC-001 | T003-T004, T015 |
 | SC-002 | T003-T006, T012-T014, T015, T019 |
 | SC-003 | T008-T009, T018 |
@@ -107,4 +121,4 @@ No [P] tasks are enabled under this single-writer allocation. Conceptually indep
 
 ## Planning boundary
 
-24/24 task checkboxes are intentionally open. Planning quality checklist marks specification review only. No extra task issues, workers, automations, prototype, app/device/hardware actions or independent review runs are created here.
+24/24 original task checkboxes are intentionally open; T025-T032 are the 2026-12-05 follow-up. Planning quality checklist marks specification review only. No extra task issues, workers, automations, prototype, app/device/hardware actions or independent review runs are created here.
