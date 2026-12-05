@@ -299,7 +299,8 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
         var model = new Train { Name = $"Train {project.Model.Trains.Count + 1}" };
         var train = new TrainViewModel(model, project);
         SolutionHistoryEdits.Add(_session, $"Add train {model.Name}", project.Model,
-            project.Model.Trains, project.Trains, model, train, SyncTrainSelection);
+            project.Model.Trains, project.Trains, model, train, SyncTrainSelection,
+            onSaveFailed: ex => LogOperationFailed(_logger, "Auto-save solution", ex));
 
         SelectedTrain = train;
         OnPropertyChanged(nameof(FilteredTrains));
@@ -319,7 +320,8 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
         }
 
         SolutionHistoryEdits.Remove(_session, $"Delete train {train.Name}", SelectedProject.Model,
-            SelectedProject.Model.Trains, SelectedProject.Trains, train.Model, train, SyncTrainSelection);
+            SelectedProject.Model.Trains, SelectedProject.Trains, train.Model, train, SyncTrainSelection,
+            onSaveFailed: ex => LogOperationFailed(_logger, "Auto-save solution", ex));
 
         OnPropertyChanged(nameof(FilteredTrains));
         OnPropertyChanged(nameof(SelectedVehicles));

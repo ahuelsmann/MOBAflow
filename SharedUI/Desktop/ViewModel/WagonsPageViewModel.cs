@@ -330,7 +330,8 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         var owner = SelectedProject;
         SolutionHistoryEdits.Add(_session, $"Add passenger wagon {wagon.Name}", owner.Model,
             owner.Model.PassengerWagons, owner.PassengerWagons, wagon, wagonVm,
-            SolutionHistoryEdits.RefreshConsists(owner, wagon.Id));
+            SolutionHistoryEdits.RefreshConsists(owner, wagon.Id),
+            onSaveFailed: ex => LogSaveFailed(_logger, "Save rolling stock", ex));
         SelectedPassengerWagon = wagonVm;
         AttachWagonPhotoCommand(SelectedPassengerWagon);
 
@@ -349,7 +350,8 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         var model = (PassengerWagon)selectedWagon.Model;
         SolutionHistoryEdits.Remove(_session, $"Delete passenger wagon {wagonName}", project.Model,
             project.Model.PassengerWagons, project.PassengerWagons, model, selectedWagon,
-            SolutionHistoryEdits.RefreshConsists(project, model.Id));
+            SolutionHistoryEdits.RefreshConsists(project, model.Id),
+            onSaveFailed: ex => LogSaveFailed(_logger, "Save rolling stock", ex));
         if (ReferenceEquals(SelectedPassengerWagon, selectedWagon))
             SelectedPassengerWagon = null;
 
@@ -378,7 +380,8 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         var owner = SelectedProject;
         SolutionHistoryEdits.Add(_session, $"Add goods wagon {wagon.Name}", owner.Model,
             owner.Model.GoodsWagons, owner.GoodsWagons, wagon, wagonVm,
-            SolutionHistoryEdits.RefreshConsists(owner, wagon.Id));
+            SolutionHistoryEdits.RefreshConsists(owner, wagon.Id),
+            onSaveFailed: ex => LogSaveFailed(_logger, "Save rolling stock", ex));
         SelectedGoodsWagon = wagonVm;
         AttachWagonPhotoCommand(SelectedGoodsWagon);
 
@@ -397,7 +400,8 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         var model = (GoodsWagon)selectedWagon.Model;
         SolutionHistoryEdits.Remove(_session, $"Delete goods wagon {wagonName}", project.Model,
             project.Model.GoodsWagons, project.GoodsWagons, model, selectedWagon,
-            SolutionHistoryEdits.RefreshConsists(project, model.Id));
+            SolutionHistoryEdits.RefreshConsists(project, model.Id),
+            onSaveFailed: ex => LogSaveFailed(_logger, "Save rolling stock", ex));
         if (ReferenceEquals(SelectedGoodsWagon, selectedWagon))
             SelectedGoodsWagon = null;
 
