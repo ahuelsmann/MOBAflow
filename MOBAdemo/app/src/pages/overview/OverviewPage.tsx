@@ -1,11 +1,12 @@
 import { useId, useState } from 'react';
 import overviewJson from '../../examples/overview.json';
-import type { OverviewFile, OverviewRow } from '../../examples/types';
+import { parseOverview } from '../../examples/parse-overview';
+import type { OverviewRow } from '../../examples/types';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import { ClampedNumberInput } from '../collection/ClampedNumberInput';
 import './overview.css';
 
-const overview = overviewJson as OverviewFile;
+const overview = parseOverview(overviewJson);
 
 function RowList({ rows }: Readonly<{ rows: OverviewRow[] }>) {
   return (
