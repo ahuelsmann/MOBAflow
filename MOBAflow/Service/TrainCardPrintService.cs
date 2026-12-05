@@ -671,7 +671,7 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
                     FontWeights.SemiBold);
 
                 if (_photos.TryGetValue(pos.SourceIndex, out var photo)
-                    && TrainCardPhotoLayout.Fit(photo.PixelWidth, photo.PixelHeight, printableWidth, TrainCardPhotoLayout.PrintMaxHeightDip) is { } photoSize)
+                    && TrainCardPhotoLayout.Fit(photo.PixelWidth, photo.PixelHeight, printableWidth, TrainCardPhotoLayout.ResolvePrintMaxHeightDip(maxChunkHeight, FragmentSpacingDip)) is { } photoSize)
                 {
                     _photoSizes[pos.SourceIndex] = photoSize;
                     fragments.Add(new TrainCardMeasuredFragment(

@@ -34,5 +34,21 @@ public static class TrainCardPhotoLayout
         return (pixelWidth * scale, pixelHeight * scale);
     }
 
+    /// <summary>
+    /// Returns the largest photo height that still fits a single page fragment: the 35 mm cap, reduced to the
+    /// fragment budget minus the spacing that follows the photo. Returns 0 when nothing fits or the input is not finite,
+    /// so the caller drops the photo instead of producing a fragment the paginator rejects.
+    /// </summary>
+    public static double ResolvePrintMaxHeightDip(double fragmentBudgetDip, double spacingDip)
+    {
+        if (!double.IsFinite(fragmentBudgetDip) || !double.IsFinite(spacingDip))
+        {
+            return 0;
+        }
+
+        var available = fragmentBudgetDip - Math.Max(0, spacingDip);
+        return available > 0 ? Math.Min(PrintMaxHeightDip, available) : 0;
+    }
+
     private static bool IsPositiveFinite(double value) => double.IsFinite(value) && value > 0;
 }

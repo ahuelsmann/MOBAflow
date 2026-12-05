@@ -87,6 +87,9 @@ No [P] tasks are enabled under this single-writer allocation. Conceptually indep
 - [x] T029 Add the read-only copyable GUID text box with accessible name to the locomotive details (FR-018)
 - [x] T030 Show the photo on the dialog card and in the A5 print layout, tolerant of missing/unreadable files (FR-019)
 - [x] T031 Update user guide: short ID, search, read-only GUID, photo on card
+- [x] T033 Review follow-up: dialog decodes the current photo file fresh (no path cache) so a replaced photo matches print (FR-008, FR-019)
+- [x] T034 Review follow-up: a missing or undecodable photo collapses the dialog image and drops it from UI Automation (FR-019)
+- [x] T035 Review follow-up: print clamps the photo to the page fragment budget and drops it on tiny paper instead of failing the print (`TrainCardPhotoLayout.ResolvePrintMaxHeightDip`)
 - [ ] T032 Run gates and record that Windows UI, digital A5 and physical print acceptance remain unperformed (FR-016)
 
 ## Requirement coverage
