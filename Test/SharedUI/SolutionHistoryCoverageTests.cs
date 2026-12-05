@@ -42,11 +42,12 @@ internal static class SolutionHistoryCoverageTests
         var stale = Covered.Keys.Concat(Excluded.Keys).Where(k => !members.Contains(k)).Order().ToList();
         var missingTests = Covered.Where(c => !TestExists(c.Value)).Select(c => c.Key).Order().ToList();
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(stale, Is.Empty, "Registry entries that are not persisted members any more");
             Assert.That(missingTests, Is.Empty, "Covered members whose test does not exist");
-        });
+        }
+
         if (uncovered.Count > 0)
         {
             Assert.Warn($"{uncovered.Count} persisted member(s) have no registered history coverage yet: {string.Join(", ", uncovered)}");
