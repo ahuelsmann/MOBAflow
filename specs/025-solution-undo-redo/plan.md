@@ -98,7 +98,7 @@ MOBAflow/
 |-- Controls/Matrix/View5x5.xaml                         # Slice 3B: Matrix Name LostFocus alignment
 |-- Service/TrackPlanSolutionBinder.cs                   # Slice 4: mirrors Undo/Redo TrackPlan restorations to Project.TrackPlan
 `-- View/
-    |-- MainWindow.xaml(.cs), MainWindow.History.cs  # Slice 2: Undo/Redo AppBarButtons + accelerators, Polite history InfoBar, Narrator announcement, focus commit
+    |-- MainWindow.xaml(.cs)  # Slice 2: Undo/Redo AppBarButtons + accelerators, Polite history InfoBar, Narrator announcement, focus commit
     |-- EventManagerPage.xaml                # Slice 3B: binds Undo/Redo buttons to shared history
     `-- TrackPlanPage.xaml(.cs)              # Slice 4: delegates toolbar/accelerators to shared history without double-execution
 
