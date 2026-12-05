@@ -161,8 +161,13 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
         if (_project is null || SelectedWhistleRule is null)
             return;
         var rule = SelectedWhistleRule;
-        SolutionHistoryEdits.Remove(_session, $"Delete whistle rule {rule.Name}", _project,
-            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed, onSaveFailed: ReportSaveFailure);
+        if (!SolutionHistoryEdits.Remove(_session, $"Delete whistle rule {rule.Name}", _project,
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed, onSaveFailed: ReportSaveFailure))
+        {
+            OperationStatus = "The whistle rule could not be removed.";
+            return;
+        }
+
         SelectedWhistleRule = null;
         OperationStatus = "Whistle rule removed.";
     }

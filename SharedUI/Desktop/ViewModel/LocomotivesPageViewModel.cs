@@ -330,10 +330,15 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
 
         // One history step removes wrapper and model and saves once. Trains keep their reference by Id, so undo
         // restores the consist rows together with the locomotive.
-        SolutionHistoryEdits.Remove(_session, $"Delete locomotive {locomotiveName}", selectedProject.Model,
+        // Nothing was removed (guard veto, locomotive or wrapper no longer in its list): keep the selection, report no deletion.
+        if (!SolutionHistoryEdits.Remove(_session, $"Delete locomotive {locomotiveName}", selectedProject.Model,
             selectedProject.Model.Locomotives, selectedProject.Locomotives, locoModel, selectedLoco,
             SolutionHistoryEdits.RefreshConsists(selectedProject, locoModel.Id),
-            RemovalGuard(selectedProject.Model, locoModel), ex => LogSaveFailed(_logger, "Save rolling stock", ex));
+            RemovalGuard(selectedProject.Model, locoModel), ex => LogSaveFailed(_logger, "Save rolling stock", ex)))
+        {
+            LogLocomotiveDeleteBlocked(_logger, locomotiveName);
+            return;
+        }
 
         // Clear selection only if it's still the same object
         if (ReferenceEquals(SelectedLocomotive, selectedLoco))

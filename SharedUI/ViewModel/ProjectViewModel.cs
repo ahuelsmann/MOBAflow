@@ -117,9 +117,20 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     [RelayCommand(CanExecute = nameof(HasZ21))]
     private void RemoveZ21()
     {
+        // Address, serial number and port are one operator action, so one Undo step restores all of them.
+        using var scope = HistoryScopeFactory?.Invoke($"Remove Z21 from project {Name}");
+        // The serial number goes first: replaying the address change clears it too, and Undo must end with the old value.
+        Z21SerialNumber = null;
         Z21IpAddress = string.Empty;
         Z21Port = Z21Endpoint.DefaultPort;
+        scope?.Complete();
     }
+
+    /// <summary>
+    /// Gets or sets the factory the session sets so multi-property edits of this project become one history step;
+    /// without a session (for example on mobile) edits are not grouped.
+    /// </summary>
+    internal Func<string, ISolutionHistoryScope>? HistoryScopeFactory { get; set; }
 
     private bool HasZ21() => !string.IsNullOrEmpty(Z21IpAddress);
 

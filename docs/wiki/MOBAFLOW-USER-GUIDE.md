@@ -415,17 +415,23 @@ and on the Locomotives, Wagons and Trains pages adding and deleting locomotives,
 passenger and goods wagons, whistle rules and trains as well as adding, removing and
 reordering the vehicles of a train and turning a vehicle around, and on the Stations and
 Journeys pages adding and deleting stations, platforms, journeys and journey stops, adding
-a stop from the city library and moving stops. Each of these is one
+a stop from the city library and moving stops, and on the Solution page adding and
+deleting projects and removing a project's Z21. Each of these is one
 step named after the item, for example "Delete locomotive BR 110". Undo brings a deleted
 item back at its place in the list with everything that refers to it, such as the
 vehicle in a train's composition; photo files on disk are not deleted or restored.
-Projects, workflows, the signal box, matrices, the timetable and the Track
+Workflows, the signal box, matrices, the timetable and the Track
 Plan are not covered for adding, deleting and reordering yet. The Event Manager and the
 Track Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
 Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
 
 If a step cannot be applied because the item it changed no longer exists, MOBAflow skips
 it and shows a message under the command bar that you can close.
+
+An Undo or Redo that would remove a locomotive your layout is controlling right now, or a
+project whose connection to the Z21 is open, is held: nothing changes, the step stays in the
+history and the message under the command bar says what to stop first. Stop controlling the
+locomotive or disconnect the project, then press Undo or Redo again.
 
 ## Useful Track Plan keys
 

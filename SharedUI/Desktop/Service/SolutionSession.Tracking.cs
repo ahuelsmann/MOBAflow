@@ -30,6 +30,11 @@ public sealed partial class SolutionSession
     private void TrackWrapper(object wrapper, ProjectViewModel? owner)
     {
         owner = wrapper as ProjectViewModel ?? owner;
+        if (wrapper is ProjectViewModel project)
+        {
+            project.HistoryScopeFactory = History.BeginScope;
+        }
+
         if (wrapper is INotifyPropertyChanged source)
         {
             TrackChangesCore(source, owner);

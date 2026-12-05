@@ -88,7 +88,6 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
     private void AddProject()
     {
         _session.AddProject(new Project { Name = "New Project" });
-        DeleteProjectCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteProject))]
@@ -156,6 +155,7 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
         {
             case nameof(ISolutionSession.SelectedProject):
                 OnPropertyChanged(nameof(SelectedProject));
+                DeleteProjectCommand.NotifyCanExecuteChanged();
                 break;
             case nameof(ISolutionSession.SolutionViewModel):
                 OnPropertyChanged(nameof(SolutionViewModel));

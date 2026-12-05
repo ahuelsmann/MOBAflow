@@ -283,7 +283,8 @@ internal static partial class SolutionSessionHistoryTests
         using var pages = new TestRollingStockPages();
         var page = pages.GetLocomotivesPage(session);
         page.AddLocomotiveCommand.Execute(null);
-        session.RemoveProject(session.SolutionViewModel!.Projects[0]);
+        // The project leaves the solution behind the history's back (a normal delete is a step of its own).
+        session.Solution.Projects.Remove(a);
 
         var undone = session.History.Undo();
 

@@ -244,6 +244,7 @@ internal static partial class SolutionSessionHistoryTests
     {
         io = TestFileServices.CreateMock();
         runtime = new Mock<IProjectRuntimeHost>();
+        runtime.SetupGet(x => x.ConnectedProjectIds).Returns(Array.Empty<Guid>());
         return new SolutionSession(
             solution, io.Object, CreateDispatcher(), runtime.Object, NullLogger<SolutionSession>.Instance, TestViewModelServices.Default);
     }

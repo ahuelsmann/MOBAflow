@@ -53,6 +53,14 @@ internal static class SolutionHistoryCoverageTests
         ["Project.Journeys"] = nameof(SolutionSessionHistoryTests.JourneyAndStopEdits_AreOneStepEach_AndStopsKeepTheirNumbers),
         ["Journey.Id"] = nameof(SolutionSessionHistoryTests.JourneyAndStopEdits_AreOneStepEach_AndStopsKeepTheirNumbers),
         ["Journey.Stations"] = nameof(SolutionSessionHistoryTests.StopReorder_IsOneStep_AndUndoKeepsTheWrapperInstances),
+
+        // Slice 3A2b: projects and Z21 removal (the Z21 assignment of 3A0 shares the members).
+        ["Solution.Projects"] = nameof(SolutionSessionHistoryTests.ProjectAddAndDelete_AreOneStepEachAndRestoreTheSameProjectAtItsIndex),
+        ["Project.Id"] = nameof(SolutionSessionHistoryTests.ProjectAddAndDelete_AreOneStepEachAndRestoreTheSameProjectAtItsIndex),
+        ["Project.Z21"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
+        ["Z21Endpoint.IpAddress"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
+        ["Z21Endpoint.Port"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
+        ["Z21Endpoint.SerialNumber"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>

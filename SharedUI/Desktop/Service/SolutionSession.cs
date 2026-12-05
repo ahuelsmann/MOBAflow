@@ -328,14 +328,9 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     public ProjectViewModel AddProject(Project project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        Solution.Projects.Add(project);
-        _projectRuntimes.AddAsync(project).Observe(ex => LogProjectActivationFailed(_logger, ex));
-
         var projectViewModel = new ProjectViewModel(project, _viewModelServices);
-        SolutionViewModel!.Projects.Add(projectViewModel);
-
-        SelectedProject = projectViewModel;
-        HasSolution = true;
+        RecordProjectEdit($"Add project {project.Name}", project, projectViewModel, Solution.Projects.Count,
+            SolutionViewModel!.Projects.Count, add: true);
         return projectViewModel;
     }
 
@@ -343,15 +338,78 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     public void RemoveProject(ProjectViewModel project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        Solution.Projects.Remove(project.Model);
-        SolutionViewModel!.Projects.Remove(project);
-        _projectRuntimes.RemoveAsync(project.Model.Id).Observe(ex => LogProjectActivationFailed(_logger, ex));
-
-        SelectedProject = SolutionViewModel.Projects.FirstOrDefault();
-        if (SelectedProject == null)
+        var (modelIndex, viewIndex) = (Solution.Projects.IndexOf(project.Model), SolutionViewModel!.Projects.IndexOf(project));
+        if (modelIndex < 0 && viewIndex < 0)
         {
-            HasSolution = false;
+            return;
         }
+
+        RecordProjectEdit($"Delete project {project.Name}", project.Model, project, Math.Max(modelIndex, 0), Math.Max(viewIndex, 0), add: false);
+    }
+
+    /// <summary>
+    /// Adds or removes a project as one history step. Undo of an add and redo of a delete remove the project, which a
+    /// connected runtime vetoes (the normal delete asks first and sets every locomotive to speed 0; replay cannot ask),
+    /// so the step stays in the history and a message says why.
+    /// </summary>
+    private void RecordProjectEdit(string description, Project model, ProjectViewModel view, int modelIndex, int viewIndex, bool add)
+    {
+        void Insert() => InsertProject(model, view, modelIndex, viewIndex);
+        void Delete() => DeleteProject(model, view);
+        string? RemovalBlocked() => GetConnectedProjectNames([model.Id]).Count > 0
+            ? $"Disconnect project {model.Name} from its Z21 before Undo or Redo removes it."
+            : null;
+
+        // A failing change rolls back through the scope; both actions tolerate a half-applied state.
+        using (var scope = History.BeginScope(description))
+        {
+            History.Record(description, add ? Delete : Insert, add ? Insert : Delete,
+                blockedReason: isUndo => add == isUndo ? RemovalBlocked() : null);
+            if (add)
+            {
+                Insert();
+            }
+            else
+            {
+                Delete();
+            }
+
+            scope.Complete();
+        }
+
+        if (!IsAutoSaveSuppressed)
+        {
+            SaveSolutionInternalAsync().Observe(ex => LogAutoSaveFailed(_logger, ex));
+        }
+    }
+
+    private void InsertProject(Project model, ProjectViewModel view, int modelIndex, int viewIndex)
+    {
+        if (!Solution.Projects.Contains(model))
+        {
+            Solution.Projects.Insert(Math.Min(modelIndex, Solution.Projects.Count), model);
+            _projectRuntimes.AddAsync(model).Observe(ex => LogProjectActivationFailed(_logger, ex));
+        }
+
+        if (!SolutionViewModel!.Projects.Contains(view))
+        {
+            SolutionViewModel.Projects.Insert(Math.Min(viewIndex, SolutionViewModel.Projects.Count), view);
+        }
+
+        SelectedProject = view;
+        HasSolution = true;
+    }
+
+    private void DeleteProject(Project model, ProjectViewModel view)
+    {
+        if (Solution.Projects.Remove(model))
+        {
+            _projectRuntimes.RemoveAsync(model.Id).Observe(ex => LogProjectActivationFailed(_logger, ex));
+        }
+
+        SolutionViewModel!.Projects.Remove(view);
+        SelectedProject = SolutionViewModel.Projects.FirstOrDefault();
+        HasSolution = SelectedProject is not null;
     }
 
     /// <inheritdoc />
