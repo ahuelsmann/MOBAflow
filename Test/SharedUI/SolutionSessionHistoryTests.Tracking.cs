@@ -131,4 +131,83 @@ internal static partial class SolutionSessionHistoryTests
 
         Assert.That(session.History.UndoCount, Is.Zero);
     }
+
+    [Test]
+    public static void StationReorder_RecordsNoPositionSteps()
+    {
+        var journey = new Journey
+        {
+            Name = "Main",
+            Stations = [new Station { Name = "A" }, new Station { Name = "B" }, new Station { Name = "C" }],
+        };
+        var session = CreateSession(new Solution { Projects = [new Project { Name = "P", Journeys = [journey] }] }, out _, out _);
+        var journeyVm = session.SelectedProject!.Journeys[0];
+
+        journeyVm.MoveStationTo(journeyVm.Stations[2], 0);
+
+        Assert.That(session.History.UndoCount, Is.Zero, "positions are derived from the order, not user edits");
+    }
+
+    [Test]
+    public static void ActionRenumbering_IsNotAStepButPlatformNumberIsStillRecorded()
+    {
+        var platform = new Platform { Name = "Track 1", Number = 1 };
+        var project = new Project
+        {
+            Name = "P",
+            Stations = [new Station { Name = "S", Platforms = [platform] }],
+            Workflows =
+            [
+                new Workflow
+                {
+                    Name = "W",
+                    Actions =
+                    [
+                        new WorkflowAction { Name = "One", Type = ActionType.Announcement },
+                        new WorkflowAction { Name = "Two", Type = ActionType.Announcement },
+                    ],
+                },
+            ],
+        };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var vm = session.SelectedProject!;
+
+        vm.Workflows[0].Actions.RemoveAt(0);
+        Assert.That(session.History.UndoCount, Is.Zero, "renumbering the remaining actions is derived");
+
+        vm.Stations[0].Platforms[0].Number = 2;
+        Assert.That(session.History.UndoCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public static void JourneyRemovedFromProject_RebuiltStationsAreNotTracked()
+    {
+        var journey = new Journey { Name = "Main", Stations = [new Station { Name = "A" }] };
+        var session = CreateSession(new Solution { Projects = [new Project { Name = "P", Journeys = [journey] }] }, out _, out _);
+        var journeyVm = session.SelectedProject!.Journeys[0];
+
+        session.SelectedProject.Journeys.Remove(journeyVm);
+        journeyVm.RefreshStations();
+        journeyVm.Stations[0].Name = "Orphan";
+
+        Assert.That(session.History.UndoCount, Is.Zero);
+    }
+
+    [Test]
+    public static void ProjectAssignedOutsideTheTree_IsReleasedWhenDeselected()
+    {
+        var session = CreateSession(new Solution { Projects = [new Project { Name = "A" }] }, out _, out _);
+        var inTree = session.SelectedProject!;
+        var foreign = new Moba.SharedUI.ViewModel.ProjectViewModel(new Project { Name = "Foreign" }, Moba.Test.Helpers.TestViewModelServices.Default);
+
+        session.SelectedProject = foreign;
+        foreign.Name = "Foreign edited";
+        Assert.That(session.History.UndoCount, Is.EqualTo(1), "a selected project is attached");
+
+        session.SelectedProject = inTree;
+        Assert.That(session.History.UndoCount, Is.EqualTo(1), "deselect itself records nothing");
+        foreign.Z21IpAddress = "10.0.0.9"; // another property: the same one would coalesce
+
+        Assert.That(session.History.UndoCount, Is.EqualTo(1), "a project outside the solution is released on deselect");
+    }
 }

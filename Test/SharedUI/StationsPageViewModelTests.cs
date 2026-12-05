@@ -292,6 +292,7 @@ internal sealed partial class StationsPageViewModelTests : IDisposable
         Assert.That(_page.SelectedProjectStation, Is.SameAs(station));
         Assert.That(_page.SelectedProjectStationPlatform, Is.SameAs(platform));
         _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
+        _io.Invocations.Clear();
         _library.Workflows!.Single().Name = "Shared editor still active";
         _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
     }
