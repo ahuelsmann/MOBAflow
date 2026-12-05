@@ -7,6 +7,7 @@ using Backend.Service.Validation;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Domain;
+using Desktop.Service;
 using Interface;
 using System.Collections.ObjectModel;
 
@@ -27,7 +28,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
     private readonly ILocomotivePassportHtmlRenderer _passportRenderer;
     private readonly IDecoderCvService _decoderCvService;
     private readonly IFilePickerService _filePicker;
-    private readonly IProjectContext _projectContext;
+    private readonly ISolutionSession _session;
     private Project? _project;
     private Locomotive? _locomotive;
 
@@ -37,14 +38,14 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
         ILocomotivePassportHtmlRenderer passportRenderer,
         IDecoderCvService decoderCvService,
         IFilePickerService filePicker,
-        IProjectContext projectContext)
+        ISolutionSession session)
     {
         _conflictDetector = conflictDetector ?? throw new ArgumentNullException(nameof(conflictDetector));
         _libraryService = libraryService ?? throw new ArgumentNullException(nameof(libraryService));
         _passportRenderer = passportRenderer ?? throw new ArgumentNullException(nameof(passportRenderer));
         _decoderCvService = decoderCvService ?? throw new ArgumentNullException(nameof(decoderCvService));
         _filePicker = filePicker ?? throw new ArgumentNullException(nameof(filePicker));
-        _projectContext = projectContext ?? throw new ArgumentNullException(nameof(projectContext));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
     }
 
     public ObservableCollection<AddressFindingViewModel> AddressFindings { get; } = [];
@@ -75,7 +76,6 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
     {
         AddressFindings.Clear();
         DecoderSnapshots.Clear();
-        WhistleRules.Clear();
         SelectedWhistleRule = null;
         Passport = null;
         _project = project;
@@ -94,14 +94,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
         }
         AddressFindingCount = AddressFindings.Count;
 
-        if (project is not null)
-        {
-            foreach (var rule in project.LocomotiveWhistleRules
-                         .Where(rule => locomotive is null || rule.LocomotiveId == locomotive.Id)
-                         .OrderBy(rule => rule.InPort)
-                         .ThenBy(rule => rule.Id))
-                WhistleRules.Add(rule);
-        }
+        RefreshWhistleRules();
 
         if (locomotive is null)
             return;
@@ -113,8 +106,28 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             DecoderSnapshots.Add(snapshot);
     }
 
+    private void RefreshWhistleRules()
+    {
+        WhistleRules.Clear();
+        if (_project is null)
+            return;
+        foreach (var rule in _project.LocomotiveWhistleRules
+                     .Where(rule => _locomotive is null || rule.LocomotiveId == _locomotive.Id)
+                     .OrderBy(rule => rule.InPort)
+                     .ThenBy(rule => rule.Id))
+            WhistleRules.Add(rule);
+    }
+
+    // A replayed step can remove the selected rule or restore rules in another order.
+    private void OnWhistleRulesReplayed()
+    {
+        RefreshWhistleRules();
+        if (SelectedWhistleRule is not null && !WhistleRules.Contains(SelectedWhistleRule))
+            SelectedWhistleRule = null;
+    }
+
     [RelayCommand]
-    private async Task AddWhistleRuleAsync()
+    private void AddWhistleRule()
     {
         if (_project is null || _locomotive is null)
             return;
@@ -127,22 +140,21 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             ActiveDurationMilliseconds = 1000,
             Enabled = false
         };
-        _project.LocomotiveWhistleRules.Add(rule);
-        WhistleRules.Add(rule);
+        SolutionHistoryEdits.Add(_session, $"Add whistle rule {rule.Name} of {_locomotive.Name}", _project,
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed);
         SelectedWhistleRule = rule;
-        await SaveChangesAsync();
         OperationStatus = "Whistle rule added. Configure its feedback input and timing.";
     }
 
     [RelayCommand]
-    private async Task DeleteSelectedWhistleRuleAsync()
+    private void DeleteSelectedWhistleRule()
     {
         if (_project is null || SelectedWhistleRule is null)
             return;
-        _project.LocomotiveWhistleRules.Remove(SelectedWhistleRule);
-        WhistleRules.Remove(SelectedWhistleRule);
+        var rule = SelectedWhistleRule;
+        SolutionHistoryEdits.Remove(_session, $"Delete whistle rule {rule.Name}", _project,
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed);
         SelectedWhistleRule = null;
-        await SaveChangesAsync();
         OperationStatus = "Whistle rule removed.";
     }
 
@@ -217,7 +229,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
     }
 
     private Task SaveChangesAsync()
-        => _projectContext.SaveSolutionInternalAsync();
+        => _session.SaveSolutionInternalAsync();
 
     private static string SafeFileName(string value)
     {

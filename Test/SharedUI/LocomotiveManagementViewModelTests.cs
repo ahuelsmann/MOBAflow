@@ -28,7 +28,7 @@ internal sealed class LocomotiveManagementViewModelTests
         };
         var conflicting = new Locomotive { Name = "Second", DigitalAddress = 5 };
         var project = new Project { Locomotives = [locomotive, conflicting] };
-        var viewModel = TestRollingStockPages.CreateManagement(detector, Mock.Of<IProjectContext>());
+        var viewModel = TestRollingStockPages.CreateManagement(detector, Mock.Of<ISolutionSession>());
 
         viewModel.SetContext(project, locomotive);
 
@@ -47,7 +47,7 @@ internal sealed class LocomotiveManagementViewModelTests
         var detector = new Mock<IDigitalAddressConflictDetector>();
         detector.Setup(candidate => candidate.Detect(It.IsAny<Project>()))
             .Returns(new DigitalAddressConflictReport([], []));
-        var viewModel = TestRollingStockPages.CreateManagement(detector.Object, Mock.Of<IProjectContext>());
+        var viewModel = TestRollingStockPages.CreateManagement(detector.Object, Mock.Of<ISolutionSession>());
 
         viewModel.SetContext(new Project(), new Locomotive());
         viewModel.SetContext(null, null);
@@ -61,7 +61,7 @@ internal sealed class LocomotiveManagementViewModelTests
     }
 
     [Test]
-    public async Task ManagementCommands_PersistDisabledWhistleConfiguration()
+    public void ManagementCommands_PersistDisabledWhistleConfiguration()
     {
         var detector = new Mock<IDigitalAddressConflictDetector>();
         detector.Setup(candidate => candidate.Detect(It.IsAny<Project>()))
@@ -69,12 +69,13 @@ internal sealed class LocomotiveManagementViewModelTests
         var project = new Project();
         var locomotive = new Locomotive();
         project.Locomotives.Add(locomotive);
-        var projectContext = new Mock<IProjectContext>();
+        var projectContext = new Mock<ISolutionSession>();
         projectContext.Setup(candidate => candidate.SaveSolutionInternalAsync()).Returns(Task.CompletedTask);
+        projectContext.SetupGet(candidate => candidate.History).Returns(new global::Moba.SharedUI.Service.SolutionHistoryService());
         var viewModel = TestRollingStockPages.CreateManagement(detector.Object, projectContext.Object);
         viewModel.SetContext(project, locomotive);
 
-        await viewModel.AddWhistleRuleCommand.ExecuteAsync(null);
+        viewModel.AddWhistleRuleCommand.Execute(null);
 
         Assert.Multiple(() =>
         {
@@ -83,7 +84,7 @@ internal sealed class LocomotiveManagementViewModelTests
             Assert.That(viewModel.WhistleRules, Has.Count.EqualTo(1));
         });
 
-        await viewModel.DeleteSelectedWhistleRuleCommand.ExecuteAsync(null);
+        viewModel.DeleteSelectedWhistleRuleCommand.Execute(null);
 
         Assert.Multiple(() =>
         {
@@ -116,7 +117,7 @@ internal sealed class LocomotiveManagementViewModelTests
         var project = new Project { Locomotives = [locomotive] };
         var viewModel = TestRollingStockPages.CreateManagement(
             detector.Object,
-            Mock.Of<IProjectContext>(),
+            Mock.Of<ISolutionSession>(),
             filePicker: picker.Object);
         viewModel.SetContext(project, locomotive);
 
@@ -158,7 +159,7 @@ internal sealed class LocomotiveManagementViewModelTests
         var project = new Project { Locomotives = [locomotive] };
         var viewModel = TestRollingStockPages.CreateManagement(
             detector.Object,
-            Mock.Of<IProjectContext>(),
+            Mock.Of<ISolutionSession>(),
             decoderCvService: cvService,
             filePicker: picker.Object);
         viewModel.SetContext(project, locomotive);
@@ -190,7 +191,7 @@ internal sealed class LocomotiveManagementViewModelTests
         await File.WriteAllTextAsync(path, "{\"name\":\"Invalid\",\"values\":[{\"number\":1,\"value\":7},{\"number\":1,\"value\":8}]}");
         var picker = new Mock<IFilePickerService>();
         picker.Setup(candidate => candidate.BrowseForJsonFileAsync()).ReturnsAsync(path);
-        var projectContext = new Mock<IProjectContext>();
+        var projectContext = new Mock<ISolutionSession>();
         var locomotive = new Locomotive();
         var viewModel = TestRollingStockPages.CreateManagement(
             detector.Object,

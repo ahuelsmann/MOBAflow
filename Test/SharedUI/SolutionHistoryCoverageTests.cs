@@ -26,6 +26,12 @@ internal static class SolutionHistoryCoverageTests
         ["Workflow.Name"] = nameof(SolutionSessionHistoryTests.WorkflowAddedAfterProjectSelection_Edit_IsUndoable),
         ["Platform.Name"] = nameof(SolutionSessionHistoryTests.NestedWrappers_PlatformAndWorkflowAction_Edits_AreUndoable),
         ["WorkflowAction.Name"] = nameof(SolutionSessionHistoryTests.NestedWrappers_PlatformAndWorkflowAction_Edits_AreUndoable),
+
+        // Slice 3A1a: locomotives and whistle rules (add, delete).
+        ["Project.Locomotives"] = nameof(SolutionSessionHistoryTests.LocomotiveAddAndDelete_AreOneStepEachAndRestoreTheSameInstanceAtItsIndex),
+        ["Locomotive.Id"] = nameof(SolutionSessionHistoryTests.LocomotiveAddAndDelete_AreOneStepEachAndRestoreTheSameInstanceAtItsIndex),
+        ["Project.LocomotiveWhistleRules"] = nameof(SolutionSessionHistoryTests.WhistleRuleAddAndDelete_AreOneStepEachAndUndoable),
+        ["LocomotiveWhistleRule.Id"] = nameof(SolutionSessionHistoryTests.WhistleRuleAddAndDelete_AreOneStepEachAndUndoable),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>

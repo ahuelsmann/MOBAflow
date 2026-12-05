@@ -288,20 +288,21 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
             return;
         }
 
+        var project = SelectedProject;
         var locomotive = new Locomotive
         {
-            Name = $"Locomotive {SelectedProject.Model.Locomotives.Count + 1}"
+            Name = $"Locomotive {project.Model.Locomotives.Count + 1}"
         };
-
-        SelectedProject.Model.Locomotives.Add(locomotive);
-
         var locoVm = new LocomotiveViewModel(locomotive);
-        SelectedProject.Locomotives.Add(locoVm);
+
+        // One history step adds model and wrapper and saves once.
+        SolutionHistoryEdits.Add(_session, $"Add locomotive {locomotive.Name}", project.Model,
+            project.Model.Locomotives, project.Locomotives, locomotive, locoVm,
+            SolutionHistoryEdits.RefreshConsists(project, locomotive.Id));
         SelectedLocomotive = locoVm;
         AttachLocomotivePhotoCommand(SelectedLocomotive);
 
         LogLocomotiveAdded(_logger, locomotive.Name);
-        SaveChanges("Save rolling stock");
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteLocomotive))]
@@ -326,11 +327,11 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         var locomotiveName = selectedLoco.Name;
         var locoModel = selectedLoco.Model;
 
-        // Remove from ViewModel collection first (may trigger selection change)
-        selectedProject.Locomotives.Remove(selectedLoco);
-
-        // Remove from Domain model
-        selectedProject.Model.Locomotives.Remove(locoModel);
+        // One history step removes wrapper and model and saves once. Trains keep their reference by Id, so undo
+        // restores the consist rows together with the locomotive.
+        SolutionHistoryEdits.Remove(_session, $"Delete locomotive {locomotiveName}", selectedProject.Model,
+            selectedProject.Model.Locomotives, selectedProject.Locomotives, locoModel, selectedLoco,
+            SolutionHistoryEdits.RefreshConsists(selectedProject, locoModel.Id));
 
         // Clear selection only if it's still the same object
         if (ReferenceEquals(SelectedLocomotive, selectedLoco))
@@ -339,7 +340,6 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         }
 
         LogLocomotiveDeleted(_logger, locomotiveName);
-        SaveChanges("Save rolling stock");
     }
 
     /// <summary>

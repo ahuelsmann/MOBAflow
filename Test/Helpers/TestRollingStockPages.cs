@@ -43,11 +43,11 @@ internal sealed partial class TestRollingStockPages : IDisposable
     /// </summary>
     internal static LocomotiveManagementViewModel CreateManagement(
         IDigitalAddressConflictDetector detector,
-        IProjectContext projectContext,
+        ISolutionSession session,
         IDecoderCvService? decoderCvService = null,
         IFilePickerService? filePicker = null) =>
         new(detector, new LocomotiveLibraryService(), new LocomotivePassportHtmlRenderer(),
-            decoderCvService ?? new DecoderCvService(), filePicker ?? new NullFilePickerService(), projectContext);
+            decoderCvService ?? new DecoderCvService(), filePicker ?? new NullFilePickerService(), session);
 
     private RuntimeLocomotiveControl CreateControl()
     {

@@ -34,6 +34,7 @@ internal sealed partial class TrainsPageViewModelTests : IDisposable
             Trains = [new Train { Name = "Regional" }, new Train { Name = "Freight" }]
         }, TestViewModelServices.Default));
         _session.Setup(value => value.SaveSolutionInternalAsync()).Returns(Task.CompletedTask);
+        _session.SetupGet(value => value.History).Returns(new global::Moba.SharedUI.Service.SolutionHistoryService());
         _runtime = new Mock<IConnectionRuntime>();
         _runtime.Setup(value => value.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

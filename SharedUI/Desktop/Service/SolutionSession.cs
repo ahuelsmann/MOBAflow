@@ -549,6 +549,13 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             update.Observe(ex => LogRuntimeUpdateFailed(_logger, ex));
         }
 
+        // Collection steps (rolling stock, trains) name their project directly.
+        var refreshed = e.Owners.OfType<RuntimeOwner>().Select(static o => o.Project.Model).ToHashSet();
+        foreach (var project in e.Owners.OfType<Project>().Where(project => !refreshed.Contains(project)).Distinct())
+        {
+            _projectRuntimes.UpdateAsync(project).Observe(ex => LogRuntimeUpdateFailed(_logger, ex));
+        }
+
         ModelChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
         SaveSolutionInternalAsync().Observe(ex => LogAutoSaveFailed(_logger, ex));
     }

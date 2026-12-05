@@ -2855,7 +2855,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "SharedUI/Desktop/ViewModel/LocomotiveManagementViewModel.cs",
-      "count": 9
+      "count": 7
     },
     {
       "project": "SharedUI",
@@ -6320,7 +6320,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "Test/SharedUI/LocomotiveManagementViewModelTests.cs",
-      "count": 8
+      "count": 6
     },
     {
       "project": "Test",
