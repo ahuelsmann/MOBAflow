@@ -5,7 +5,6 @@ import { App } from '../../App';
 import navigation from '../../examples/navigation.json';
 
 const load = async () => {};
-const disabledHint = 'Available in the MOBAflow desktop app (not included in this web demo)';
 
 beforeEach(() => localStorage.clear());
 
@@ -30,20 +29,18 @@ describe('shell navigation', () => {
     });
   });
 
-  it('opens desktop-only entries as an explanation page and keeps every entry clickable', async () => {
+  it('opens every entry as its own example page, none as an explanation page', async () => {
     render(<App load={load} />);
-    const overview = await screen.findByRole('button', { name: 'Settings' });
-    expect(overview).not.toHaveAttribute('aria-disabled');
-    expect(overview).toHaveAccessibleDescription(disabledHint);
-    expect(overview).toHaveAttribute('title', 'Settings\n' + disabledHint);
-    fireEvent.click(overview);
-    expect(overview).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
-    expect(within(screen.getByRole('main')).getByText(disabledHint)).toBeVisible();
-    const pane = screen.getByRole('navigation');
-    for (const row of within(pane).getAllByRole('button')) {
+    const pane = await screen.findByRole('navigation');
+    for (const entry of navigation.entries) {
+      const row = within(pane).getByRole('button', { name: new RegExp(`^${entry.title}`) });
       expect(row).not.toHaveAttribute('aria-disabled');
       expect(row).not.toHaveAttribute('tabindex', '-1');
+      expect(row).toHaveAttribute('title', entry.title);
+      fireEvent.click(row);
+      expect(row).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByRole('heading', { level: 1, name: entry.title })).toBeInTheDocument();
+      expect(within(screen.getByRole('main')).queryByText(/not included in this web demo/)).toBeNull();
     }
     fireEvent.click(screen.getByRole('button', { name: 'Train Control' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Train Control' })).toBeVisible();

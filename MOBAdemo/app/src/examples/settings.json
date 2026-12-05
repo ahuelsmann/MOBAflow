@@ -1,0 +1,343 @@
+{
+  "sortOptions": [
+    "Recently changed",
+    "Most used",
+    "Alphabetical"
+  ],
+  "sections": [
+    {
+      "id": "z21",
+      "title": "Z21 Connection",
+      "description": "Each project controls its own Z21. Assign it on the Solution page with the Z21 Finder.",
+      "fields": [
+        {
+          "label": "Auto-Connect Retry Interval (seconds)",
+          "kind": "number",
+          "min": 5,
+          "max": 60,
+          "value": 10,
+          "description": "How often to attempt reconnection if Z21 is unreachable (5-60 seconds)"
+        },
+        {
+          "label": "System State Polling Interval (seconds)",
+          "kind": "number",
+          "min": 0,
+          "max": 30,
+          "value": 5,
+          "description": "How often to request current, voltage, temperature updates (0 = disabled, 1-30 seconds)"
+        }
+      ],
+      "commands": []
+    },
+    {
+      "id": "esp32",
+      "title": "ESP32 Display",
+      "fields": [
+        {
+          "label": "Display IP Address",
+          "kind": "text",
+          "value": "",
+          "placeholder": "IPv4 or IPv6 address",
+          "description": "Leave empty until a display is configured. Credentials are not stored here."
+        },
+        {
+          "label": "Display UDP Port",
+          "kind": "number",
+          "min": 1,
+          "max": 65535,
+          "value": 4210,
+          "description": "Protocol v1.0 uses port 4210 by default."
+        }
+      ],
+      "commands": []
+    },
+    {
+      "id": "speech",
+      "title": "Speech Synthesis",
+      "fields": [
+        {
+          "label": "Speech Provider",
+          "kind": "select",
+          "value": "Piper (offline)",
+          "options": [
+            "Windows Speech",
+            "Piper (offline)",
+            "Azure AI Speech"
+          ]
+        },
+        {
+          "label": "Fallback Provider",
+          "kind": "select",
+          "value": "Windows Speech",
+          "options": [
+            "None",
+            "Windows Speech",
+            "Piper (offline)"
+          ],
+          "description": "A local provider that speaks when the selected provider is unavailable"
+        },
+        {
+          "label": "Azure Region",
+          "kind": "text",
+          "value": "",
+          "placeholder": "For example germanywestcentral"
+        },
+        {
+          "label": "Default Voice",
+          "kind": "text",
+          "value": "",
+          "placeholder": "For example de-DE-KatjaNeural"
+        },
+        {
+          "label": "Windows Voice",
+          "kind": "text",
+          "value": "",
+          "placeholder": "Leave empty to use the installed default voice"
+        },
+        {
+          "label": "Piper Executable",
+          "kind": "text",
+          "value": "",
+          "placeholder": "Path to piper.exe",
+          "description": "Local Piper CLI executable, for example C:\\Tools\\piper\\piper.exe"
+        },
+        {
+          "label": "Piper Model",
+          "kind": "text",
+          "value": "",
+          "placeholder": "Path to a .onnx voice model",
+          "description": "Piper voice model file, for example de_DE-thorsten-medium.onnx"
+        },
+        {
+          "label": "Speech Rate",
+          "kind": "number",
+          "min": -10,
+          "max": 10,
+          "value": 0
+        },
+        {
+          "label": "Speech Volume",
+          "kind": "number",
+          "min": 0,
+          "max": 100,
+          "value": 80
+        },
+        {
+          "label": "Cache Size Limit (MB)",
+          "kind": "number",
+          "min": 1,
+          "max": 2048,
+          "value": 100
+        },
+        {
+          "label": "Test Message",
+          "kind": "text",
+          "value": "Train 7 arrives at platform 2.",
+          "placeholder": "Enter text to test speech synthesis",
+          "description": "Custom text that will be spoken when you click 'Test Speech'"
+        }
+      ],
+      "commands": [
+        "Save Key",
+        "Clear Key",
+        "Browse...",
+        "Refresh",
+        "Clear Cache",
+        "Test Speech"
+      ],
+      "note": "API keys are only entered in the MOBAflow desktop app; this demo never asks for or stores a key."
+    },
+    {
+      "id": "rest",
+      "title": "REST API",
+      "fields": [
+        {
+          "label": "Auto-start REST API with MOBAflow",
+          "kind": "toggle",
+          "value": true,
+          "description": "Starts the MOBApi server so MOBAsmart can connect automatically on the LAN"
+        },
+        {
+          "label": "Port",
+          "kind": "number",
+          "min": 1,
+          "max": 65535,
+          "value": 5100,
+          "description": "MOBApi listen port. MOBAsmart discovers this port on the LAN."
+        },
+        {
+          "label": "Photo storage folder",
+          "kind": "text",
+          "value": "",
+          "placeholder": "Default: My Documents\\MOBAflow\\Photos",
+          "description": "Leave empty for default. Use a folder on OneDrive to sync photos across devices."
+        }
+      ],
+      "commands": [
+        "Browse"
+      ]
+    },
+    {
+      "id": "behavior",
+      "title": "Application Behavior",
+      "fields": [
+        {
+          "label": "Auto-load last solution",
+          "kind": "toggle",
+          "value": true,
+          "description": "Automatically load the last opened solution on startup"
+        }
+      ],
+      "commands": []
+    },
+    {
+      "id": "layout",
+      "title": "Layout",
+      "description": "Reset saved splitter positions, panel widths, and Settings page section ordering back to their defaults. Open pages may need to be revisited to pick up the default layout.",
+      "fields": [],
+      "commands": [
+        "Reset saved layouts"
+      ]
+    },
+    {
+      "id": "feedback",
+      "title": "Feedback Points",
+      "fields": [
+        {
+          "label": "Number of Feedback Points",
+          "kind": "number",
+          "min": 1,
+          "max": 512,
+          "value": 12,
+          "description": "How many feedback points (InPorts) are in your track layout? Example: 3 shows InPorts 1, 2, 3 on the Monitor."
+        }
+      ],
+      "commands": []
+    },
+    {
+      "id": "health",
+      "title": "Health Check",
+      "fields": [
+        {
+          "label": "Enable Z21 connection health checks",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Health Check Interval (seconds)",
+          "kind": "number",
+          "min": 1,
+          "max": 300,
+          "value": 10,
+          "description": "How often to check Z21 connection status"
+        }
+      ],
+      "commands": []
+    },
+    {
+      "id": "features",
+      "title": "Feature Toggles",
+      "description": "Control which features are available in the application. Changes apply immediately.",
+      "fields": [
+        {
+          "label": "Overview",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Train Control",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Journeys",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Timetable",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Workflows",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Event Manager",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Journey Map",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Solution",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Stations",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Locomotives",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Passenger Wagons",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Goods Wagons",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Trains",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Track Plan",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Signal Box",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "ESP32 Display",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Matrix Images",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Monitor",
+          "kind": "toggle",
+          "value": true
+        },
+        {
+          "label": "Recorder",
+          "kind": "toggle",
+          "value": true
+        }
+      ],
+      "commands": [
+        "Reset to Defaults"
+      ]
+    }
+  ]
+}

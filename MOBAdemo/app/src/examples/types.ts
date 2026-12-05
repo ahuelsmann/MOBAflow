@@ -332,3 +332,57 @@ export interface ToolsFile {
   display: { endpoint: string; negotiation: { label: string; value: string }[]; health: string };
   matrix: { size: number; colors: string[] };
 }
+
+export interface SettingsField {
+  label: string;
+  kind: 'text' | 'number' | 'toggle' | 'select';
+  value: string | number | boolean;
+  options?: string[];
+  min?: number;
+  max?: number;
+  placeholder?: string;
+  description?: string;
+}
+
+export interface SettingsSection {
+  id: string;
+  title: string;
+  description?: string;
+  note?: string;
+  fields: SettingsField[];
+  /** Plain commands that only show the desktop hint, except "Reset to Defaults" which resets the section's toggles. */
+  commands: string[];
+}
+
+export interface SettingsFile {
+  sortOptions: string[];
+  sections: SettingsSection[];
+}
+
+export interface InfoCard {
+  title: string;
+  paragraphs?: string[];
+  bullets?: string[];
+  items?: { title: string; text: string }[];
+}
+
+export interface InfoFile {
+  title: string;
+  subtitle: string;
+  version: string;
+  cards: InfoCard[];
+  resources: { title: string; note: string; items: { label: string; address: string }[] };
+  footer: string;
+}
+
+export interface HelpTopic {
+  id: string;
+  title: string;
+  paragraphs: string[];
+}
+
+export interface HelpFile {
+  treeTitle: string;
+  contentTitle: string;
+  categories: { title: string; topics: HelpTopic[] }[];
+}

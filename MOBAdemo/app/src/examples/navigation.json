@@ -238,7 +238,7 @@
       "pathIconData": null,
       "featureToggleKey": null,
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "info",
@@ -250,7 +250,7 @@
       "pathIconData": null,
       "featureToggleKey": null,
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "settings",
@@ -262,7 +262,7 @@
       "pathIconData": null,
       "featureToggleKey": null,
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     }
   ]
 }

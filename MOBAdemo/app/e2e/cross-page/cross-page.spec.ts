@@ -8,7 +8,7 @@ const REPEAT_VISIT_BUDGET_BYTES = 100_000;
 
 const DEMO_PAGES = ['Train Control', 'Workflows', 'Track Plan', 'Signal Box'] as const;
 /** Example pages that replaced desktop-only entries (FR-080); every slice appends its pages. */
-const EXAMPLE_PAGES = ['Journeys', 'Locomotives', 'Overview', 'Solution', 'Stations', 'Passenger Wagons', 'Goods Wagons', 'Trains', 'Timetable', 'Event Manager', 'Journey Map', 'Monitor', 'Recorder', 'ESP32 Display', 'Matrix Images'] as const;
+const EXAMPLE_PAGES = ['Journeys', 'Locomotives', 'Overview', 'Solution', 'Stations', 'Passenger Wagons', 'Goods Wagons', 'Trains', 'Timetable', 'Event Manager', 'Journey Map', 'Monitor', 'Recorder', 'ESP32 Display', 'Matrix Images', 'Help', 'Info', 'Settings'] as const;
 
 async function openDemoPage(page: Page, title: string): Promise<void> {
   const nav = page.getByRole('navigation', { name: 'MOBAflow pages' });

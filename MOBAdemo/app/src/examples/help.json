@@ -1,0 +1,81 @@
+{
+  "treeTitle": "MOBAflow Wiki",
+  "contentTitle": "Documentation",
+  "categories": [
+    {
+      "title": "Getting started",
+      "topics": [
+        {
+          "id": "welcome",
+          "title": "Welcome",
+          "paragraphs": [
+            "MOBAflow controls a model railroad through a Roco Z21 and reacts to feedback from the track.",
+            "This is an example of the built-in wiki. The desktop app shows the full user guide here; the web demo keeps a short example text per topic."
+          ]
+        },
+        {
+          "id": "quick-start",
+          "title": "Quick start",
+          "paragraphs": [
+            "Open or create a solution, assign a Z21 to the project and connect.",
+            "Add locomotives, stations and journeys, then drive from Train Control."
+          ]
+        },
+        {
+          "id": "installation",
+          "title": "Installation",
+          "paragraphs": [
+            "MOBAflow Desktop runs on Windows 11. MOBAsmart runs on Android and connects over the home network."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Operating",
+      "topics": [
+        {
+          "id": "train-control",
+          "title": "Train Control",
+          "paragraphs": [
+            "Select a locomotive, set direction and speed, and switch functions F0 to F31.",
+            "The track power button and the emergency stop act on the whole layout, so use them with care."
+          ]
+        },
+        {
+          "id": "journeys",
+          "title": "Journeys and workflows",
+          "paragraphs": [
+            "A journey lists stations. Each station can run a workflow when the train arrives on a feedback point (InPort).",
+            "Workflows are chains of actions such as announcements, signal changes and waits."
+          ]
+        },
+        {
+          "id": "signal-box",
+          "title": "Track plan and signal box",
+          "paragraphs": [
+            "The Track Plan edits the layout topology. The Signal Box shows turnouts and signals and lets you switch them directly."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Reference",
+      "topics": [
+        {
+          "id": "speech",
+          "title": "Announcements",
+          "paragraphs": [
+            "Announcements use Windows Speech, offline Piper voices or Azure AI Speech. Set the provider and fallback on the Settings page."
+          ]
+        },
+        {
+          "id": "safety",
+          "title": "Safety",
+          "paragraphs": [
+            "MOBAflow does not prevent collisions. The operator stays responsible for safe operation of real hardware."
+          ]
+        }
+      ]
+    }
+  ]
+}
