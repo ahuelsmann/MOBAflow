@@ -143,5 +143,214 @@
         ]
       }
     ]
+  },
+  "stations": {
+    "pageTitle": "Stations",
+    "title": "Stations",
+    "noun": "station",
+    "searchLabel": "Search stations",
+    "commands": [],
+    "library": {
+      "title": "Workflow Library",
+      "entries": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"],
+      "targetList": 1
+    },
+    "items": [
+      {
+        "id": "station-main",
+        "name": "Main Station",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example terminus with three platforms"},
+          {"label": "Announcements enabled", "kind": "toggle", "value": true}
+        ],
+        "lists": [
+          {
+            "title": "Platforms",
+            "entries": ["Platform 1", "Platform 2", "Platform 3"]
+          },
+          {
+            "title": "Assigned workflows",
+            "entries": ["Arrival Main Station", "Departure Main Station"]
+          }
+        ]
+      },
+      {
+        "id": "station-halt",
+        "name": "Village Halt",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example small halt"},
+          {"label": "Announcements enabled", "kind": "toggle", "value": false}
+        ],
+        "lists": [
+          {
+            "title": "Platforms",
+            "entries": ["Platform 1"]
+          },
+          {
+            "title": "Assigned workflows",
+            "entries": []
+          }
+        ]
+      }
+    ]
+  },
+  "passengerWagons": {
+    "pageTitle": "Passenger Wagons",
+    "title": "Passenger Wagons",
+    "noun": "passenger wagon",
+    "searchLabel": "Search passenger wagons",
+    "commands": [],
+    "library": null,
+    "items": [
+      {
+        "id": "pw-ic-1",
+        "name": "Intercity 1st class",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example first class coach"},
+          {"label": "Address", "kind": "number", "value": 0},
+          {"label": "Length (mm)", "kind": "number", "value": 282},
+          {
+            "label": "Class",
+            "kind": "select",
+            "value": "1st",
+            "options": ["1st", "2nd", "Dining"]
+          }
+        ],
+        "lists": []
+      },
+      {
+        "id": "pw-ic-2",
+        "name": "Intercity 2nd class",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example second class coach"},
+          {"label": "Address", "kind": "number", "value": 0},
+          {"label": "Length (mm)", "kind": "number", "value": 282},
+          {
+            "label": "Class",
+            "kind": "select",
+            "value": "2nd",
+            "options": ["1st", "2nd", "Dining"]
+          }
+        ],
+        "lists": []
+      },
+      {
+        "id": "pw-dining",
+        "name": "Dining car",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example restaurant car"},
+          {"label": "Address", "kind": "number", "value": 0},
+          {"label": "Length (mm)", "kind": "number", "value": 282},
+          {
+            "label": "Class",
+            "kind": "select",
+            "value": "Dining",
+            "options": ["1st", "2nd", "Dining"]
+          }
+        ],
+        "lists": []
+      }
+    ]
+  },
+  "goodsWagons": {
+    "pageTitle": "Goods Wagons",
+    "title": "Goods Wagons",
+    "noun": "goods wagon",
+    "searchLabel": "Search goods wagons",
+    "commands": [],
+    "library": null,
+    "items": [
+      {
+        "id": "gw-box",
+        "name": "Box car",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example covered goods wagon"},
+          {"label": "Length (mm)", "kind": "number", "value": 170},
+          {"label": "Load capacity (t)", "kind": "number", "value": 25}
+        ],
+        "lists": []
+      },
+      {
+        "id": "gw-tank",
+        "name": "Tank wagon",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example tank wagon"},
+          {"label": "Length (mm)", "kind": "number", "value": 150},
+          {"label": "Load capacity (t)", "kind": "number", "value": 40}
+        ],
+        "lists": []
+      },
+      {
+        "id": "gw-flat",
+        "name": "Flat wagon",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example flat wagon"},
+          {"label": "Length (mm)", "kind": "number", "value": 190},
+          {"label": "Load capacity (t)", "kind": "number", "value": 30}
+        ],
+        "lists": []
+      }
+    ]
+  },
+  "trains": {
+    "pageTitle": "Trains",
+    "title": "Trains",
+    "noun": "train",
+    "searchLabel": "Search trains",
+    "commands": ["Train card"],
+    "library": {
+      "title": "Locomotive Library",
+      "entries": ["BR 211", "BR 103", "V 200"]
+    },
+    "moreLibraries": [
+      {
+        "title": "Passenger Wagon Library",
+        "entries": ["Intercity 1st class", "Intercity 2nd class", "Dining car"]
+      },
+      {
+        "title": "Goods Wagon Library",
+        "entries": ["Box car", "Tank wagon", "Flat wagon"]
+      }
+    ],
+    "items": [
+      {
+        "id": "train-ic",
+        "name": "Intercity Example",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example long-distance train"},
+          {
+            "label": "Direction",
+            "kind": "select",
+            "value": "Forward",
+            "options": ["Forward", "Reverse"]
+          }
+        ],
+        "lists": [
+          {
+            "title": "Vehicles",
+            "entries": ["BR 103", "Intercity 1st class", "Intercity 2nd class", "Dining car"]
+          }
+        ]
+      },
+      {
+        "id": "train-freight",
+        "name": "Freight Example",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example goods train"},
+          {
+            "label": "Direction",
+            "kind": "select",
+            "value": "Forward",
+            "options": ["Forward", "Reverse"]
+          }
+        ],
+        "lists": [
+          {
+            "title": "Vehicles",
+            "entries": ["V 200", "Box car", "Tank wagon"]
+          }
+        ]
+      }
+    ]
   }
 }

@@ -14,6 +14,10 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
     ['Journeys', 'ICE 1 Nord-Süd', 'Regional Ring'],
     ['Locomotives', 'BR 211', 'BR 103'],
     ['Solution', 'MOBAflow demo layout', 'Shunting yard'],
+    ['Stations', 'Main Station', 'Village Halt'],
+    ['Passenger Wagons', 'Intercity 1st class', 'Intercity 2nd class'],
+    ['Goods Wagons', 'Box car', 'Tank wagon'],
+    ['Trains', 'Intercity Example', 'Freight Example'],
   ] as const).entries()) {
     test(`${title}: clickable preview with hint, selection, search, add and delete`, async ({ browser }) => {
       const context = await browser.newContext({
@@ -28,7 +32,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
         const main = await openPage(page, title);
 
         await expect(main.getByText(/Browser-only demo/)).toBeVisible();
-        const list = main.getByRole('list', { name: { Journeys: 'Journeys library', Locomotives: 'Locomotives library', Solution: 'Projects library' }[title] });
+        const list = main.getByRole('list', { name: { Journeys: 'Journeys library', Locomotives: 'Locomotives library', Solution: 'Projects library', Stations: 'Stations library', 'Passenger Wagons': 'Passenger Wagons library', 'Goods Wagons': 'Goods Wagons library', Trains: 'Trains library' }[title] });
         await expect(list.getByRole('button', { name: first })).toHaveAttribute('aria-pressed', 'true');
         await list.getByRole('button', { name: second }).click();
         await expect(list.getByRole('button', { name: second })).toHaveAttribute('aria-pressed', 'true');
@@ -37,7 +41,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
         await expect(list.getByRole('button')).toHaveCount(1);
         await main.getByRole('searchbox').fill('');
 
-        const noun = { Journeys: 'journey', Locomotives: 'locomotive', Solution: 'project' }[title];
+        const noun = { Journeys: 'journey', Locomotives: 'locomotive', Solution: 'project', Stations: 'station', 'Passenger Wagons': 'passenger wagon', 'Goods Wagons': 'goods wagon', Trains: 'train' }[title];
         await main.getByRole('button', { name: `Add ${noun}` }).click();
         await expect(list.getByRole('button', { name: `New ${noun} 1` })).toHaveAttribute('aria-pressed', 'true');
         await main.getByRole('button', { name: `Delete ${noun}` }).click();

@@ -15,3 +15,19 @@ export function LocomotivesPage() {
 export function SolutionPage() {
   return <CollectionPage data={collections.solution} />;
 }
+
+export function StationsPage() {
+  return <CollectionPage data={collections.stations} />;
+}
+
+export function PassengerWagonsPage() {
+  return <CollectionPage data={collections.passengerWagons} />;
+}
+
+export function GoodsWagonsPage() {
+  return <CollectionPage data={collections.goodsWagons} />;
+}
+
+export function TrainsPage() {
+  return <CollectionPage data={collections.trains} />;
+}

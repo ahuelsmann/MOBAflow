@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import collections from '../../examples/collections.json';
 import { App } from '../../App';
 import { browserOnlyHint } from './CollectionPage';
-import { JourneysPage, LocomotivesPage } from './CollectionPages';
+import {
+  GoodsWagonsPage, JourneysPage, LocomotivesPage, PassengerWagonsPage, StationsPage, TrainsPage,
+} from './CollectionPages';
 
 describe('CollectionPage (FR-080, FR-081, FR-083)', () => {
   it('shows the heading, the browser-only hint and the example list with the first item selected', () => {
@@ -81,5 +83,42 @@ describe('CollectionPage (FR-080, FR-081, FR-083)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Journeys' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Journeys' })).toBeInTheDocument();
     expect(within(screen.getByRole('main')).queryByText(/not included in this web demo/)).toBeNull();
+  });
+});
+
+describe('Stations, wagons and trains pages (FR-080)', () => {
+  it('adds a workflow from the library to the assigned workflows, not to the platforms', () => {
+    render(<StationsPage />);
+    const platforms = screen.getByRole('list', { name: 'Platforms of Main Station' });
+    const workflows = screen.getByRole('list', { name: 'Assigned workflows of Main Station' });
+    expect(within(workflows).getAllByRole('listitem')).toHaveLength(2);
+    fireEvent.click(within(screen.getByRole('list', { name: 'Workflow Library' })).getByRole('button', { name: 'Shunting Announcement' }));
+    expect(within(workflows).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(platforms).getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it.each([
+    [PassengerWagonsPage, 'Passenger Wagons', 'Intercity 1st class', 'passenger wagon'],
+    [GoodsWagonsPage, 'Goods Wagons', 'Box car', 'goods wagon'],
+  ])('%# lists wagons with properties and add and delete', (Page, title, first, noun) => {
+    render(<Page />);
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: first })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Length (mm)')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: `Add ${noun}` }));
+    expect(screen.getByRole('button', { name: `New ${noun} 1` })).toBeVisible();
+  });
+
+  it('shows three libraries and adds vehicles to the consist of the selected train', () => {
+    render(<TrainsPage />);
+    const consist = screen.getByRole('list', { name: 'Vehicles of Intercity Example' });
+    expect(within(consist).getAllByRole('listitem')).toHaveLength(4);
+    for (const name of ['Locomotive Library', 'Passenger Wagon Library', 'Goods Wagon Library']) {
+      expect(screen.getByRole('list', { name })).toBeVisible();
+    }
+    fireEvent.click(within(screen.getByRole('list', { name: 'Goods Wagon Library' })).getByRole('button', { name: 'Tank wagon' }));
+    expect(within(consist).getAllByRole('listitem')).toHaveLength(5);
+    expect(screen.getByLabelText('Direction')).toHaveValue('Forward');
+    expect(screen.getByRole('button', { name: 'Train card' })).toHaveAccessibleDescription('Available in the MOBAflow desktop app');
   });
 });

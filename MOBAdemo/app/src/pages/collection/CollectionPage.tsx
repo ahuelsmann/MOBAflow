@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
-import type { CollectionData, CollectionField, CollectionItem } from '../../examples/types';
+import type { CollectionData, CollectionField, CollectionItem, CollectionList } from '../../examples/types';
 import { InertButton } from '../../shell/inert/InertButton';
 import './collection.css';
 
@@ -68,6 +68,7 @@ export function CollectionPage({ data }: Readonly<{ data: CollectionData }>) {
   const query = search.trim().toLowerCase();
   const visible = query ? items.filter((item) => item.name.toLowerCase().includes(query)) : items;
   const selected = items.find((item) => item.id === selectedId);
+  const libraries = [data.library, ...(data.moreLibraries ?? [])].filter((library): library is CollectionList => library !== null);
 
   function update(change: (item: CollectionItem) => CollectionItem) {
     setItems((current) => current.map((item) => (item.id === selectedId ? change(item) : item)));
@@ -88,10 +89,11 @@ export function CollectionPage({ data }: Readonly<{ data: CollectionData }>) {
     setSelectedId(rest[Math.min(index, rest.length - 1)]?.id ?? '');
   }
 
-  function addFromLibrary(entry: string) {
+  function addFromLibrary(library: CollectionList, entry: string) {
+    const target = library.targetList ?? 0;
     update((item) => ({
       ...item,
-      lists: item.lists.map((list, index) => (index === 0 ? { ...list, entries: [...list.entries, entry] } : list)),
+      lists: item.lists.map((list, index) => (index === target ? { ...list, entries: [...list.entries, entry] } : list)),
     }));
   }
 
@@ -149,8 +151,8 @@ export function CollectionPage({ data }: Readonly<{ data: CollectionData }>) {
           )}
         </section>
 
-        {(data.library || (selected && selected.lists.length > 0)) && (
-          <section className="collection-pane moba-col moba-col--helper" aria-label={selected?.lists[0]?.title ?? data.library?.title}>
+        {(libraries.length > 0 || (selected && selected.lists.length > 0)) && (
+          <section className="collection-pane moba-col moba-col--helper" aria-label={selected?.lists[0]?.title ?? libraries[0]?.title}>
             {selected?.lists.map((list) => (
               <div key={list.title} className="collection-subpane">
                 <div className="collection-pane-header">
@@ -164,16 +166,16 @@ export function CollectionPage({ data }: Readonly<{ data: CollectionData }>) {
                 {list.entries.length === 0 && <p className="collection-empty">No entries yet.</p>}
               </div>
             ))}
-            {data.library && selected && (
-              <div className="collection-subpane">
-                <h2 className="moba-col-title">{data.library.title}</h2>
-                <ul className="collection-list" aria-label={data.library.title}>
-                  {data.library.entries.map((entry) => (
-                    <li key={entry}><button type="button" className="collection-list-item" onClick={() => addFromLibrary(entry)}>{entry}</button></li>
+            {selected && libraries.map((library) => (
+              <div key={library.title} className="collection-subpane">
+                <h2 className="moba-col-title">{library.title}</h2>
+                <ul className="collection-list" aria-label={library.title}>
+                  {library.entries.map((entry) => (
+                    <li key={entry}><button type="button" className="collection-list-item" onClick={() => addFromLibrary(library, entry)}>{entry}</button></li>
                   ))}
                 </ul>
               </div>
-            )}
+            ))}
           </section>
         )}
       </div>

@@ -106,7 +106,7 @@
       "pathIconData": null,
       "featureToggleKey": "Stations",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "locomotives",
@@ -130,7 +130,7 @@
       "pathIconData": null,
       "featureToggleKey": "PassengerWagons",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "goodswagons",
@@ -142,7 +142,7 @@
       "pathIconData": null,
       "featureToggleKey": "GoodsWagons",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "trains",
@@ -154,7 +154,7 @@
       "pathIconData": null,
       "featureToggleKey": "Trains",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "trackplaneditor",

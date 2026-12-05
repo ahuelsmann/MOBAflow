@@ -197,6 +197,8 @@ export interface CollectionField {
 export interface CollectionList {
   title: string;
   entries: string[];
+  /** For a library: index of the item list that receives a clicked entry (default 0). */
+  targetList?: number;
 }
 
 export interface CollectionItem {
@@ -217,6 +219,8 @@ export interface CollectionData {
   commands: string[];
   /** Optional catalogue whose entries are added to the first list of the selected item. */
   library: CollectionList | null;
+  /** Further catalogues next to `library`. */
+  moreLibraries?: CollectionList[];
   items: CollectionItem[];
 }
 
@@ -224,6 +228,10 @@ export interface CollectionsFile {
   journeys: CollectionData;
   locomotives: CollectionData;
   solution: CollectionData;
+  stations: CollectionData;
+  passengerWagons: CollectionData;
+  goodsWagons: CollectionData;
+  trains: CollectionData;
 }
 
 export interface OverviewRow {

@@ -16,7 +16,10 @@ describe('navigation.json shape (the drift test in Test/MOBAdemo/Navigation comp
         .filter((entry) => entry.demoPage)
         .map((entry) => entry.key)
         .sort(),
-    ).toEqual(['journeys', 'locomotives', 'overview', 'signalbox', 'solution', 'trackplaneditor', 'traincontrol', 'workflows']);
+    ).toEqual([
+        'goodswagons', 'journeys', 'locomotives', 'overview', 'passengerwagons', 'signalbox', 'solution', 'stations',
+        'trackplaneditor', 'traincontrol', 'trains', 'workflows',
+      ]);
   });
 
   it('has bold entries only for Train Control and Journeys', () => {

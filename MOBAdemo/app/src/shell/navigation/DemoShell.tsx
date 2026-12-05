@@ -1,7 +1,9 @@
 import { useId, useState } from 'react';
 import navigation from '../../examples/navigation.json';
 import type { NavigationEntry } from '../../examples/types';
-import { JourneysPage, LocomotivesPage, SolutionPage } from '../../pages/collection/CollectionPages';
+import {
+  GoodsWagonsPage, JourneysPage, LocomotivesPage, PassengerWagonsPage, SolutionPage, StationsPage, TrainsPage,
+} from '../../pages/collection/CollectionPages';
 import { OverviewPage } from '../../pages/overview/OverviewPage';
 import { SignalBoxPage } from '../../pages/signal-box/SignalBoxPage';
 import { TrackPlanPage } from '../../pages/track-plan/TrackPlanPage';
@@ -57,6 +59,18 @@ function renderPageContent(page: string, entry: NavigationEntry | undefined) {
   }
   if (page === 'solution') {
     return <SolutionPage />;
+  }
+  if (page === 'stations') {
+    return <StationsPage />;
+  }
+  if (page === 'passengerwagons') {
+    return <PassengerWagonsPage />;
+  }
+  if (page === 'goodswagons') {
+    return <GoodsWagonsPage />;
+  }
+  if (page === 'trains') {
+    return <TrainsPage />;
   }
   return <DesktopOnlyPage title={entry?.title ?? 'MOBAdemo'} />;
 }

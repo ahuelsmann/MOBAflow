@@ -10,7 +10,7 @@ using Moba.Test.MOBAdemo.Build;
 [TestFixture]
 internal sealed class NavigationDriftTests
 {
-    private static readonly string[] DemoKeys = ["traincontrol", "journeys", "workflows", "locomotives", "overview", "solution", "trackplaneditor", "signalbox"];
+    private static readonly string[] DemoKeys = ["traincontrol", "journeys", "workflows", "locomotives", "overview", "solution", "stations", "passengerwagons", "goodswagons", "trains", "trackplaneditor", "signalbox"];
 
     private static readonly string[] BoldKeys = ["traincontrol", "journeys"];
 
