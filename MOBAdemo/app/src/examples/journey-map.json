@@ -1,0 +1,25 @@
+{
+  "journeys": [
+    {
+      "id": "map-ice-1",
+      "name": "ICE 1 Nord-Süd",
+      "currentStop": 1,
+      "stops": [
+        { "station": "Hamburg Hbf", "departure": "08:15" },
+        { "station": "Hannover Hbf", "arrival": "09:05", "departure": "09:08" },
+        { "station": "Kassel-Wilhelmshöhe", "arrival": "10:00", "departure": "10:02" },
+        { "station": "Frankfurt (Main) Hbf", "arrival": "11:10" }
+      ]
+    },
+    {
+      "id": "map-ring",
+      "name": "Regional Ring",
+      "currentStop": 0,
+      "stops": [
+        { "station": "Fulda", "departure": "09:40" },
+        { "station": "Kassel-Wilhelmshöhe", "arrival": "10:10", "departure": "10:12" },
+        { "station": "Fulda", "arrival": "10:45" }
+      ]
+    }
+  ]
+}

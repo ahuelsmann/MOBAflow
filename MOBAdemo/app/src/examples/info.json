@@ -1,0 +1,85 @@
+{
+  "title": "MOBAflow",
+  "subtitle": "Event-driven automation for model railroads",
+  "version": "Web demo (example data)",
+  "cards": [
+    {
+      "title": "What MOBAflow does",
+      "paragraphs": [
+        "MOBAflow turns feedback from a Roco Z21 layout into useful actions. It controls trains, advances journeys, coordinates timetable operations, executes reusable workflows, plays local announcements and updates signals while project data and layout communication remain on the local network."
+      ]
+    },
+    {
+      "title": "Applications",
+      "items": [
+        {
+          "title": "MOBAflow Desktop",
+          "text": "The Windows control center creates, operates and monitors layouts. It includes train control, rolling-stock records, journeys and timetables, workflows, track plans, direct turnout and signal controls, block occupancy, monitoring, and the Recorder with isolated replay."
+        },
+        {
+          "title": "MOBAsmart",
+          "text": "The Android companion provides lap counting, locomotive control, the synchronized signal box, fleet information and photo capture close to the layout. It connects to MOBApi on the home network without pairing or sign-in."
+        },
+        {
+          "title": "MOBApi",
+          "text": "The local REST and SignalR bridge synchronizes solution and runtime state between MOBAflow, MOBAsmart and other integrations. It serves plain HTTP without sign-in to devices on the home network."
+        },
+        {
+          "title": "MOBAdisplay",
+          "text": "The display stack provides RGB565 rendering, a correlated UDP protocol and ESP32-S3 firmware with protected local provisioning. Remote-display integration remains under active development."
+        }
+      ]
+    },
+    {
+      "title": "Key capabilities",
+      "bullets": [
+        "Direct Z21 control, feedback events, track power and live telemetry",
+        "Locomotive functions F0-F31, fleet photos and decoder records",
+        "Journeys, feedback sequences, timetable decisions and visual workflow automation",
+        "Track-plan editing, topology validation, direct turnout and signal controls, and block occupancy observations",
+        "Event recording with filtered export and structurally isolated replay",
+        "Offline Piper TTS, Windows Speech announcements and reusable audio actions",
+        "Mobile synchronization without pairing and preview-stage remote displays"
+      ]
+    },
+    {
+      "title": "Safety and network scope",
+      "paragraphs": [
+        "MOBAflow can send commands to real model railroad hardware. It does not reserve routes, lock turnouts or prevent collisions. The operator is responsible for safe operation, including signal settings and stopping behavior.",
+        "MOBAflow, MOBAsmart, MOBApi and MOBAdisplay are intended for a trusted private LAN. Direct exposure of MOBApi or display endpoints to the public internet is unsupported.",
+        "Preview features are available for testing and may still change. Hardware acceptance remains the responsibility of the layout operator."
+      ]
+    }
+  ],
+  "resources": {
+    "title": "Project resources",
+    "note": "The web demo does not open links. Addresses are shown as text.",
+    "items": [
+      {
+        "label": "Website",
+        "address": "ahuelsmann.github.io/MOBAflow"
+      },
+      {
+        "label": "GitHub repository",
+        "address": "github.com/ahuelsmann/MOBAflow"
+      },
+      {
+        "label": "User documentation",
+        "address": "docs/wiki/INDEX.md in the repository"
+      },
+      {
+        "label": "Roadmap",
+        "address": "plans/ROADMAP.md in the repository"
+      },
+      {
+        "label": "Hardware and liability notes",
+        "address": "docs/user/HARDWARE-DISCLAIMER.md in the repository"
+      },
+      {
+        "label": "MIT License",
+        "address": "LICENSE in the repository"
+      }
+    ]
+  },
+  "footer": "MOBAflow is an independent open-source project. Product names and trademarks belong to their respective owners."
+}

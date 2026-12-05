@@ -69,7 +69,7 @@ Re-check after design: the constitution's wording "UI behavior uses ViewModel co
 specs/020-web-demo/
 |-- spec.md
 |-- plan.md          # this file
-`-- tasks.md         # not yet; the slice table in this plan is the cut the tasks follow
+`-- tasks.md         # slices 1 to 6 of the page extension (FR-080 to FR-083)
 ```
 
 No `research.md`, `data-model.md`, `quickstart.md` or `contracts/`: the governance check does not require them, and the content they would hold is short enough for the sections below.
@@ -218,6 +218,21 @@ The implementation is cut for the small-batch flow (master coordination): each s
 6. After 13, 15, 16 and 17: 19. After 18 and 19: 20 (local session). After 20: 21.
 
 No two slices that may run at the same time lock the same path: `Test/MOBAdemo` is split per slice, the page flag is one file per page, `e2e` is one folder per slice, and the Train Control slices are sequential.
+
+## Page extension (FR-080 to FR-083, 2026-12-05)
+
+Replaces the desktop-only explanation entries with example pages. Stacked branches `feat/430-demo-pages-N`, each at most about 400 changed lines or 25 files, each with Vitest tests, an updated Playwright spec including axe and updated navigation tests.
+
+| Slice | Pages | Notes |
+| --- | --- | --- |
+| P1 | Shared collection page, Journeys, Locomotives | Framework plus the first two most visible entries |
+| P2 | Overview, Solution | Dashboard cards |
+| P3 | Stations, Passenger Wagons, Goods Wagons, Trains | Reuse the collection page |
+| P4 | Timetable, Event Manager, Journey Map | Event Manager has the Workflow Library column and assigned-workflow list as in `EventManagerPage.xaml`; the journey selector and the Default InPort box are left out on purpose (one example journey, no new events from a default InPort) |
+| P5 | Monitor, Recorder, ESP32 Display, Matrix Images | |
+| P6 | Settings, Help, Info | Removes `DesktopOnlyPage` and the explanation text |
+
+Every example file of these pages (`collections.json`, `overview.json`, `timetable-services.json`, `journey-map.json`, `tools.json`) is validated by a `parse-*.ts` function next to `loader.ts` that throws `ExampleDataError` with the file name; each has Vitest tests with negative cases. The Playwright suite refuses to run against a host bundle older than the app sources (run `pwsh MOBAdemo/build.ps1` and the Release build first).
 
 ## Requirement coverage
 

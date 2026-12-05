@@ -10,7 +10,7 @@
       "pathIconData": null,
       "featureToggleKey": "Overview",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "traincontrol",
@@ -34,7 +34,7 @@
       "pathIconData": null,
       "featureToggleKey": "Journeys",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "timetable",
@@ -46,7 +46,7 @@
       "pathIconData": null,
       "featureToggleKey": "Timetable",
       "badge": "Preview",
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "workflows",
@@ -70,7 +70,7 @@
       "pathIconData": null,
       "featureToggleKey": "EventManager",
       "badge": "Preview",
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "journeymap",
@@ -82,7 +82,7 @@
       "pathIconData": null,
       "featureToggleKey": "JourneyMap",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "solution",
@@ -94,7 +94,7 @@
       "pathIconData": null,
       "featureToggleKey": "Solution",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "stations",
@@ -106,7 +106,7 @@
       "pathIconData": null,
       "featureToggleKey": "Stations",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "locomotives",
@@ -118,7 +118,7 @@
       "pathIconData": null,
       "featureToggleKey": "Locomotives",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "passengerwagons",
@@ -130,7 +130,7 @@
       "pathIconData": null,
       "featureToggleKey": "PassengerWagons",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "goodswagons",
@@ -142,7 +142,7 @@
       "pathIconData": null,
       "featureToggleKey": "GoodsWagons",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "trains",
@@ -154,7 +154,7 @@
       "pathIconData": null,
       "featureToggleKey": "Trains",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "trackplaneditor",
@@ -190,7 +190,7 @@
       "pathIconData": null,
       "featureToggleKey": "Display",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "matrix",
@@ -202,7 +202,7 @@
       "pathIconData": null,
       "featureToggleKey": "Matrix",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "monitor",
@@ -214,7 +214,7 @@
       "pathIconData": null,
       "featureToggleKey": "Monitor",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "recorder",
@@ -226,7 +226,7 @@
       "pathIconData": null,
       "featureToggleKey": "Recorder",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "help",
@@ -238,7 +238,7 @@
       "pathIconData": null,
       "featureToggleKey": null,
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "info",
@@ -250,7 +250,7 @@
       "pathIconData": null,
       "featureToggleKey": null,
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "settings",
@@ -262,7 +262,7 @@
       "pathIconData": null,
       "featureToggleKey": null,
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     }
   ]
 }

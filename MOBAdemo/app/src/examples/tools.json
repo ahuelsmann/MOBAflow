@@ -1,0 +1,48 @@
+{
+  "monitor": {
+    "packets": [
+      { "time": "10:14:01.120", "dir": "TX", "inport": "-", "type": "System state request" },
+      { "time": "10:14:01.145", "dir": "RX", "inport": "-", "type": "System state changed" },
+      { "time": "10:14:02.300", "dir": "RX", "inport": "3", "type": "Occupancy feedback (occupied)" },
+      { "time": "10:14:04.870", "dir": "RX", "inport": "3", "type": "Occupancy feedback (free)" },
+      { "time": "10:14:06.010", "dir": "TX", "inport": "-", "type": "Loco drive command" },
+      { "time": "10:14:06.052", "dir": "RX", "inport": "-", "type": "Loco info" }
+    ],
+    "logs": [
+      "10:14:00 Solution loaded (example data)",
+      "10:14:01 Z21 not connected (web demo)",
+      "10:14:02 Journey ICE 1 Nord-Süd ready",
+      "10:14:04 Workflow Arrival Main Station completed",
+      "10:14:06 Counter InPort 3 incremented"
+    ]
+  },
+  "recorder": {
+    "categories": ["Runtime", "Marker", "Note"],
+    "sources": ["Z21", "Workflow", "Operator"],
+    "severities": ["Info", "Warning", "Error"],
+    "entries": [
+      { "id": "e1", "time": "10:14:00", "category": "Runtime", "source": "Z21", "severity": "Info", "text": "Feedback InPort 3 occupied" },
+      { "id": "e2", "time": "10:14:02", "category": "Runtime", "source": "Workflow", "severity": "Info", "text": "Workflow Arrival Main Station started" },
+      { "id": "e3", "time": "10:14:05", "category": "Runtime", "source": "Z21", "severity": "Warning", "text": "Short voltage dip on main track" },
+      { "id": "e4", "time": "10:14:08", "category": "Marker", "source": "Operator", "severity": "Info", "text": "Train entered station" }
+    ]
+  },
+  "display": {
+    "endpoint": "Configured ESP32 display (example, not reachable from the web demo)",
+    "negotiation": [
+      { "label": "Device", "value": "ESP32 matrix display (example)" },
+      { "label": "Adapter", "value": "Example adapter" },
+      { "label": "Protocol", "value": "v1" },
+      { "label": "Firmware", "value": "1.0.0 (example)" },
+      { "label": "Resolution", "value": "64 x 32" },
+      { "label": "Region limit", "value": "64 x 32" },
+      { "label": "Pixel formats", "value": "RGB565" },
+      { "label": "Rotations", "value": "0, 90, 180, 270" }
+    ],
+    "health": "Healthy (example)"
+  },
+  "matrix": {
+    "size": 5,
+    "colors": ["Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "White"]
+  }
+}

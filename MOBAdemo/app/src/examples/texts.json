@@ -12,5 +12,6 @@
     "text": "Visual web demo: example views, no hardware connected. Every control responds in your browser only; driving, switching and saving happen in the MOBAflow desktop app."
   },
   "inertHint": "Available in the MOBAflow desktop app",
+  "browserOnlyHint": "Browser-only demo: example data, nothing is saved and no hardware is connected.",
   "fixedProjectHint": "Fixed example project in the web demo"
 }

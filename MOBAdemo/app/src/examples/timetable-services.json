@@ -1,0 +1,36 @@
+{
+  "services": [
+    {
+      "id": "service-rb-21",
+      "number": "RB 21",
+      "name": "Regional service Central Station to Lakeview",
+      "hour": "10",
+      "stops": [
+        { "station": "Central Station", "platform": "1", "departure": "10:05" },
+        { "station": "Riverside", "platform": "2", "arrival": "10:14", "departure": "10:15" },
+        { "station": "Lakeview", "platform": "3", "arrival": "10:41" }
+      ]
+    },
+    {
+      "id": "service-ic-7",
+      "number": "IC 7",
+      "name": "Intercity Central Station to Mill Creek",
+      "hour": "11",
+      "stops": [
+        { "station": "Central Station", "platform": "2", "departure": "11:20" },
+        { "station": "Mill Creek", "platform": "1", "arrival": "11:48" }
+      ]
+    },
+    {
+      "id": "service-rb-23",
+      "number": "RB 23",
+      "name": "Regional service Lakeview to Central Station",
+      "hour": "11",
+      "stops": [
+        { "station": "Lakeview", "platform": "3", "departure": "11:35" },
+        { "station": "Riverside", "platform": "1", "arrival": "11:59", "departure": "12:00" },
+        { "station": "Central Station", "platform": "1", "arrival": "12:12" }
+      ]
+    }
+  ]
+}

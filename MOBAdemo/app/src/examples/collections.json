@@ -1,0 +1,419 @@
+{
+  "journeys": {
+    "title": "Journeys",
+    "noun": "journey",
+    "searchLabel": "Search journeys",
+    "commands": [],
+    "library": {
+      "title": "City Library",
+      "entries": ["Hamburg Hbf", "Hannover Hbf", "Kassel-Wilhelmshöhe", "Fulda", "Frankfurt (Main) Hbf", "Mannheim Hbf"],
+      "unique": "item"
+    },
+    "items": [
+      {
+        "id": "journey-ice-nord-sued",
+        "name": "ICE 1 Nord-Süd",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Stations",
+            "entries": ["Hamburg Hbf", "Hannover Hbf", "Kassel-Wilhelmshöhe", "Frankfurt (Main) Hbf"]
+          }
+        ]
+      },
+      {
+        "id": "journey-regional-ring",
+        "name": "Regional Ring",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Stations",
+            "entries": ["Fulda", "Kassel-Wilhelmshöhe", "Hannover Hbf"]
+          }
+        ]
+      },
+      {
+        "id": "journey-freight-night",
+        "name": "Night Freight",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Stations",
+            "entries": ["Mannheim Hbf", "Frankfurt (Main) Hbf"]
+          }
+        ]
+      }
+    ],
+    "paneOrder": ["list", "lists", "libraries"]
+  },
+  "locomotives": {
+    "title": "Locomotives",
+    "noun": "locomotive",
+    "searchLabel": "Search locomotives",
+    "commands": ["Show usage", "Export printable locomotive passport", "Import backup", "Export latest"],
+    "library": null,
+    "items": [
+      {
+        "id": "loco-br-211",
+        "name": "BR 211",
+        "fields": [
+          {"label": "Series", "kind": "text", "value": "BR 211"},
+          {"label": "Address", "kind": "number", "value": 211},
+          {
+            "label": "DCC speed steps",
+            "kind": "select",
+            "value": "126",
+            "options": ["14", "28", "126"]
+          },
+          {"label": "Feedback whistle automation", "kind": "toggle", "value": true},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 4},
+          {"label": "Delay (ms)", "kind": "number", "value": 250},
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 800}
+        ],
+        "lists": [
+          {
+            "title": "Decoder CV backups",
+            "entries": ["Backup 2026-11-02 18:30", "Backup 2026-10-14 09:12"]
+          }
+        ]
+      },
+      {
+        "id": "loco-br-103",
+        "name": "BR 103",
+        "fields": [
+          {"label": "Series", "kind": "text", "value": "BR 103"},
+          {"label": "Address", "kind": "number", "value": 103},
+          {
+            "label": "DCC speed steps",
+            "kind": "select",
+            "value": "28",
+            "options": ["14", "28", "126"]
+          },
+          {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 1},
+          {"label": "Delay (ms)", "kind": "number", "value": 0},
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 1}
+        ],
+        "lists": [
+          {
+            "title": "Decoder CV backups",
+            "entries": []
+          }
+        ]
+      },
+      {
+        "id": "loco-v-200",
+        "name": "V 200",
+        "fields": [
+          {"label": "Series", "kind": "text", "value": "V 200"},
+          {"label": "Address", "kind": "number", "value": 200},
+          {
+            "label": "DCC speed steps",
+            "kind": "select",
+            "value": "126",
+            "options": ["14", "28", "126"]
+          },
+          {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 1},
+          {"label": "Delay (ms)", "kind": "number", "value": 0},
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 1}
+        ],
+        "lists": [
+          {
+            "title": "Decoder CV backups",
+            "entries": ["Backup 2026-09-21 20:05"]
+          }
+        ]
+      }
+    ]
+  },
+  "solution": {
+    "pageTitle": "Solution",
+    "title": "Projects",
+    "noun": "project",
+    "searchLabel": "Search projects",
+    "commands": [],
+    "library": {
+      "title": "Z21 Finder",
+      "entries": ["Z21 white (example A)", "Z21 start (example B)", "Z21 XL (example C)"],
+      "unique": "collection"
+    },
+    "items": [
+      {
+        "id": "project-demo-layout",
+        "name": "MOBAflow demo layout",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Assigned Z21",
+            "entries": ["Z21 white (example A)"]
+          }
+        ]
+      },
+      {
+        "id": "project-shunting-yard",
+        "name": "Shunting yard",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Assigned Z21",
+            "entries": []
+          }
+        ]
+      }
+    ],
+    "paneOrder": ["list", "libraries", "properties"]
+  },
+  "stations": {
+    "pageTitle": "Stations",
+    "title": "Stations",
+    "noun": "station",
+    "searchLabel": "Search stations",
+    "commands": [],
+    "library": {
+      "title": "Workflow Library",
+      "entries": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"],
+      "targetList": 1,
+      "unique": "item"
+    },
+    "items": [
+      {
+        "id": "station-main",
+        "name": "Main Station",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Platforms",
+            "entries": ["Platform 1", "Platform 2", "Platform 3"]
+          },
+          {
+            "title": "Assigned workflows",
+            "entries": ["Arrival Main Station", "Departure Main Station"]
+          }
+        ]
+      },
+      {
+        "id": "station-halt",
+        "name": "Village Halt",
+        "fields": [],
+        "lists": [
+          {
+            "title": "Platforms",
+            "entries": ["Platform 1"]
+          },
+          {
+            "title": "Assigned workflows",
+            "entries": []
+          }
+        ]
+      }
+    ],
+    "paneOrder": ["list", "lists", "libraries"]
+  },
+  "passengerWagons": {
+    "pageTitle": "Passenger Wagons",
+    "title": "Passenger Wagons",
+    "noun": "passenger wagon",
+    "searchLabel": "Search passenger wagons",
+    "commands": [],
+    "library": null,
+    "items": [
+      {
+        "id": "pw-ic-1",
+        "name": "Intercity 1st class",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example first class coach"},
+          {"label": "Address", "kind": "number", "value": 0},
+          {"label": "Length (mm)", "kind": "number", "value": 282},
+          {
+            "label": "Class",
+            "kind": "select",
+            "value": "1st",
+            "options": ["1st", "2nd", "Dining"]
+          }
+        ],
+        "lists": []
+      },
+      {
+        "id": "pw-ic-2",
+        "name": "Intercity 2nd class",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example second class coach"},
+          {"label": "Address", "kind": "number", "value": 0},
+          {"label": "Length (mm)", "kind": "number", "value": 282},
+          {
+            "label": "Class",
+            "kind": "select",
+            "value": "2nd",
+            "options": ["1st", "2nd", "Dining"]
+          }
+        ],
+        "lists": []
+      },
+      {
+        "id": "pw-dining",
+        "name": "Dining car",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example restaurant car"},
+          {"label": "Address", "kind": "number", "value": 0},
+          {"label": "Length (mm)", "kind": "number", "value": 282},
+          {
+            "label": "Class",
+            "kind": "select",
+            "value": "Dining",
+            "options": ["1st", "2nd", "Dining"]
+          }
+        ],
+        "lists": []
+      }
+    ]
+  },
+  "goodsWagons": {
+    "pageTitle": "Goods Wagons",
+    "title": "Goods Wagons",
+    "noun": "goods wagon",
+    "searchLabel": "Search goods wagons",
+    "commands": [],
+    "library": null,
+    "items": [
+      {
+        "id": "gw-box",
+        "name": "Box car",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example covered goods wagon"},
+          {"label": "Length (mm)", "kind": "number", "value": 170},
+          {"label": "Load capacity (t)", "kind": "number", "value": 25}
+        ],
+        "lists": []
+      },
+      {
+        "id": "gw-tank",
+        "name": "Tank wagon",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example tank wagon"},
+          {"label": "Length (mm)", "kind": "number", "value": 150},
+          {"label": "Load capacity (t)", "kind": "number", "value": 40}
+        ],
+        "lists": []
+      },
+      {
+        "id": "gw-flat",
+        "name": "Flat wagon",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example flat wagon"},
+          {"label": "Length (mm)", "kind": "number", "value": 190},
+          {"label": "Load capacity (t)", "kind": "number", "value": 30}
+        ],
+        "lists": []
+      }
+    ]
+  },
+  "trains": {
+    "pageTitle": "Trains",
+    "title": "Trains",
+    "noun": "train",
+    "searchLabel": "Search trains",
+    "commands": ["Train card"],
+    "library": {
+      "title": "Locomotive Library",
+      "entries": ["BR 211", "BR 103", "V 200"]
+    },
+    "moreLibraries": [
+      {
+        "title": "Passenger Wagon Library",
+        "entries": ["Intercity 1st class", "Intercity 2nd class", "Dining car"]
+      },
+      {
+        "title": "Goods Wagon Library",
+        "entries": ["Box car", "Tank wagon", "Flat wagon"]
+      }
+    ],
+    "items": [
+      {
+        "id": "train-ic",
+        "name": "Intercity Example",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example long-distance train"},
+          {
+            "label": "Direction",
+            "kind": "select",
+            "value": "Forward",
+            "options": ["Forward", "Reverse"]
+          }
+        ],
+        "lists": [
+          {
+            "title": "Vehicles",
+            "entries": ["BR 103", "Intercity 1st class", "Intercity 2nd class", "Dining car"]
+          }
+        ]
+      },
+      {
+        "id": "train-freight",
+        "name": "Freight Example",
+        "fields": [
+          {"label": "Description", "kind": "text", "value": "Example goods train"},
+          {
+            "label": "Direction",
+            "kind": "select",
+            "value": "Forward",
+            "options": ["Forward", "Reverse"]
+          }
+        ],
+        "lists": [
+          {
+            "title": "Vehicles",
+            "entries": ["V 200", "Box car", "Tank wagon"]
+          }
+        ]
+      }
+    ],
+    "paneOrder": ["list", "libraries", "properties"]
+  },
+  "eventManager": {
+    "pageTitle": "Event Manager",
+    "title": "Journey events",
+    "noun": "event",
+    "searchLabel": "Search events",
+    "commands": ["Undo", "Redo", "Duplicate event", "Move up", "Move down", "Reset all InPort counters"],
+    "paneOrder": ["list", "libraries", "properties"],
+    "library": {
+      "title": "Workflow Library",
+      "entries": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"],
+      "targetList": 0,
+      "unique": "item"
+    },
+    "items": [
+      {
+        "id": "event-arrival",
+        "name": "Arrival announcement",
+        "fields": [
+          {"label": "InPort", "kind": "number", "min": 1, "value": 1},
+          {"label": "InPort count", "kind": "number", "min": 1, "value": 1},
+          {"label": "Enabled", "kind": "toggle", "value": true}
+        ],
+        "lists": [{"title": "Workflow", "entries": ["Arrival Main Station"]}]
+      },
+      {
+        "id": "event-departure",
+        "name": "Departure announcement",
+        "fields": [
+          {"label": "InPort", "kind": "number", "min": 1, "value": 2},
+          {"label": "InPort count", "kind": "number", "min": 1, "value": 1},
+          {"label": "Enabled", "kind": "toggle", "value": true}
+        ],
+        "lists": [{"title": "Workflow", "entries": ["Departure Main Station"]}]
+      },
+      {
+        "id": "event-shunting",
+        "name": "Shunting call",
+        "fields": [
+          {"label": "InPort", "kind": "number", "min": 1, "value": 3},
+          {"label": "InPort count", "kind": "number", "min": 1, "value": 2},
+          {"label": "Enabled", "kind": "toggle", "value": false}
+        ],
+        "lists": [{"title": "Workflow", "entries": ["Shunting Announcement"]}]
+      }
+    ]
+  }
+}
