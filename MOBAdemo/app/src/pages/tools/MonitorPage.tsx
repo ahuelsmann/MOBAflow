@@ -1,11 +1,11 @@
 import { useState } from 'react';
+import { parseTools } from '../../examples/parse-tools';
 import toolsJson from '../../examples/tools.json';
-import type { ToolsFile } from '../../examples/types';
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import './tools.css';
 
-const tools = toolsJson as ToolsFile;
+const tools = parseTools(toolsJson);
 
 /** Monitor example page (FR-080): Z21 traffic table and application log; pause and clear act on browser memory only. */
 export function MonitorPage() {

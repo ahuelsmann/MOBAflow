@@ -1,12 +1,13 @@
 import { useId, useState } from 'react';
+import { parseTools } from '../../examples/parse-tools';
 import toolsJson from '../../examples/tools.json';
-import type { RecorderEntry, ToolsFile } from '../../examples/types';
+import type { RecorderEntry } from '../../examples/types';
 import { InertButton } from '../../shell/inert/InertButton';
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import './tools.css';
 
-const recorder = (toolsJson as ToolsFile).recorder;
+const recorder = parseTools(toolsJson).recorder;
 
 type State = 'Idle' | 'Recording' | 'Paused';
 

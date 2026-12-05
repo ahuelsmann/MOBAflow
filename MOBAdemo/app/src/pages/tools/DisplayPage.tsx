@@ -1,12 +1,12 @@
 import { useId, useState } from 'react';
+import { parseTools } from '../../examples/parse-tools';
 import toolsJson from '../../examples/tools.json';
-import type { ToolsFile } from '../../examples/types';
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import { ClampedNumberInput } from '../collection/ClampedNumberInput';
 import './tools.css';
 
-const display = (toolsJson as ToolsFile).display;
+const display = parseTools(toolsJson).display;
 
 /** ESP32 Display example page (FR-080): connecting only reveals example negotiation values; nothing leaves the browser. */
 export function DisplayPage() {

@@ -1,11 +1,11 @@
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { parseTools } from '../../examples/parse-tools';
 import toolsJson from '../../examples/tools.json';
-import type { ToolsFile } from '../../examples/types';
 import { ColumnBadge, ColumnPin } from '../../tokens/ColumnBadge';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import './tools.css';
 
-const matrix = (toolsJson as ToolsFile).matrix;
+const matrix = parseTools(toolsJson).matrix;
 
 /** Matrix Images example page (FR-080): paint a 5x5 matrix with a colour palette; left click or Enter sets, right click or Delete clears. */
 export function MatrixPage() {
