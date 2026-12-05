@@ -19,8 +19,8 @@ internal static class TrainCardPhotoLoader
     /// <summary>A decoded photo with its decoded pixel size.</summary>
     internal sealed record LoadedPhoto(BitmapImage Image, double PixelWidth, double PixelHeight);
 
-    /// <summary>Returns the bytes of the stored photo, or <see langword="null"/> when it cannot be read.</summary>
-    internal static byte[]? TryReadPhotoBytes(string? relativePath)
+    /// <summary>Resolves the stored photo to an existing, non-empty file within the size limit, or <see langword="null"/>.</summary>
+    private static string? TryResolveReadableFile(string? relativePath)
     {
         try
         {
@@ -31,14 +31,59 @@ internal static class TrainCardPhotoLoader
             }
 
             var info = new FileInfo(absolutePath);
-            if (!info.Exists || info.Length <= 0 || info.Length > MaxPhotoBytes)
-            {
-                return null;
-            }
-
-            return File.ReadAllBytes(absolutePath);
+            return info.Exists && info.Length > 0 && info.Length <= MaxPhotoBytes ? absolutePath : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Returns whether the stored photo currently exists as a readable, non-empty file (no decoding).</summary>
+    internal static bool HasReadablePhotoFile(string? relativePath) => TryResolveReadableFile(relativePath) is not null;
+
+    /// <summary>Returns the bytes of the stored photo, or <see langword="null"/> when it cannot be read.</summary>
+    internal static byte[]? TryReadPhotoBytes(string? relativePath)
+    {
+        try
+        {
+            var absolutePath = TryResolveReadableFile(relativePath);
+            return absolutePath is null ? null : File.ReadAllBytes(absolutePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Decodes the current file content into a new, uncached image for the on-screen card so a replaced photo
+    /// (same path) is shown exactly as printed. Must run on the UI thread; <see langword="null"/> when missing or unreadable.
+    /// </summary>
+    internal static BitmapImage? CreateScreenImage(string? relativePath)
+    {
+        var bytes = TryReadPhotoBytes(relativePath);
+        if (bytes is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream))
+            {
+                writer.WriteBytes(bytes);
+                _ = writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+                writer.DetachStream();
+            }
+
+            stream.Seek(0);
+            var image = new BitmapImage { DecodePixelWidth = MaxDecodePixelWidth };
+            image.SetSource(stream);
+            return image;
+        }
+        catch (Exception ex) when (ex is COMException or IOException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             return null;
         }

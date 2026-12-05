@@ -61,4 +61,32 @@ internal static class TrainCardPhotoLayoutTests
     {
         Assert.That(TrainCardPhotoLayout.PrintMaxHeightDip, Is.EqualTo(35.0 / 25.4 * 96.0).Within(0.001));
     }
+
+    [Test]
+    public static void ResolvePrintMaxHeightDip_KeepsThirtyFiveMillimetersOnRoomyPages()
+    {
+        Assert.That(TrainCardPhotoLayout.ResolvePrintMaxHeightDip(1000, 4), Is.EqualTo(TrainCardPhotoLayout.PrintMaxHeightDip).Within(0.001));
+    }
+
+    [Test]
+    public static void ResolvePrintMaxHeightDip_ClampsToTheChunkBudgetMinusSpacingOnSmallPages()
+    {
+        Assert.That(TrainCardPhotoLayout.ResolvePrintMaxHeightDip(60, 4), Is.EqualTo(56).Within(0.001));
+    }
+
+    [TestCase(4, 4)]
+    [TestCase(3, 4)]
+    [TestCase(0, 4)]
+    [TestCase(double.NaN, 4)]
+    [TestCase(100, double.NaN)]
+    public static void ResolvePrintMaxHeightDip_ReturnsZeroWhenNothingFits(double budget, double spacing)
+    {
+        var max = TrainCardPhotoLayout.ResolvePrintMaxHeightDip(budget, spacing);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(max, Is.Zero);
+            Assert.That(TrainCardPhotoLayout.Fit(800, 600, 500, max), Is.Null);
+        }
+    }
 }
