@@ -337,6 +337,28 @@ internal static class SolutionHistoryServiceTests
         }
     }
 
+    [Test]
+    public static void ThrowingSubscriber_DoesNotBreakTheOperationAndIsReported()
+    {
+        var history = new SolutionHistoryService();
+        var failures = new List<Exception>();
+        history.SubscriberFailed += (_, e) => failures.Add(e.GetException());
+        history.HistoryChanged += (_, _) => throw new InvalidOperationException("subscriber");
+        var value = 0;
+
+        history.Record("Edit", () => value = 0, () => value = 1);
+        value = 1;
+        var undone = history.Undo();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undone, Is.True);
+            Assert.That(value, Is.Zero);
+            Assert.That(failures, Is.Not.Empty);
+            Assert.That(failures[0], Is.InstanceOf<InvalidOperationException>());
+        }
+    }
+
     private static WeakReference RecordWithPayload(SolutionHistoryService history)
     {
         var payload = new byte[64 * 1024];

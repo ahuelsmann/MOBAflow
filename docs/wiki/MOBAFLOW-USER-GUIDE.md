@@ -388,6 +388,37 @@ connect, and MOBApi rejects remote commands with invalid values. See the
 designed for a trusted private LAN and must not be exposed to the public
 internet.
 
+## Undo and Redo
+
+The command bar at the top of the window has **Undo** and **Redo** buttons. Hover
+over a button to see the step it will revert or reapply, for example "Undo: Edit
+Name". The buttons are disabled while there is nothing to undo or redo. Screen
+readers announce each button by name, read the step description as help text, and
+announce the result after you use it, such as "Undid: Edit Name".
+
+| Key | Action |
+| --- | --- |
+| Ctrl+Z | Undo the latest step |
+| Ctrl+Y or Ctrl+Shift+Z | Redo the step you undid |
+
+While the cursor is inside a text field, **Ctrl+Z** and **Ctrl+Y** only undo or redo the
+typing in that field, so one key press never undoes two things. Press Tab or click
+elsewhere to finish the text edit; the whole edit then counts as one step. The history
+holds the latest 100 steps of the open solution and is cleared when you open or create
+another solution. It does not cover live operation such as train speeds, track power or
+counters, and it is not stored in the solution file.
+
+Undo and Redo are being extended page by page to cover everything saved in the
+solution file. At the moment they revert property edits (names, addresses and other
+fields) of the selected item and assigning a Z21 to a project in one step. Adding,
+deleting and reordering items, workflows, the signal box, matrices, the timetable and
+the Track Plan are not part of the shared history yet. The Event Manager and the Track
+Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
+Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
+
+If a step cannot be applied because the item it changed no longer exists, MOBAflow skips
+it and shows a message under the command bar that you can close.
+
 ## Useful Track Plan keys
 
 The Track Plan page supports the shortcuts implemented directly by that editor:

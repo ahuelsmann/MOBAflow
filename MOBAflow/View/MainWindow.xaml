@@ -11,6 +11,21 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
     <Grid x:Name="RootGrid">
+        <!--  Solution Undo/Redo shortcuts. Grid is not invokable, so Handled=false only passes the key on to a focused text input.  -->
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator
+                Key="Z"
+                Invoked="OnUndoAccelerator"
+                Modifiers="Control" />
+            <KeyboardAccelerator
+                Key="Y"
+                Invoked="OnRedoAccelerator"
+                Modifiers="Control" />
+            <KeyboardAccelerator
+                Key="Z"
+                Invoked="OnRedoAccelerator"
+                Modifiers="Control,Shift" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -47,6 +62,7 @@
             <!--  Content area with Toolbar, Shell InfoBar, and Pages  -->
             <Grid>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -97,6 +113,30 @@
                             </AppBarButton.Icon>
                         </AppBarButton>
                         <AppBarSeparator />
+                        <!--  Shared solution Undo/Redo. The accelerators sit on RootGrid, not on these buttons: a button accelerator with Handled=false would invoke the button. The text override only shows the shortcut hint.  -->
+                        <AppBarButton
+                            AutomationProperties.HelpText="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}"
+                            AutomationProperties.Name="Undo"
+                            Command="{x:Bind ViewModel.UndoCommand}"
+                            KeyboardAcceleratorTextOverride="Ctrl+Z"
+                            Label="Undo"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}">
+                            <AppBarButton.Icon>
+                                <FontIcon Glyph="&#xE7A7;" />
+                            </AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton
+                            AutomationProperties.HelpText="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}"
+                            AutomationProperties.Name="Redo"
+                            Command="{x:Bind ViewModel.RedoCommand}"
+                            KeyboardAcceleratorTextOverride="Ctrl+Y"
+                            Label="Redo"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}">
+                            <AppBarButton.Icon>
+                                <FontIcon Glyph="&#xE7A6;" />
+                            </AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarSeparator />
                         <!--  Simulation  -->
                         <AppBarButton
                             Command="{x:Bind ViewModel.SimulateFeedbackCommand}"
@@ -144,10 +184,25 @@
                     </InfoBar.ActionButton>
                 </InfoBar>
 
+                <!--  Undo/Redo step skipped or failed; polite so it does not interrupt Narrator.  -->
+                <InfoBar
+                    x:Name="HistoryStatusInfoBar"
+                    Title="Undo/Redo"
+                    Grid.Row="2"
+                    Margin="12,0,12,8"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.LiveSetting="Polite"
+                    CloseButtonCommand="{x:Bind ViewModel.DismissHistoryStatusCommand}"
+                    IsClosable="True"
+                    IsOpen="{x:Bind ViewModel.HasHistoryStatusMessage, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.HistoryStatusMessage, Mode=OneWay}"
+                    Severity="Warning"
+                    Visibility="{x:Bind ViewModel.HasHistoryStatusMessage, Mode=OneWay}" />
+
                 <!--  Content Frame for page navigation  -->
                 <Frame
                     x:Name="ContentFrame"
-                    Grid.Row="2"
+                    Grid.Row="3"
                     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
             </Grid>
         </NavigationView>

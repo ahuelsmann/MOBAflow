@@ -48,6 +48,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             new EventId(3, nameof(LogRuntimeUpdateFailed)),
             "Update project runtime failed");
 
+    private static readonly Action<ILogger, Exception?> LogHistorySubscriberFailed =
+        LoggerMessage.Define(
+            LogLevel.Warning,
+            new EventId(4, nameof(LogHistorySubscriberFailed)),
+            "A solution history subscriber failed");
+
     private static readonly Action<ILogger, Exception?> LogProjectActivationFailed =
         LoggerMessage.Define(
             LogLevel.Warning,
@@ -114,6 +120,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         _viewModelServices = viewModelServices;
         History = history ?? new SolutionHistoryService();
         History.StepApplied += OnHistoryStepApplied;
+        History.SubscriberFailed += OnHistorySubscriberFailed;
 
         // Ensure the solution always has at least one project.
         if (solution.Projects.Count == 0)
@@ -545,6 +552,9 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         ModelChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
         SaveSolutionInternalAsync().Observe(ex => LogAutoSaveFailed(_logger, ex));
     }
+
+    private void OnHistorySubscriberFailed(object? sender, System.IO.ErrorEventArgs e) =>
+        LogHistorySubscriberFailed(_logger, e.GetException());
 
     private sealed record RuntimeOwner(ProjectViewModel Project, bool ReplaceRuntime);
 
