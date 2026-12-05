@@ -232,6 +232,7 @@ export interface CollectionsFile {
   passengerWagons: CollectionData;
   goodsWagons: CollectionData;
   trains: CollectionData;
+  eventManager: CollectionData;
 }
 
 export interface OverviewRow {
@@ -260,4 +261,41 @@ export interface OverviewFile {
     intervalHint: string;
   };
   trackStatistics: { title: string; inPorts: OverviewInPort[] };
+}
+
+export interface TimetableServiceStop {
+  station: string;
+  platform: string;
+  arrival?: string;
+  departure?: string;
+}
+
+export interface TimetableService {
+  id: string;
+  number: string;
+  name: string;
+  /** Hour of the first departure, used by the "Upcoming hours" filter. */
+  hour: string;
+  stops: TimetableServiceStop[];
+}
+
+export interface TimetableServicesFile {
+  services: TimetableService[];
+}
+
+export interface JourneyMapStop {
+  station: string;
+  arrival?: string;
+  departure?: string;
+}
+
+export interface JourneyMapJourney {
+  id: string;
+  name: string;
+  currentStop: number;
+  stops: JourneyMapStop[];
+}
+
+export interface JourneyMapFile {
+  journeys: JourneyMapJourney[];
 }

@@ -46,7 +46,7 @@
       "pathIconData": null,
       "featureToggleKey": "Timetable",
       "badge": "Preview",
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "workflows",
@@ -70,7 +70,7 @@
       "pathIconData": null,
       "featureToggleKey": "EventManager",
       "badge": "Preview",
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "journeymap",
@@ -82,7 +82,7 @@
       "pathIconData": null,
       "featureToggleKey": "JourneyMap",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "solution",

@@ -31,3 +31,7 @@ export function GoodsWagonsPage() {
 export function TrainsPage() {
   return <CollectionPage data={collections.trains} />;
 }
+
+export function EventManagerPage() {
+  return <CollectionPage data={collections.eventManager} />;
+}

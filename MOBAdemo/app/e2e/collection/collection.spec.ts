@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function openPage(page: Page, title: string) {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'MOBAflow pages' }).getByRole('button', { name: title, exact: true }).click();
+  await page.getByRole('navigation', { name: 'MOBAflow pages' }).getByRole('button', { name: new RegExp(`^${title}( Preview)?$`) }).click();
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { level: 1, name: title })).toBeAttached();
   return main;
@@ -18,6 +18,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
     ['Passenger Wagons', 'Intercity 1st class', 'Intercity 2nd class'],
     ['Goods Wagons', 'Box car', 'Tank wagon'],
     ['Trains', 'Intercity Example', 'Freight Example'],
+    ['Event Manager', 'Arrival announcement', 'Departure announcement'],
   ] as const).entries()) {
     test(`${title}: clickable preview with hint, selection, search, add and delete`, async ({ browser }) => {
       const context = await browser.newContext({
@@ -32,7 +33,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
         const main = await openPage(page, title);
 
         await expect(main.getByText(/Browser-only demo/)).toBeVisible();
-        const list = main.getByRole('list', { name: { Journeys: 'Journeys library', Locomotives: 'Locomotives library', Solution: 'Projects library', Stations: 'Stations library', 'Passenger Wagons': 'Passenger Wagons library', 'Goods Wagons': 'Goods Wagons library', Trains: 'Trains library' }[title] });
+        const list = main.getByRole('list', { name: { Journeys: 'Journeys library', Locomotives: 'Locomotives library', Solution: 'Projects library', Stations: 'Stations library', 'Passenger Wagons': 'Passenger Wagons library', 'Goods Wagons': 'Goods Wagons library', Trains: 'Trains library', 'Event Manager': 'Journey events library' }[title] });
         await expect(list.getByRole('button', { name: first })).toHaveAttribute('aria-pressed', 'true');
         await list.getByRole('button', { name: second }).click();
         await expect(list.getByRole('button', { name: second })).toHaveAttribute('aria-pressed', 'true');
@@ -41,7 +42,7 @@ test.describe('MOBAdemo collection pages (FR-080 to FR-083)', () => {
         await expect(list.getByRole('button')).toHaveCount(1);
         await main.getByRole('searchbox').fill('');
 
-        const noun = { Journeys: 'journey', Locomotives: 'locomotive', Solution: 'project', Stations: 'station', 'Passenger Wagons': 'passenger wagon', 'Goods Wagons': 'goods wagon', Trains: 'train' }[title];
+        const noun = { Journeys: 'journey', Locomotives: 'locomotive', Solution: 'project', Stations: 'station', 'Passenger Wagons': 'passenger wagon', 'Goods Wagons': 'goods wagon', Trains: 'train', 'Event Manager': 'event' }[title];
         await main.getByRole('button', { name: `Add ${noun}` }).click();
         await expect(list.getByRole('button', { name: `New ${noun} 1` })).toHaveAttribute('aria-pressed', 'true');
         await main.getByRole('button', { name: `Delete ${noun}` }).click();

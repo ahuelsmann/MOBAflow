@@ -352,5 +352,48 @@
         ]
       }
     ]
+  },
+  "eventManager": {
+    "pageTitle": "Event Manager",
+    "title": "Journey events",
+    "noun": "event",
+    "searchLabel": "Search events",
+    "commands": ["Undo", "Redo", "Duplicate event", "Move up", "Move down", "Reset all InPort counters"],
+    "library": null,
+    "items": [
+      {
+        "id": "event-arrival",
+        "name": "Arrival announcement",
+        "fields": [
+          { "label": "InPort", "kind": "number", "value": 1 },
+          { "label": "InPort count", "kind": "number", "value": 1 },
+          { "label": "Workflow", "kind": "select", "value": "Arrival Main Station", "options": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"] },
+          { "label": "Enabled", "kind": "toggle", "value": true }
+        ],
+        "lists": []
+      },
+      {
+        "id": "event-departure",
+        "name": "Departure announcement",
+        "fields": [
+          { "label": "InPort", "kind": "number", "value": 2 },
+          { "label": "InPort count", "kind": "number", "value": 1 },
+          { "label": "Workflow", "kind": "select", "value": "Departure Main Station", "options": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"] },
+          { "label": "Enabled", "kind": "toggle", "value": true }
+        ],
+        "lists": []
+      },
+      {
+        "id": "event-shunting",
+        "name": "Shunting call",
+        "fields": [
+          { "label": "InPort", "kind": "number", "value": 3 },
+          { "label": "InPort count", "kind": "number", "value": 2 },
+          { "label": "Workflow", "kind": "select", "value": "Shunting Announcement", "options": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"] },
+          { "label": "Enabled", "kind": "toggle", "value": false }
+        ],
+        "lists": []
+      }
+    ]
   }
 }
