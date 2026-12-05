@@ -3,52 +3,48 @@
     "title": "Journeys",
     "noun": "journey",
     "searchLabel": "Search journeys",
-    "commands": ["Start journey", "Reset position"],
+    "commands": [],
     "library": {
       "title": "City Library",
-      "entries": ["Hamburg Hbf", "Hannover Hbf", "Kassel-Wilhelmshöhe", "Fulda", "Frankfurt (Main) Hbf", "Mannheim Hbf"]
+      "entries": ["Hamburg Hbf", "Hannover Hbf", "Kassel-Wilhelmshöhe", "Fulda", "Frankfurt (Main) Hbf", "Mannheim Hbf"],
+      "unique": "item"
     },
     "items": [
       {
         "id": "journey-ice-nord-sued",
         "name": "ICE 1 Nord-Süd",
-        "fields": [
-          { "label": "Description", "kind": "text", "value": "Example long-distance journey" },
-          { "label": "Active", "kind": "toggle", "value": true },
-          { "label": "Departure time", "kind": "text", "value": "08:15" },
-          { "label": "Pause at stations (s)", "kind": "number", "value": 30 }
-        ],
+        "fields": [],
         "lists": [
-          { "title": "Stations", "entries": ["Hamburg Hbf", "Hannover Hbf", "Kassel-Wilhelmshöhe", "Frankfurt (Main) Hbf"] }
+          {
+            "title": "Stations",
+            "entries": ["Hamburg Hbf", "Hannover Hbf", "Kassel-Wilhelmshöhe", "Frankfurt (Main) Hbf"]
+          }
         ]
       },
       {
         "id": "journey-regional-ring",
         "name": "Regional Ring",
-        "fields": [
-          { "label": "Description", "kind": "text", "value": "Example regional loop" },
-          { "label": "Active", "kind": "toggle", "value": false },
-          { "label": "Departure time", "kind": "text", "value": "09:40" },
-          { "label": "Pause at stations (s)", "kind": "number", "value": 15 }
-        ],
+        "fields": [],
         "lists": [
-          { "title": "Stations", "entries": ["Fulda", "Kassel-Wilhelmshöhe", "Fulda"] }
+          {
+            "title": "Stations",
+            "entries": ["Fulda", "Kassel-Wilhelmshöhe", "Hannover Hbf"]
+          }
         ]
       },
       {
         "id": "journey-freight-night",
         "name": "Night Freight",
-        "fields": [
-          { "label": "Description", "kind": "text", "value": "Example goods journey" },
-          { "label": "Active", "kind": "toggle", "value": false },
-          { "label": "Departure time", "kind": "text", "value": "23:05" },
-          { "label": "Pause at stations (s)", "kind": "number", "value": 0 }
-        ],
+        "fields": [],
         "lists": [
-          { "title": "Stations", "entries": ["Mannheim Hbf", "Frankfurt (Main) Hbf"] }
+          {
+            "title": "Stations",
+            "entries": ["Mannheim Hbf", "Frankfurt (Main) Hbf"]
+          }
         ]
       }
-    ]
+    ],
+    "paneOrder": ["list", "lists", "libraries"]
   },
   "locomotives": {
     "title": "Locomotives",
@@ -61,48 +57,72 @@
         "id": "loco-br-211",
         "name": "BR 211",
         "fields": [
-          { "label": "Series", "kind": "text", "value": "BR 211" },
-          { "label": "Address", "kind": "number", "value": 211 },
-          { "label": "DCC speed steps", "kind": "select", "value": "126", "options": ["14", "28", "126"] },
-          { "label": "Feedback whistle automation", "kind": "toggle", "value": true },
-          { "label": "Feedback input", "kind": "number", "value": 4 },
-          { "label": "Delay (ms)", "kind": "number", "value": 250 },
-          { "label": "Active (ms)", "kind": "number", "value": 800 }
+          {"label": "Series", "kind": "text", "value": "BR 211"},
+          {"label": "Address", "kind": "number", "value": 211},
+          {
+            "label": "DCC speed steps",
+            "kind": "select",
+            "value": "126",
+            "options": ["14", "28", "126"]
+          },
+          {"label": "Feedback whistle automation", "kind": "toggle", "value": true},
+          {"label": "Feedback input", "kind": "number", "value": 4},
+          {"label": "Delay (ms)", "kind": "number", "value": 250},
+          {"label": "Active (ms)", "kind": "number", "value": 800}
         ],
         "lists": [
-          { "title": "Decoder CV backups", "entries": ["Backup 2026-11-02 18:30", "Backup 2026-10-14 09:12"] }
+          {
+            "title": "Decoder CV backups",
+            "entries": ["Backup 2026-11-02 18:30", "Backup 2026-10-14 09:12"]
+          }
         ]
       },
       {
         "id": "loco-br-103",
         "name": "BR 103",
         "fields": [
-          { "label": "Series", "kind": "text", "value": "BR 103" },
-          { "label": "Address", "kind": "number", "value": 103 },
-          { "label": "DCC speed steps", "kind": "select", "value": "28", "options": ["14", "28", "126"] },
-          { "label": "Feedback whistle automation", "kind": "toggle", "value": false },
-          { "label": "Feedback input", "kind": "number", "value": 0 },
-          { "label": "Delay (ms)", "kind": "number", "value": 0 },
-          { "label": "Active (ms)", "kind": "number", "value": 0 }
+          {"label": "Series", "kind": "text", "value": "BR 103"},
+          {"label": "Address", "kind": "number", "value": 103},
+          {
+            "label": "DCC speed steps",
+            "kind": "select",
+            "value": "28",
+            "options": ["14", "28", "126"]
+          },
+          {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
+          {"label": "Feedback input", "kind": "number", "value": 0},
+          {"label": "Delay (ms)", "kind": "number", "value": 0},
+          {"label": "Active (ms)", "kind": "number", "value": 0}
         ],
         "lists": [
-          { "title": "Decoder CV backups", "entries": [] }
+          {
+            "title": "Decoder CV backups",
+            "entries": []
+          }
         ]
       },
       {
         "id": "loco-v-200",
         "name": "V 200",
         "fields": [
-          { "label": "Series", "kind": "text", "value": "V 200" },
-          { "label": "Address", "kind": "number", "value": 200 },
-          { "label": "DCC speed steps", "kind": "select", "value": "126", "options": ["14", "28", "126"] },
-          { "label": "Feedback whistle automation", "kind": "toggle", "value": false },
-          { "label": "Feedback input", "kind": "number", "value": 0 },
-          { "label": "Delay (ms)", "kind": "number", "value": 0 },
-          { "label": "Active (ms)", "kind": "number", "value": 0 }
+          {"label": "Series", "kind": "text", "value": "V 200"},
+          {"label": "Address", "kind": "number", "value": 200},
+          {
+            "label": "DCC speed steps",
+            "kind": "select",
+            "value": "126",
+            "options": ["14", "28", "126"]
+          },
+          {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
+          {"label": "Feedback input", "kind": "number", "value": 0},
+          {"label": "Delay (ms)", "kind": "number", "value": 0},
+          {"label": "Active (ms)", "kind": "number", "value": 0}
         ],
         "lists": [
-          { "title": "Decoder CV backups", "entries": ["Backup 2026-09-21 20:05"] }
+          {
+            "title": "Decoder CV backups",
+            "entries": ["Backup 2026-09-21 20:05"]
+          }
         ]
       }
     ]
