@@ -106,7 +106,11 @@ public static class SolutionHistoryEdits
             scope.Complete();
         }
 
-        session.SaveSolutionInternalAsync().Observe(onSaveFailed);
+        // Suppressed auto-save (loading, batch edits) stays suppressed for steps too.
+        if (!session.IsAutoSaveSuppressed)
+        {
+            session.SaveSolutionInternalAsync().Observe(onSaveFailed);
+        }
     }
 
     private sealed class Edit<TModel, TView>(

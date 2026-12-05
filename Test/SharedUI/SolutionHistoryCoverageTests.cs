@@ -43,6 +43,16 @@ internal static class SolutionHistoryCoverageTests
         ["Vehicle.VehicleId"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
         ["Vehicle.VehicleKind"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
         ["Vehicle.IsReversed"] = nameof(SolutionSessionHistoryTests.ConsistDirectionToggle_IsOneUndoableStep),
+
+        // Slice 3A2a: project stations, platforms, journeys and stops (add, delete, reorder).
+        ["Project.Stations"] = nameof(SolutionSessionHistoryTests.ProjectStationAndPlatform_AddAndDelete_AreOneStepEachAndRestoreTheSameInstances),
+        ["Station.Id"] = nameof(SolutionSessionHistoryTests.ProjectStationAndPlatform_AddAndDelete_AreOneStepEachAndRestoreTheSameInstances),
+        ["Station.Platforms"] = nameof(SolutionSessionHistoryTests.ProjectStationAndPlatform_AddAndDelete_AreOneStepEachAndRestoreTheSameInstances),
+        ["Platform.Id"] = nameof(SolutionSessionHistoryTests.ProjectStationAndPlatform_AddAndDelete_AreOneStepEachAndRestoreTheSameInstances),
+        ["Station.PlatformId"] = nameof(SolutionSessionHistoryTests.PlatformDelete_ClearsTheStationReference_AndUndoRestoresBothAsOneStep),
+        ["Project.Journeys"] = nameof(SolutionSessionHistoryTests.JourneyAndStopEdits_AreOneStepEach_AndStopsKeepTheirNumbers),
+        ["Journey.Id"] = nameof(SolutionSessionHistoryTests.JourneyAndStopEdits_AreOneStepEach_AndStopsKeepTheirNumbers),
+        ["Journey.Stations"] = nameof(SolutionSessionHistoryTests.StopReorder_IsOneStep_AndUndoKeepsTheWrapperInstances),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>

@@ -338,13 +338,53 @@ public sealed partial class JourneyViewModel : ObservableObject, IViewModelWrapp
             _journey.Stations.Add(s);
         }
 
-        // Refresh positions (no need to rebuild entire collection)
-        for (int i = 0; i < Stations.Count; i++)
+        RefreshStationPositions();
+        StationOrderChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Raised after the stop order was written back to the model by <see cref="StationsReordered"/>.</summary>
+    public event EventHandler? StationOrderChanged;
+
+    /// <summary>Renumbers the stops (1-based) and the current-stop highlight after the list changed without a rebuild.</summary>
+    public void RefreshStationPositions()
+    {
+        for (var i = 0; i < Stations.Count; i++)
         {
             Stations[i].Position = i + 1;
         }
 
-        // PropertyChanged fires automatically via Stations property
+        UpdateStationHighlights();
+    }
+
+    /// <summary>
+    /// Puts the stops of the model and their wrappers into <paramref name="order"/>, keeping the wrapper instances.
+    /// Fails closed: an order that is not a permutation of the current stops changes nothing.
+    /// </summary>
+    /// <returns><see langword="true"/> when the order was applied.</returns>
+    public bool ApplyStationOrder(IReadOnlyList<Station> order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        if (order.Count != _journey.Stations.Count
+            || order.Distinct().Count() != order.Count
+            || order.Any(station => !_journey.Stations.Contains(station)))
+        {
+            return false;
+        }
+
+        for (var target = 0; target < order.Count; target++)
+        {
+            var current = Stations.ToList().FindIndex(wrapper => ReferenceEquals(wrapper.Model, order[target]));
+            if (current >= 0 && current != target)
+            {
+                Stations.Move(current, target);
+            }
+        }
+
+        _journey.Stations.Clear();
+        _journey.Stations.AddRange(order);
+        RefreshStationPositions();
+        OnPropertyChanged(nameof(FilteredStations));
+        return true;
     }
 
     public void MoveStationTo(StationViewModel station, int insertIndex)

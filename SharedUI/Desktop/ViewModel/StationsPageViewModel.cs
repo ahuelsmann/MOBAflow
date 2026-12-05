@@ -204,61 +204,71 @@ public sealed partial class StationsPageViewModel : ObservableObject, IDisposabl
     [RelayCommand(CanExecute = nameof(CanAddProjectStation))]
     private void AddProjectStation()
     {
-        if (SelectedProject == null) return;
+        if (SelectedProject is not { } project) return;
 
         var station = new Station { Name = "New Station" };
         station.Platforms.Add(new Platform { Name = "Platform 1", Number = 1 });
-        SelectedProject.Model.Stations.Add(station);
-        var stationVm = new StationViewModel(station, SelectedProject.Model);
-        SelectedProject.Stations.Add(stationVm);
+        var stationVm = new StationViewModel(station, project.Model);
+        SolutionHistoryEdits.Add(_session, $"Add station {station.Name}", project.Model, project.Model.Stations, project.Stations,
+            station, stationVm, RefreshProjectRuntimeSnapshot, onSaveFailed: ReportSaveFailed);
         SelectedProjectStation = stationVm;
-        RefreshProjectRuntimeSnapshot();
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteProjectStation))]
     private void DeleteProjectStation()
     {
-        if (SelectedProject == null || SelectedProjectStation == null) return;
+        if (SelectedProject is not { } project || SelectedProjectStation is not { } station) return;
 
-        SelectedProject.Model.Stations.Remove(SelectedProjectStation.Model);
-        SelectedProject.Stations.Remove(SelectedProjectStation);
-        SelectedProjectStation = null;
-        SelectedProjectStationPlatform = null;
-        StationsPageSelectedObject = null;
-        RefreshProjectRuntimeSnapshot();
+        // The platforms stay with the station, so Undo restores the same station with all of them.
+        if (SolutionHistoryEdits.Remove(_session, $"Delete station {station.Name}", project.Model, project.Model.Stations, project.Stations,
+            station.Model, station, RefreshProjectRuntimeSnapshot, onSaveFailed: ReportSaveFailed))
+        {
+            SelectedProjectStation = null;
+            SelectedProjectStationPlatform = null;
+            StationsPageSelectedObject = null;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanAddPlatformToProjectStation))]
     private void AddPlatformToProjectStation()
     {
-        if (SelectedProject == null || SelectedProjectStation == null) return;
+        if (SelectedProject is not { } project || SelectedProjectStation is not { } station) return;
 
         var platform = new Platform
         {
-            Name = $"Platform {SelectedProjectStation.Model.Platforms.Count + 1}",
-            Number = (uint)(SelectedProjectStation.Model.Platforms.Count + 1)
+            Name = $"Platform {station.Model.Platforms.Count + 1}",
+            Number = (uint)(station.Model.Platforms.Count + 1)
         };
-        SelectedProjectStation.Model.Platforms.Add(platform);
-        SelectedProjectStation.RefreshPlatforms();
-        SelectedProjectStationPlatform = SelectedProjectStation.Platforms.LastOrDefault();
-        RefreshProjectRuntimeSnapshot();
+        var platformVm = new PlatformViewModel(platform, project.Model);
+        SolutionHistoryEdits.Add(_session, $"Add platform {platform.Name} to station {station.Name}", project.Model,
+            station.Model.Platforms, station.Platforms, platform, platformVm, RefreshProjectRuntimeSnapshot, onSaveFailed: ReportSaveFailed);
+        SelectedProjectStationPlatform = platformVm;
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteProjectStationPlatform))]
     private void DeleteProjectStationPlatform()
     {
-        if (SelectedProject == null || SelectedProjectStation == null || SelectedProjectStationPlatform == null) return;
+        if (SelectedProject is not { } project || SelectedProjectStation is not { } station
+            || SelectedProjectStationPlatform is not { } platform) return;
 
-        SelectedProjectStation.Model.Platforms.Remove(SelectedProjectStationPlatform.Model);
-        if (SelectedProjectStation.Model.PlatformId == SelectedProjectStationPlatform.Model.Id)
+        // Clearing the station's platform reference and removing the platform are one step.
+        using var scope = _session.History.BeginScope($"Delete platform {platform.Name} of station {station.Name}");
+        if (!SolutionHistoryEdits.Remove(_session, $"Delete platform {platform.Name}", project.Model, station.Model.Platforms, station.Platforms,
+            platform.Model, platform, RefreshProjectRuntimeSnapshot, onSaveFailed: ReportSaveFailed))
         {
-            SelectedProjectStation.PlatformId = null;
+            return;
         }
 
-        SelectedProjectStation.RefreshPlatforms();
+        if (station.Model.PlatformId == platform.Model.Id)
+        {
+            station.PlatformId = null;
+        }
+
+        scope.Complete();
         SelectedProjectStationPlatform = null;
-        RefreshProjectRuntimeSnapshot();
     }
+
+    private void ReportSaveFailed(Exception exception) => LogOperationFailed(_logger, "Save after a station edit", exception);
 
     private bool CanAddProjectStation() => SelectedProject != null;
 

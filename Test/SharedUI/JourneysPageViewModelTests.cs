@@ -191,12 +191,11 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         _page.JourneysPageItemClickedCommand.Execute(old);
         _page.AddStationCommand.Execute(null);
         var current = _page.SelectedStation!;
-        ClearInvocations();
-        old.Name = "Old selection";
-        VerifyNoSavesOrRuntimeUpdates();
         _page.JourneysPageItemClickedCommand.Execute(current);
         journey.RefreshStations();
         ClearInvocations();
+        old.Name = "Old selection";
+        VerifyNoSavesOrRuntimeUpdates();
         current.Name = "Discarded wrapper";
         Assert.That(_page.SelectedStation, Is.Null);
         Assert.That(_page.JourneysPageSelectedObject, Is.Null);
@@ -538,7 +537,7 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
     }
 
     [Test]
-    public void DeleteJourneyClearsJourneyStationsAndPreservesProjectStations()
+    public void DeleteJourneyKeepsItsStopsForUndoAndPreservesProjectStations()
     {
         var project = _page.SelectedProject!;
         var sharedStation = new Station { Name = "Shared" };
@@ -557,9 +556,9 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         _page.DeleteJourneyCommand.Execute(null);
 
         using var assertions = Assert.EnterMultipleScope();
-        Assert.That(deletedJourney.Model.Stations, Is.Empty);
-        Assert.That(deletedJourney.Stations, Is.Empty);
-        Assert.That(deletedJourney.FilteredStations, Is.Empty);
+        // The stops stay with the removed journey, so Undo restores it complete.
+        Assert.That(deletedJourney.Model.Stations, Has.Count.EqualTo(2));
+        Assert.That(project.Model.Journeys, Does.Not.Contain(deletedJourney.Model));
         Assert.That(_page.SelectedJourney, Is.Null);
         Assert.That(_page.SelectedStation, Is.Null);
         Assert.That(_page.JourneysPageSelectedObject, Is.Null);

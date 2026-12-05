@@ -4,8 +4,9 @@ namespace Moba.SharedUI.Desktop.ViewModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Domain;
-using Helper;
 using Interface;
+using Microsoft.Extensions.Logging;
+using Common.Extension;
 using Moba.SharedUI.Desktop.Service;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -22,6 +23,8 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
     private readonly LayoutPersistenceService _layout;
     private ProjectViewModel? _observedProject;
     private JourneyViewModel? _observedJourney;
+    private readonly ILogger? _logger;
+    private IReadOnlyList<Station> _stationOrderBaseline = [];
     private bool _disposed;
     private bool _isJourneyListExpanded;
     private bool _isStationListExpanded;
@@ -30,7 +33,8 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
 
     public JourneysPageViewModel(ISolutionSession session,
         IRuntimeCommandGateway runtimeCommandGateway, IUiDispatcher uiDispatcher, ICityService cityLibraryService,
-        LayoutPersistenceService layout)
+        LayoutPersistenceService layout,
+        ILogger<JourneysPageViewModel>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(runtimeCommandGateway);
@@ -42,6 +46,7 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
         _uiDispatcher = uiDispatcher;
         _cityLibraryService = cityLibraryService;
         _layout = layout;
+        _logger = logger;
         _isJourneyListExpanded = layout.Layout.JourneysPage.IsJourneyListExpanded;
         _isStationListExpanded = layout.Layout.JourneysPage.IsStationListExpanded;
         _isCityLibraryVisible = layout.Layout.JourneysPage.IsCityLibraryExpanded;
@@ -118,11 +123,22 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
 
     private void ObserveJourney(JourneyViewModel? journey)
     {
-        if (_observedJourney is not null) _observedJourney.Stations.CollectionChanged -= OnStationsChanged;
+        if (_observedJourney is not null)
+        {
+            _observedJourney.Stations.CollectionChanged -= OnStationsChanged;
+            _observedJourney.StationOrderChanged -= OnStationOrderChanged;
+        }
+
         SelectedStation = null;
         if (!ReferenceEquals(JourneysPageSelectedObject, journey)) JourneysPageSelectedObject = null;
         _observedJourney = journey;
-        if (journey is not null) journey.Stations.CollectionChanged += OnStationsChanged;
+        _stationOrderBaseline = journey is null ? [] : [.. journey.Model.Stations];
+        if (journey is not null)
+        {
+            journey.Stations.CollectionChanged += OnStationsChanged;
+            journey.StationOrderChanged += OnStationOrderChanged;
+        }
+
         // The session owns journey property tracking, including auto-save and runtime refresh.
     }
 
@@ -135,6 +151,8 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
 
     private void OnStationsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action != NotifyCollectionChangedAction.Move && _observedJourney is { } observed)
+            _stationOrderBaseline = [.. observed.Model.Stations];
         if (JourneysPageSelectedObject is StationViewModel propertiesStation
             && _observedJourney?.Stations.Contains(propertiesStation) != true)
             JourneysPageSelectedObject = null;
@@ -162,9 +180,11 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
     {
         var project = SelectedProject;
         if (project is null) return;
-        SelectedJourney = EntityEditorHelper.AddEntity(project.Model.Journeys, project.Journeys,
-            () => new Journey { Name = "New Journey" },
-            model => new JourneyViewModel(model, project.Model));
+        var journey = new Journey { Name = "New Journey" };
+        var view = new JourneyViewModel(journey, project.Model);
+        SolutionHistoryEdits.Add(_session, $"Add journey {journey.Name}", project.Model, project.Model.Journeys, project.Journeys,
+            journey, view, onSaveFailed: ReportSaveFailed);
+        SelectedJourney = view;
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteJourney))]
@@ -174,13 +194,12 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
         var journey = SelectedJourney;
         if (project is null || journey is null) return;
 
-        journey.Model.Stations.Clear();
-        project.Model.Journeys.Remove(journey.Model);
-
-        journey.RefreshStations();
-        project.Journeys.Remove(journey);
-
-        SelectedJourney = null;
+        // The stops stay with the journey, so Undo restores the same journey with all its stops.
+        if (SolutionHistoryEdits.Remove(_session, $"Delete journey {journey.Name}", project.Model, project.Model.Journeys, project.Journeys,
+            journey.Model, journey, onSaveFailed: ReportSaveFailed))
+        {
+            SelectedJourney = null;
+        }
     }
 
     private bool CanDeleteJourney() => SelectedJourney != null;
@@ -199,10 +218,49 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
         var station = SelectedStation;
         if (journey is null || station is null) return;
 
-        journey.Model.Stations.Remove(station.Model);
-        journey.RefreshStations();
+        if (SelectedProject is not { } project) return;
+        if (SolutionHistoryEdits.Remove(_session, $"Delete stop {station.Name} of journey {journey.Name}", project.Model,
+            journey.Model.Stations, journey.Stations, station.Model, station, StationsEdited(journey), onSaveFailed: ReportSaveFailed))
+        {
+            SelectedStation = null;
+        }
+    }
 
-        SelectedStation = null;
+    // The positions are derived from the list order; the baseline follows every add, delete and replay.
+    private Action StationsEdited(JourneyViewModel journey) => () =>
+    {
+        journey.RefreshStationPositions();
+        if (ReferenceEquals(_observedJourney, journey)) _stationOrderBaseline = [.. journey.Model.Stations];
+    };
+
+    private void ReportSaveFailed(Exception exception)
+    {
+        if (_logger is { } logger) LogSaveFailed(logger, exception);
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Save after a journey edit failed")]
+    private static partial void LogSaveFailed(ILogger logger, Exception exception);
+
+    /// <summary>Records a drag or move of stops as one step; a reorder is detected by comparing the stop order with the last known one.</summary>
+    private void OnStationOrderChanged(object? sender, EventArgs e)
+    {
+        if (sender is not JourneyViewModel journey || SelectedProject is not { } project) return;
+        var (before, after) = (_stationOrderBaseline, (IReadOnlyList<Station>)[.. journey.Model.Stations]);
+        _stationOrderBaseline = after;
+        if (_session.History.IsApplyingHistory || before.Count != after.Count
+            || before.SequenceEqual(after, ReferenceEqualityComparer.Instance)) return;
+
+        void Apply(IReadOnlyList<Station> order)
+        {
+            journey.ApplyStationOrder(order);
+            if (ReferenceEquals(_observedJourney, journey)) _stationOrderBaseline = order;
+        }
+
+        _session.History.Record($"Reorder stops of journey {journey.Name}",
+            undo: () => Apply(before), redo: () => Apply(after),
+            canApply: () => _session.Solution.Projects.Contains(project.Model) && project.Model.Journeys.Contains(journey.Model),
+            owner: project.Model);
+        if (!_session.IsAutoSaveSuppressed) _session.SaveSolutionInternalAsync().Observe(ReportSaveFailed);
     }
 
     private bool CanAddStation() => SelectedJourney != null;
@@ -259,9 +317,12 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
     {
         var journey = SelectedJourney;
         if (journey is null) return;
-        journey.Model.Stations.Add(new Station { Name = name, IsExitOnLeft = false });
-        journey.RefreshStations();
-        SelectedStation = journey.Stations.LastOrDefault();
+        if (SelectedProject is not { } project) return;
+        var station = new Station { Name = name, IsExitOnLeft = false };
+        var view = new StationViewModel(station, project.Model);
+        SolutionHistoryEdits.Add(_session, $"Add stop {name} to journey {journey.Name}", project.Model,
+            journey.Model.Stations, journey.Stations, station, view, StationsEdited(journey), onSaveFailed: ReportSaveFailed);
+        SelectedStation = view;
     }
 
     public bool IsJourneyListExpanded

@@ -85,7 +85,7 @@
                 <TextBox
                     Header="Name"
                     PlaceholderText="Station name"
-                    Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
 
                 <!--<TextBox
                     Height="60"
