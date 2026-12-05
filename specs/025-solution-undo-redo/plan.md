@@ -85,7 +85,9 @@ SharedUI/
     |   |-- SolutionSession.cs               # Property-change capture, SuppressAutoSave/IsApplyingHistory coordination, lifecycle clear
     |   `-- TrackPlanEditorService.cs        # Slice 4: records TrackPlan commands into ISolutionHistoryService (retires UndoRedoService<T>)
     `-- ViewModel/
-        |-- MainWindowViewModel.cs           # Slice 2: UndoCommand, RedoCommand, UndoTooltip/RedoTooltip, HistoryStatusMessage
+        |-- MainWindowViewModel.History.cs   # Slice 2: UndoCommand, RedoCommand, UndoTooltip/RedoTooltip, HistoryStatusMessage, shortcut + commit entry points
+        |-- ../Service/SolutionShortcutGuard.cs          # Slice 2: platform-neutral "focused element owns Ctrl+Z" check
+        |-- ../Service/SolutionHistoryCommandRunner.cs   # Slice 2: AggregateException-safe Undo/Redo (reused by EventManager in 3B1)
         |-- EventManagerViewModel.cs         # Slice 3B: removes private _undo/_redo JSON stacks; delegates to ISolutionHistoryService
         |-- TrackPlanViewModel.cs            # Slice 4: delegates Undo/Redo/CanUndo/CanRedo to shared history
         `-- {SolutionPage,Z21Assignment,LocomotivesPage,LocomotiveManagement,WagonsPage,TrainsPage,StationsPage,JourneysPage,WorkflowLibrary,SignalBox*,TimetablePage}ViewModel.cs
@@ -96,7 +98,7 @@ MOBAflow/
 |-- Controls/Matrix/View5x5.xaml                         # Slice 3B: Matrix Name LostFocus alignment
 |-- Service/TrackPlanSolutionBinder.cs                   # Slice 4: mirrors Undo/Redo TrackPlan restorations to Project.TrackPlan
 `-- View/
-    |-- MainWindow.xaml(.cs)                 # Slice 2: Undo/Redo AppBarButtons, Polite history InfoBar, focus-guarded Ctrl+Z/Y
+    |-- MainWindow.xaml(.cs), MainWindow.History.cs  # Slice 2: Undo/Redo AppBarButtons + accelerators, Polite history InfoBar, Narrator announcement, focus commit
     |-- EventManagerPage.xaml                # Slice 3B: binds Undo/Redo buttons to shared history
     `-- TrackPlanPage.xaml(.cs)              # Slice 4: delegates toolbar/accelerators to shared history without double-execution
 
@@ -107,13 +109,16 @@ Test/
 |-- SharedUI/
 |   |-- SolutionHistoryServiceTests.cs       # Slice 1: bounded 100-step, GC, coalescing, nested scopes, rollback, missing-target skip
 |   |-- SolutionSessionHistoryTests.cs       # Slice 1: lifecycle, load failure, zero Z21 commands, InPort counter isolation
-|   |-- MainWindowViewModelHistoryTests.cs   # Slice 2: shell commands, tooltips, focus-guard helper
+|   |-- MainWindowViewModelHistoryTests.cs   # Slice 2: shell commands, tooltips, AggregateException, shortcut wiring, text-edit commit
+|   |-- SolutionShortcutGuardTests.cs        # Slice 2: text inputs keep Ctrl+Z
+|   |-- SolutionSessionHistoryTests.Z21Scope.cs  # Slice 2: Z21 assign is one step
 |   |-- EventManagerEventPlanTests.cs        # Slice 3B: cross-journey/cross-page Undo/Redo without local stack
 |   `-- MultiPageUndoRedoAcceptanceTests.cs  # Slice 3B/4: Locomotive -> Journey -> EventManager -> TrackPlan end-to-end
 |-- TrackPlanRenderer/
 |   `-- TrackLayoutArchitectureTests*.cs     # Slice 4: updated for shared history integration
 `-- Architecture/
-    `-- AccessibleNameArchitectureTests.cs   # Slice 2: verifies Undo/Redo AppBarButtons accessible names
+    |-- AccessibleNameArchitectureTests.cs   # existing generic button-name scan covers the new buttons
+    `-- MainWindowHistoryXamlTests.cs        # Slice 2: names, help text, icons, accelerators, polite InfoBar
 ```
 
 ### Key Design Decisions
@@ -135,7 +140,8 @@ Test/
 4. **Slice Breakdown (Master-Merge Rule: `<= 25` files / `<= 400` lines each)**:
    - **Slice 1 — Core `ISolutionHistoryService` & `SolutionSession` Integration (`Risk H`)**: Implement `ISolutionHistoryService`, `SolutionHistoryService` (100-step bound, coalescing, nested scopes, rollback on uncommitted dispose, skip-and-discard missing target + message, reference clearing), integrate with `SolutionSession` (`ConditionalWeakTable` property snapshots on `TrackChanges`-attached wrappers, runtime refresh via `IProjectRuntimeHost.UpdateAsync`/`ReplaceAsync`, zero hardware commands) + DI (`MobaWinUiServiceCollectionExtensions`, `TestSolutionSessions`), and add `SolutionHistoryServiceTests` + `SolutionSessionHistoryTests`.
    - **Slice 2 — Shell Commands, Focus-Safe Shortcuts & Toolbar UI (`Risk M`)**: Add `UndoCommand` / `RedoCommand` / tooltips / `HistoryStatusMessage` to `MainWindowViewModel`, add `SolutionShortcutGuard`, add Undo/Redo `AppBarButton`s + closable `Polite` history `InfoBar` + `Ctrl+Z`/`Ctrl+Y` handling in `MainWindow.xaml(.cs)`, and add `MainWindowViewModelHistoryTests` + `AccessibleNameArchitectureTests` assertions.
-   - **Slice 3 (`3A` & `3B`) — Page ViewModels & Event Manager Unification (`Risk M`)**:
+   - **Slice 2 decisions (implemented)**: (a) Accelerators live on the Undo/Redo `AppBarButton`s (`Ctrl+Z`; `Ctrl+Y` and `Ctrl+Shift+Z` for Redo) and their `Invoked` handler asks `MainWindowViewModel.TryHandleHistoryShortcut` with the focused element; a `TextBox`, `NumberBox`, `PasswordBox`, `RichEditBox` or `AutoSuggestBox` (matched by type name along the base chain, so SharedUI stays free of WinUI types) leaves `Handled = false` and keeps its native text undo. (b) Text commit: `FocusManager.GotFocus` / `LostFocus` and Enter call `CommitCoalescing()` when a text input is involved; both directions are used because the binding update and the focus event are not ordered. This covers all text inputs app-wide without touching each XAML template, so FR-006 template edits in 3A/3B only change binding triggers. (c) The tooltip and `AutomationProperties.HelpText` carry the step description ("Undo: Edit Name"); `AutomationProperties.Name` stays the stable "Undo"/"Redo". (d) Narrator: success is announced with `RaiseNotificationEvent(ActionCompleted)`, skipped/failed steps through the `Polite` `InfoBar`. (e) Z21 assign is wrapped in `BeginScope("Assign Z21")` (one step). (f) `EventManagerViewModel` has no shared-history call yet (private stack), so its `AggregateException` handling moves to 3B1 together with the delegation; it reuses `SolutionHistoryCommandRunner`. (g) Known gap until 3A: step descriptions are "Edit <PropertyName>" without the entity name.
+   - **Slice 3 (`3A0`, `3A1`, `3A2`, `3B1`, `3B2`) — Page ViewModels & Event Manager Unification (`Risk M`)**: see the revised delivery plan in `spec.md` (coverage audit of 2026-12-05); each sub-slice stays `<= 400` lines / `<= 25` files. Original scope:
      - `3A`: Wire compound `BeginScope` / explicit `Record` transactions and wrapper refresh into `SolutionPageViewModel`, `Z21AssignmentViewModel`, `LocomotivesPageViewModel`, `LocomotiveManagementViewModel`, `WagonsPageViewModel`, `TrainsPageViewModel`, `StationsPageViewModel`, `JourneysPageViewModel`, and align `EntityTemplates.xaml` (`StationTemplate` `LostFocus`), with page Undo/Redo unit tests.
      - `3B`: Wire explicit `BeginScope` / `Record` transactions into `WorkflowLibraryViewModel`, `SignalBox*ViewModel`, `MatrixPageViewModel` (`View5x5.xaml` `LostFocus`), `TimetablePageViewModel`, **remove `EventManagerViewModel`'s private `_undo`/`_redo` JSON stacks**, bind `EventManagerPage.xaml` Undo/Redo to shared history, and add cross-page `EventManagerEventPlanTests` + `MultiPageUndoRedoAcceptanceTests`.
    - **Slice 4 — `TrackPlan` Editor Integration (`Risk H`)**: Integrate `TrackPlanEditorService`, `TrackPlanViewModel`, `TrackPlanSolutionBinder`, and `TrackPlanPage.xaml(.cs)` with `ISolutionHistoryService`; retire `TrackPlan.Editor/UndoRedoService.cs` and update `MobaWinUiServiceCollectionExtensions` + `Test/TrackPlanRenderer/TrackLayoutArchitectureTests*.cs`; extend `MultiPageUndoRedoAcceptanceTests` with `TrackPlan` steps.
