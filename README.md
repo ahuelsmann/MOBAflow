@@ -121,6 +121,12 @@ standalone hardware color test.
 
 [Display architecture and current limitations](docs/developer/PROJECT-REFERENCE.md#display-pipeline)
 
+## Architecture overview
+
+![MOBAflow architecture overview showing the Windows desktop app, MOBAsmart, MOBApi, Z21, MOBAdisplay and event workflows](docs/images/mobaflow-architecture.png)
+
+This illustrated overview shows how the apps and hardware fit together. For component boundaries and communication paths, see the [architecture guide](docs/developer/ARCHITECTURE.md).
+
 ## Interactive demo (MOBAdemo)
 
 Explore the MOBAflow desktop interface directly in your browser at
