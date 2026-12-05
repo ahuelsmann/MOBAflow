@@ -194,6 +194,8 @@ export interface CollectionField {
   value: string | number | boolean;
   /** Choices of a `select` field. */
   options?: string[];
+  /** Smallest accepted value of a `number` field (default 0). */
+  min?: number;
 }
 
 export interface CollectionList {
