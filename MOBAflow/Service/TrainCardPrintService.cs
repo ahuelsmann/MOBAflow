@@ -30,6 +30,7 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
     private const double MillimetersPerInch = 25.4;
     private const double SectionPaddingDip = 8.0;
     private const double FragmentSpacingDip = 2.0;
+    private const string PhotoField = "Photo";
 
     private readonly WinUiWindowContext _windowContext;
     private readonly IUiDispatcher _uiDispatcher;
@@ -192,9 +193,36 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
         private string? _lastMediaNote;
         private string? _lastPaginationFailure;
         private bool _disposed;
+        private readonly Dictionary<int, TrainCardPhotoLoader.LoadedPhoto> _photos = [];
+        private readonly Dictionary<int, (double Width, double Height)> _photoSizes = [];
+
+        /// <summary>Decodes the stored locomotive photos once on the UI thread; missing or unreadable photos are skipped.</summary>
+        private async Task LoadPhotosAsync(CancellationToken cancellationToken)
+        {
+            foreach (var pos in snapshot.Positions)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (!pos.HasPhoto)
+                {
+                    continue;
+                }
+
+                var photo = await TrainCardPhotoLoader.LoadAsync(pos.PhotoPath).ConfigureAwait(true);
+                if (photo is not null)
+                {
+                    _photos[pos.SourceIndex] = photo;
+                }
+            }
+        }
 
         public async Task<TrainCardPrintResult> RunAsync(CancellationToken cancellationToken)
         {
+            await LoadPhotosAsync(cancellationToken).ConfigureAwait(true);
+
             try
             {
                 _printManager = PrintManagerInterop.GetForWindow(hwnd);
@@ -642,6 +670,21 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
                     bodyFontDip,
                     FontWeights.SemiBold);
 
+                if (_photos.TryGetValue(pos.SourceIndex, out var photo)
+                    && TrainCardPhotoLayout.Fit(photo.PixelWidth, photo.PixelHeight, printableWidth, TrainCardPhotoLayout.PrintMaxHeightDip) is { } photoSize)
+                {
+                    _photoSizes[pos.SourceIndex] = photoSize;
+                    fragments.Add(new TrainCardMeasuredFragment(
+                        Scope: TrainCardFragmentScope.Position,
+                        SourceIndex: pos.SourceIndex,
+                        Position: pos.Position,
+                        Field: PhotoField,
+                        TextStart: 0,
+                        TextLength: 0,
+                        Text: string.Empty,
+                        Height: photoSize.Height + FragmentSpacingDip));
+                }
+
                 AddWrappedFragments(
                     TrainCardFragmentScope.Position,
                     pos.SourceIndex,
@@ -761,7 +804,7 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
             return Math.Ceiling(probe.DesiredSize.Height);
         }
 
-        private static List<UIElement> BuildFinalizedPageVisuals(
+        private List<UIElement> BuildFinalizedPageVisuals(
             IReadOnlyList<TrainCardPrintPage> pages,
             PrintPageDescription description,
             double headerFontDip,
@@ -832,6 +875,22 @@ internal sealed partial class TrainCardPrintService : ITrainCardPrintService
                     }
 
                     var frag = placed.Fragment;
+                    if (frag.Field == PhotoField
+                        && frag.SourceIndex is { } photoIndex
+                        && _photos.TryGetValue(photoIndex, out var photoToShow)
+                        && _photoSizes.TryGetValue(photoIndex, out var photoBox))
+                    {
+                        bodyPanel.Children.Add(new Image
+                        {
+                            Source = photoToShow.Image,
+                            Width = photoBox.Width,
+                            Height = photoBox.Height,
+                            Stretch = Stretch.Uniform,
+                            HorizontalAlignment = HorizontalAlignment.Left
+                        });
+                        continue;
+                    }
+
                     var isTitle = frag.Scope == TrainCardFragmentScope.CardHeader && frag.Field == "TrainName";
                     var isBold = isTitle || frag.Field is "Summary" or "SourceLabel" or "Orientation" or "Diagnostic" or "SourceDiagnostic" or "UnavailableState";
                     var fontDip = isTitle ? titleFontDip : bodyFontDip;

@@ -73,6 +73,46 @@ internal sealed partial class LocomotivesPageViewModelTests : IDisposable
     }
 
     [Test]
+    public void LocomotiveSearch_MatchesNameFullGuidAndShortIdCaseInsensitively_ReturningDuplicates()
+    {
+        var project = _session.SelectedProject!;
+        var first = AddLocomotive(project, "BR 218", "3f2a9c0b-1d4e-4a7b-8c91-0a1b2c3d4e5f");
+        var second = AddLocomotive(project, "V 200", "11111111-2222-3333-4444-0A1B2C3D4E5F");
+        var other = AddLocomotive(project, "E 03", "11111111-2222-3333-4444-aaaaaaaaaaaa");
+
+        _page.LocomotiveSearchText = "br 218";
+        Assert.That(_page.FilteredLocomotiveLibrary, Is.EqualTo(new[] { first }));
+        _page.LocomotiveSearchText = "3F2A9C0B-1D4E-4A7B-8C91-0A1B2C3D4E5F";
+        Assert.That(_page.FilteredLocomotiveLibrary, Is.EqualTo(new[] { first }));
+        _page.LocomotiveSearchText = "0a1b2c3d4e5f";
+        Assert.That(_page.FilteredLocomotiveLibrary, Is.EqualTo(new[] { first, second }));
+        _page.LocomotiveSearchText = "AAAA";
+        Assert.That(_page.FilteredLocomotiveLibrary, Is.EqualTo(new[] { other }));
+        _page.LocomotiveSearchText = string.Empty;
+        Assert.That(_page.FilteredLocomotiveLibrary, Has.Count.EqualTo(3));
+    }
+
+    [Test]
+    public void LocomotiveViewModel_ExposesFullGuidTextAndShortId()
+    {
+        var locomotive = new LocomotiveViewModel(new Locomotive { Id = Guid.Parse("3f2a9c0b-1d4e-4a7b-8c91-0a1b2c3d4e5f") });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(locomotive.IdText, Is.EqualTo("3f2a9c0b-1d4e-4a7b-8c91-0a1b2c3d4e5f"));
+            Assert.That(locomotive.ShortId, Is.EqualTo("0A1B2C3D4E5F"));
+        }
+    }
+
+    private static LocomotiveViewModel AddLocomotive(ProjectViewModel project, string name, string id)
+    {
+        var model = new Locomotive { Id = Guid.Parse(id), Name = name };
+        project.Model.Locomotives.Add(model);
+        var viewModel = new LocomotiveViewModel(model);
+        project.Locomotives.Add(viewModel);
+        return viewModel;
+    }
+
+    [Test]
     public async Task ShowUsage_ForwardsSelection_WithoutChangingDeleteOrSaving()
     {
         _page.AddLocomotiveCommand.Execute(null);
