@@ -172,7 +172,6 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
 
         if (value != null && !_disposed)
         {
-            _session.TrackChanges(value);
             value.VehiclesModified += SelectedTrain_VehiclesModified;
             value.RefreshVehicleItems();
         }

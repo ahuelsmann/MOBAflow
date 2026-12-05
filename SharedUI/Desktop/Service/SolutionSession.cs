@@ -40,6 +40,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private static readonly HashSet<string> NonPersistentProperties = new(StringComparer.Ordinal)
     {
         "IsSelected", "IsExpanded", "IsHighlighted", "IsCurrentStation", "CurrentStation", "CurrentPos",
+        "IsPickerSelected", "CanvasX", "CanvasY", "HasCustomPosition", "HasValidationIssue", "ValidationMessage",
     };
 
     private static readonly Action<ILogger, Exception?> LogRuntimeUpdateFailed =
@@ -132,6 +133,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         SolutionViewModel = new SolutionViewModel(solution, _viewModelServices);
         HasSolution = solution.Projects.Count > 0;
         SelectedProject = SolutionViewModel.Projects.FirstOrDefault();
+        TrackSolutionTree();
     }
 
     /// <inheritdoc />
@@ -351,12 +353,14 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     }
 
     /// <inheritdoc />
-    public void TrackChanges(INotifyPropertyChanged source)
+    public void TrackChanges(INotifyPropertyChanged source) => TrackChangesCore(source, SelectedProject);
+
+    private void TrackChangesCore(INotifyPropertyChanged source, ProjectViewModel? owner)
     {
         ArgumentNullException.ThrowIfNull(source);
         source.PropertyChanged -= OnTrackedModelPropertyChanged;
         source.PropertyChanged += OnTrackedModelPropertyChanged;
-        if (SelectedProject is { } owner)
+        if (owner is not null)
         {
             _trackedOwners.AddOrUpdate(source, owner);
         }
@@ -403,43 +407,11 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         _saveSemaphore.Dispose();
     }
 
-    partial void OnSelectedProjectChanged(ProjectViewModel? oldValue, ProjectViewModel? newValue)
+    partial void OnSelectedProjectChanged(ProjectViewModel? value)
     {
         // Selecting a project only decides which runtime the UI shows; every project keeps running.
-        _projectRuntimes.SelectProject(newValue?.Model.Id);
-        if (oldValue != null)
-        {
-            UntrackChanges(oldValue);
-        }
-
-        if (newValue == null)
-        {
-            return;
-        }
-
-        TrackChanges(newValue);
-        foreach (var workflow in newValue.Workflows)
-        {
-            TrackChanges(workflow);
-        }
-
-        foreach (var train in newValue.Trains)
-        {
-            TrackChanges(train);
-        }
-    }
-
-    partial void OnSelectedJourneyChanged(JourneyViewModel? oldValue, JourneyViewModel? newValue)
-    {
-        if (oldValue != null)
-        {
-            UntrackChanges(oldValue);
-        }
-
-        if (newValue != null)
-        {
-            TrackChanges(newValue);
-        }
+        // Change tracking does not depend on the selection: every wrapper is tracked from SolutionSession.Tracking.cs.
+        _projectRuntimes.SelectProject(value?.Model.Id);
     }
 
     private void OnTrackedModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -625,7 +597,8 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         TrainViewModel vm => Solution.Projects.Any(p => p.Trains.Contains(vm.Model)),
         WorkflowViewModel vm => Solution.Projects.Any(p => p.Workflows.Contains(vm.Model)),
         JourneyViewModel vm => Solution.Projects.Any(p => p.Journeys.Contains(vm.Model)),
-        StationViewModel vm => Solution.Projects.Any(p => p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
+        StationViewModel vm => Solution.Projects.Any(p => p.Stations.Contains(vm.Model) || p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
+        PlatformViewModel vm => Solution.Projects.Any(p => p.Stations.Concat(p.Journeys.SelectMany(j => j.Stations)).Any(s => s.Platforms.Contains(vm.Model))),
         WagonViewModel vm => Solution.Projects.Any(p => p.PassengerWagons.Contains(vm.Model) || p.GoodsWagons.Contains(vm.Model)),
         _ => true,
     };
@@ -637,6 +610,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
                     && p.GetMethod is { IsPublic: true }
                     && p.SetMethod is { IsPublic: true }
                     && p.GetIndexParameters().Length == 0
+                    && !typeof(System.Windows.Input.ICommand).IsAssignableFrom(p.PropertyType)
                     && !IsNonPersistentProperty(p.Name))
                 .ToDictionary(static p => p.Name, StringComparer.Ordinal));
 
