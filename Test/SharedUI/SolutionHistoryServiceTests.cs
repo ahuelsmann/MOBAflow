@@ -47,6 +47,48 @@ internal static class SolutionHistoryServiceTests
     }
 
     [Test]
+    public static void BlockedStep_KeepsItsEntryAndExplainsWhy_ForUndoAndRedo()
+    {
+        var history = new SolutionHistoryService();
+        var (value, blocked) = (0, true);
+        history.Record("Delete X", () => value = 0, () => value = 1, blockedReason: undo => blocked && !undo ? "Redo blocked." : null);
+
+        var undone = history.Undo();
+        var redoBlocked = history.Redo();
+        var statusWhileBlocked = history.StatusMessage;
+        var countsWhileBlocked = (history.UndoCount, history.RedoCount, value);
+        blocked = false;
+        var redone = history.Redo();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undone, Is.True);
+            Assert.That(redoBlocked, Is.False);
+            Assert.That(statusWhileBlocked, Is.EqualTo("Redo blocked."));
+            Assert.That(countsWhileBlocked, Is.EqualTo((0, 1, 0)));
+            Assert.That(redone, Is.True);
+            Assert.That((history.UndoCount, history.RedoCount, value), Is.EqualTo((1, 0, 1)));
+        }
+    }
+
+    [Test]
+    public static void BlockedUndo_LeavesTheEntryOnTheUndoStack()
+    {
+        var history = new SolutionHistoryService();
+        var value = 1;
+        history.Record("Add X", () => value = 0, () => value = 1, blockedReason: undo => undo ? "Undo blocked." : null);
+
+        var undone = history.Undo();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undone, Is.False);
+            Assert.That((history.UndoCount, history.RedoCount, value), Is.EqualTo((1, 0, 1)));
+            Assert.That(history.StatusMessage, Is.EqualTo("Undo blocked."));
+        }
+    }
+
+    [Test]
     public static void SkippedTarget_SetsStatusMessageAndDropsStep()
     {
         var (history, exists) = (new SolutionHistoryService(), true);

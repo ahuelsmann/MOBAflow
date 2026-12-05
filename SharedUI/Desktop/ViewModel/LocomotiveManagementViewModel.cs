@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 using Domain;
 using Desktop.Service;
 using Interface;
+using Microsoft.Extensions.Logging;
 using System.Collections.ObjectModel;
 
 public sealed record AddressFindingViewModel(
@@ -23,12 +24,16 @@ public sealed record AddressFindingViewModel(
 /// </summary>
 public sealed partial class LocomotiveManagementViewModel : ObservableObject
 {
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{OperationName} failed")]
+    private static partial void LogSaveFailed(ILogger logger, string operationName, Exception exception);
+
     private readonly IDigitalAddressConflictDetector _conflictDetector;
     private readonly ILocomotiveLibraryService _libraryService;
     private readonly ILocomotivePassportHtmlRenderer _passportRenderer;
     private readonly IDecoderCvService _decoderCvService;
     private readonly IFilePickerService _filePicker;
     private readonly ISolutionSession _session;
+    private readonly ILogger<LocomotiveManagementViewModel> _logger;
     private Project? _project;
     private Locomotive? _locomotive;
 
@@ -38,7 +43,8 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
         ILocomotivePassportHtmlRenderer passportRenderer,
         IDecoderCvService decoderCvService,
         IFilePickerService filePicker,
-        ISolutionSession session)
+        ISolutionSession session,
+        ILogger<LocomotiveManagementViewModel> logger)
     {
         _conflictDetector = conflictDetector ?? throw new ArgumentNullException(nameof(conflictDetector));
         _libraryService = libraryService ?? throw new ArgumentNullException(nameof(libraryService));
@@ -46,6 +52,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
         _decoderCvService = decoderCvService ?? throw new ArgumentNullException(nameof(decoderCvService));
         _filePicker = filePicker ?? throw new ArgumentNullException(nameof(filePicker));
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     public ObservableCollection<AddressFindingViewModel> AddressFindings { get; } = [];
@@ -126,6 +133,8 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             SelectedWhistleRule = null;
     }
 
+    private void ReportSaveFailure(Exception exception) => LogSaveFailed(_logger, "Save whistle rules", exception);
+
     [RelayCommand]
     private void AddWhistleRule()
     {
@@ -141,7 +150,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             Enabled = false
         };
         SolutionHistoryEdits.Add(_session, $"Add whistle rule {rule.Name} of {_locomotive.Name}", _project,
-            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed);
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed, onSaveFailed: ReportSaveFailure);
         SelectedWhistleRule = rule;
         OperationStatus = "Whistle rule added. Configure its feedback input and timing.";
     }
@@ -153,7 +162,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             return;
         var rule = SelectedWhistleRule;
         SolutionHistoryEdits.Remove(_session, $"Delete whistle rule {rule.Name}", _project,
-            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed);
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed, onSaveFailed: ReportSaveFailure);
         SelectedWhistleRule = null;
         OperationStatus = "Whistle rule removed.";
     }

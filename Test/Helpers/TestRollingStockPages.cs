@@ -19,7 +19,8 @@ internal sealed partial class TestRollingStockPages : IDisposable
 
     // The test fixture owns this collection; returned pages stay alive until its teardown.
     public LocomotivesPageViewModel GetLocomotivesPage(
-        ISolutionSession session, ISolutionIoService? files = null, ILocomotiveTrainRuntimeUsageReader? usageReader = null)
+        ISolutionSession session, ISolutionIoService? files = null, ILocomotiveTrainRuntimeUsageReader? usageReader = null,
+        IProjectRuntimeSnapshots? runtimeSnapshots = null)
     {
         var detector = new Mock<IDigitalAddressConflictDetector>();
         detector.Setup(service => service.Detect(It.IsAny<Moba.Domain.Project>()))
@@ -32,7 +33,7 @@ internal sealed partial class TestRollingStockPages : IDisposable
         var usage = CreateUsage(session, usageReader);
         _pages.Add(usage);
         var page = new LocomotivesPageViewModel(session, TestFileServices.Photos(files),
-            TestLayouts.Create(persistence.Object), new LocomotivePageAnalysis(management, usage, CreateControl()),
+            TestLayouts.Create(persistence.Object), new LocomotivePageAnalysis(management, usage, CreateControl(runtimeSnapshots)),
             NullLogger<LocomotivesPageViewModel>.Instance, _ => { });
         _pages.Add(page);
         return page;
@@ -47,13 +48,14 @@ internal sealed partial class TestRollingStockPages : IDisposable
         IDecoderCvService? decoderCvService = null,
         IFilePickerService? filePicker = null) =>
         new(detector, new LocomotiveLibraryService(), new LocomotivePassportHtmlRenderer(),
-            decoderCvService ?? new DecoderCvService(), filePicker ?? new NullFilePickerService(), session);
+            decoderCvService ?? new DecoderCvService(), filePicker ?? new NullFilePickerService(), session,
+            NullLogger<LocomotiveManagementViewModel>.Instance);
 
-    private RuntimeLocomotiveControl CreateControl()
+    private RuntimeLocomotiveControl CreateControl(IProjectRuntimeSnapshots? runtimeSnapshots = null)
     {
         var snapshots = new Mock<IProjectRuntimeSnapshots>();
         snapshots.SetupGet(value => value.Snapshots).Returns([]);
-        var control = new RuntimeLocomotiveControl(snapshots.Object, new Mock<IUiDispatcher>().Object);
+        var control = new RuntimeLocomotiveControl(runtimeSnapshots ?? snapshots.Object, new Mock<IUiDispatcher>().Object);
         _pages.Add(control);
         return control;
     }
