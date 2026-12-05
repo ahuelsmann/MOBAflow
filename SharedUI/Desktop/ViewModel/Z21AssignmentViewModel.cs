@@ -89,9 +89,16 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
 
         // Selecting the project first lets the session track, save and report the change.
         _session.SelectedProject = project;
-        project.Z21IpAddress = candidate.IpAddress;
-        project.Z21Port = candidate.Port;
-        project.Z21SerialNumber = candidate.SerialNumber;
+
+        // IP, port and serial number are one operator action, so one Undo step reverts all three.
+        using (var scope = _session.History.BeginScope("Assign Z21"))
+        {
+            project.Z21IpAddress = candidate.IpAddress;
+            project.Z21Port = candidate.Port;
+            project.Z21SerialNumber = candidate.SerialNumber;
+            scope.Complete();
+        }
+
         RebuildUnassigned();
         return true;
     }

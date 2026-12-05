@@ -102,7 +102,10 @@ such as invalid references or conflicting data.
 
 - **Locomotives:** maintain names, digital addresses, photos and function
   assignments. The management area also supports decoder/CV
-  snapshots and printable locomotive passports.
+  snapshots and printable locomotive passports. The search box finds a
+  locomotive by name, by its complete ID, or by its **short ID** (see below).
+  Each locomotive shows its complete ID as a read-only **ID (GUID)** field that
+  you can select and copy with the keyboard or mouse; it cannot be edited.
 - **Passenger Wagons** and **Goods Wagons:** maintain the wagon libraries.
 - **Trains:** compose ordered consists from locomotives and both wagon types.
 - **Train Control:** select a project locomotive, set direction, speed and
@@ -162,6 +165,20 @@ repeated occurrences separate, displaying **Reversed** orientation as text when
 set, configured locomotive DCC addresses (or **DCC not configured**), and local
 text explanations for missing, ambiguous, wrong-kind or null entries. Empty
 consists and unavailable sources are distinguished explicitly.
+
+A locomotive position shows its **short ID** instead of the long ID: the last
+12 characters of the locomotive ID in capital letters, for example
+`Locomotive · Short ID 0A1B2C3D4E5F`. The short ID is not guaranteed to be
+unique. To look a locomotive up, type the short ID (or its first four or more
+characters) into the locomotive search; if two locomotives share it, both are
+listed. The complete ID is in the **ID (GUID)** field of the locomotive and in
+`solution.json`. References that point to a locomotive that does not exist keep
+their complete ID in the explanation, because there is no record to look up.
+
+If a locomotive has a photo, the card shows it below the locomotive name, and
+the printed A5 card shows it at most 35 mm high with its proportions kept. When
+the photo file is missing or cannot be read, the card is shown and printed
+without a photo; nothing else changes.
 
 Edits or selection changes made after opening do not silently alter an open
 card; close and reopen **Train card** to capture a fresh snapshot. Keyboard
@@ -370,6 +387,37 @@ connect, and MOBApi rejects remote commands with invalid values. See the
 [project reference](../developer/PROJECT-REFERENCE.md#mobapi-endpoints). The bridge is
 designed for a trusted private LAN and must not be exposed to the public
 internet.
+
+## Undo and Redo
+
+The command bar at the top of the window has **Undo** and **Redo** buttons. Hover
+over a button to see the step it will revert or reapply, for example "Undo: Edit
+Name". The buttons are disabled while there is nothing to undo or redo. Screen
+readers announce each button by name, read the step description as help text, and
+announce the result after you use it, such as "Undid: Edit Name".
+
+| Key | Action |
+| --- | --- |
+| Ctrl+Z | Undo the latest step |
+| Ctrl+Y or Ctrl+Shift+Z | Redo the step you undid |
+
+While the cursor is inside a text field, **Ctrl+Z** and **Ctrl+Y** only undo or redo the
+typing in that field, so one key press never undoes two things. Press Tab or click
+elsewhere to finish the text edit; the whole edit then counts as one step. The history
+holds the latest 100 steps of the open solution and is cleared when you open or create
+another solution. It does not cover live operation such as train speeds, track power or
+counters, and it is not stored in the solution file.
+
+Undo and Redo are being extended page by page to cover everything saved in the
+solution file. At the moment they revert property edits (names, addresses and other
+fields) of the selected item and assigning a Z21 to a project in one step. Adding,
+deleting and reordering items, workflows, the signal box, matrices, the timetable and
+the Track Plan are not part of the shared history yet. The Event Manager and the Track
+Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
+Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
+
+If a step cannot be applied because the item it changed no longer exists, MOBAflow skips
+it and shows a message under the command bar that you can close.
 
 ## Useful Track Plan keys
 

@@ -34,6 +34,7 @@
 4. **Missing undo/redo target skipped with a message**: If an undo or redo step targets an entity or container that no longer exists, skip the invalid step safely without corrupting model state and show a concise user-facing status message.
 5. **Bounded history limit = 100 steps**: Keep at most `100` undoable steps per loaded solution, evicting oldest entries and clearing references to released objects immediately.
 6. **`Ctrl+Z` / `Ctrl+Y` inside a focused text input only affects that text box**: Global `Ctrl+Z` / `Ctrl+Y` shortcuts MUST NOT execute solution-level Undo/Redo while focus is inside a `TextBox` (or `NumberBox` / `PasswordBox` / `RichEditBox`), preventing double-undo.
+7. **Undo/Redo covers the ENTIRE `solution.json` (maintainer, 2026-12-05)**: "Please remember the shared Undo/Redo buttons in our command bar. The undo/redo system must cover changes to the ENTIRE solution.json." Every user edit of persisted content (property edits, add/remove/reorder of collection items, track-plan and signal-box edits) MUST be undoable through the shared history and the command-bar buttons; an edit surface that is not recorded is a defect, not an accepted gap. The coverage audit of 2026-12-05 (below) found that the Slice 1 mechanism records only property edits on the *selected* wrapper, so Slices 3A0-4 are required to reach the whole document (`FR-016`, `FR-017`).
 
 **Out of Scope**:
 - Persisting Undo/Redo history across application restarts or inside `solution.json` (history is in-memory per active `SolutionSession` only).
@@ -69,9 +70,35 @@ Every persisted `solution.json` surface in `Domain/Solution.cs` and `Domain/Proj
 | Matrices (`5x5`) | `MatrixPageViewModel`, `ViewModel5x5` | Add, delete, rename (`LostFocus`), LED pixel/color definition edits | Slice 3B |
 | Timetable Definitions & Policy | `TimetablePageViewModel`, `TimetableService`, `TimetablePolicy` | Persisted service/call definition & policy edits; runtime arrival/delay projections excluded | Slice 3B |
 | Track Plan (`TrackPlanDocument`) | `TrackPlanEditorService`, `TrackPlanViewModel`, `TrackPlanSolutionBinder` | Place, drag-move gesture (grouped), snap, rotate, disconnect, delete, assign feedback InPort; `UndoRedoService<T>` retired | Slice 4 |
+| Interlocking definition (`Project.Interlocking`: turnouts, signals, blocks, connections, bindings) | none today (read-only view in `InterlockingControlViewModel`; no editor writes it) | No user edit path exists. Any editor added later MUST record through `ISolutionHistoryService` (`FR-016`); the coverage guard (`FR-017`) fails until it is registered | Guard in Slice 5; editor slice TBD |
 | *Excluded: Runtime Counters* | `InPortCounterService`, `FileInPortCounterStore` | Never recorded, never altered by Undo/Redo (`#139`) | Excluded |
 | *Excluded: Live Operations & Hardware* | `TrainControlViewModel`, `IMobaRuntime`, `IZ21`, `ActionExecutor` | Live speeds, DCC/Z21 sends, workflow execution, signal aspects, diagnostics, recorder/monitor | Excluded |
 | *Excluded: App & UI Preferences* | `AppSettings`, `UiSettings`, `LayoutPersistenceService`, View state | Theme, language (`#140`), panel widths/expansion, `IsSelected`, `SearchText`, `FilterText` | Excluded |
+
+### Coverage Audit (2026-12-05, state of `main` after Slice 1)
+
+"Recorded" means: an edit is pushed to `ISolutionHistoryService` today. Slice 1 records only property edits (`SolutionSession.TrackChanges`) on wrappers that a page attached explicitly; no add/remove/reorder of any collection is recorded anywhere.
+
+| `solution.json` area | Recorded today | Not recorded today | Slice |
+| --- | --- | --- | --- |
+| `Solution.Name` | - | Edit (`SolutionViewModel` is never attached to `TrackChanges`; the `IsTargetInSolution` branch for it is unused) | 3A0 |
+| `Solution.Projects` add/remove | - | `AddProject`, `RemoveProject` (`SolutionSession`) | 3A2 |
+| `Project.Name`, `Z21` (IP, port, serial) | Property edits of the *selected* project; Z21 assign is one step since Slice 2 (`BeginScope`) | Z21 removal/clear, non-selected project edits | 3A0, 3A2 |
+| `Locomotives` | Property edits of the selected locomotive (`LocomotivesPageViewModel`), photo path via the same wrapper | Add, delete, duplicate; function configuration (nested); non-selected rows | 3A0, 3A1 |
+| `LocomotiveWhistleRules` | - | Add, delete, edit | 3A1 |
+| `PassengerWagons`, `GoodsWagons` | Property edits of the selected wagon | Add, delete, photo for non-selected | 3A0, 3A1 |
+| `Trains` + consist | Property edits of every train of the selected project (attached on project selection) | Add, delete, consist add/remove/reorder (`TrainViewModel`) | 3A1 |
+| `Stations` + `Platforms` | Property edits of the selected station | Platform property edits (`PlatformViewModel`), add/delete station and platform | 3A0, 3A2 |
+| `Journeys` + stops | Property edits of the selected journey | Stop add/delete/reorder, city import, add/delete journey | 3A2 |
+| `Journey.EventPlan` (Event Manager) | Private JSON stack in `EventManagerViewModel`, NOT in the shared history | Everything in the shared history | 3B1 |
+| `Workflows` + actions | Workflow property edits for workflows present at project selection | Create/duplicate/delete workflow (a new workflow is not attached until the project is reselected), action add/delete/reorder/edit and payload (`WorkflowActionViewModel` never attached), node layout | 3B1 |
+| `SignalBoxPlan` | - | All (`SignalBoxPageViewModel`, `SignalBoxCanvasControl` mutate the model directly) | 3B2 |
+| `Matrices` (5x5) | - | All (`MatrixPageViewModel`, `View5x5`) | 3B2 |
+| `TimetableServices`, `TimetablePolicy` | - | All (`TimetablePageViewModel`) | 3B2 |
+| `TrackPlan` | Private `UndoRedoService<T>` stack in `TrackPlan.Editor`, NOT in the shared history | Everything in the shared history | 4 |
+| `Interlocking` | n/a | No edit path exists | Guard in 5 |
+
+**Spec deltas from this audit**: the matrix above already assigns every area except `Interlocking` to a slice, so no area was excluded by the spec. Two things were missing and are added: (1) the mechanism gap (selection-bound tracking, nested wrappers, new rows) as `FR-016` and the new slice `3A0`; (2) a regression guard that keeps the document fully covered as the domain grows (`FR-017`). Slice 3A and 3B are split further (3A0/3A1/3A2, 3B1/3B2) to stay within the `<= 400` line budget.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -175,6 +202,10 @@ An operator loads a new or existing solution (or encounters a failed load), runs
 - **FR-014**: In Slice 4 (final v1 code slice), `TrackPlanEditorService`, `TrackPlanViewModel`, `TrackPlanSolutionBinder`, and `TrackPlanPage.xaml(.cs)` MUST integrate into `ISolutionHistoryService` (capturing segment placement, grouped pointer drag/move gestures, snap, rotation, disconnect, delete, and feedback InPort assignment as shared history steps); `TrackPlan.Editor/UndoRedoService.cs` and its DI registration MUST be retired cleanly without leaving a competing history stack, and `Test/TrackPlanRenderer/TrackLayoutArchitectureTests*.cs` MUST be updated in the same slice.
 - **FR-015**: Automated architecture/unit/acceptance tests MUST enforce zero third-party history packages, bounded `100`-step eviction, cross-page Undo/Redo (including `TrackPlan`), zero Z21 hardware commands during replay, unchanged `InPort` counters, `TextBox` shortcut isolation, and clean rollback on failed compound scopes.
 
+- **FR-016**: Recording MUST NOT depend on UI selection or on which page was opened last. Every wrapper of a persisted entity (including `SolutionViewModel`, rows that are added after the project was selected, and nested wrappers such as `PlatformViewModel` and `WorkflowActionViewModel`) is attached to history tracking when it is created or loaded and detached when it is released; every add, remove, duplicate and reorder of a persisted collection records one step (`BeginScope` for compound actions). Together with `FR-012`, `FR-013` and `FR-014` this makes the whole `solution.json` undoable (maintainer decision 7).
+- **FR-017**: A coverage guard test walks the persisted object graph of `Solution` by reflection (`Domain` types reachable from `Solution`, public settable properties and collections, honoring `[JsonIgnore]`) and requires each member to be registered either with a covered history path (name of a test that mutates it and observes `CanUndo`) or with a documented exclusion (`FR-010`, `NonPersistentProperties`). Adding a persisted property or collection without registering it fails the build, so the whole-document guarantee cannot erode silently. The registry is filled slice by slice; Slice 5 turns it from warn-only into a hard failure.
+- **FR-018**: Shell Undo/Redo (Slice 2): `UndoCommand` / `RedoCommand` and the keyboard accelerators run through `SolutionHistoryCommandRunner`, which converts `AggregateException` (the history restored the model or reset itself) and subscriber failures into a status message instead of an unhandled exception; successful steps are announced to screen readers (`AutomationNotificationKind.ActionCompleted`) and skipped or failed steps through the `Polite` history `InfoBar`. `SolutionHistoryService` reports subscriber exceptions through `SubscriberFailed` (logged by `SolutionSession`) instead of swallowing them silently.
+
 ### Key Entities
 
 - **`ISolutionHistoryService`** (`SharedUI/Interface`): Platform-neutral contract owning the bounded Undo/Redo stack (`MaxCapacity = 100`), transaction scopes, coalescing, `IsApplyingHistory` guard, `StatusMessage`, and `HistoryChanged` notification.
@@ -194,7 +225,8 @@ An operator loads a new or existing solution (or encounters a failed load), runs
 
 ## Assumptions
 
-- Delivery is split into five small Master-Merge slices (`<= 25` files / `<= 400` changed lines per slice per `AGENTS.md`, splitting Slice 3 into `3A` and `3B` — and further splitting if any sub-slice approaches `25` files / `400` lines):
+- **Revised delivery plan (2026-12-05, after the coverage audit)**: Slice 2 shell UI (this slice) -> 3A0 tracking foundation independent of selection incl. `SolutionViewModel`, nested wrappers and `FR-017` guard (warn-only) -> 3A1 rolling stock and trains collections -> 3A2 stations/platforms, journeys, projects, Z21 removal -> 3B1 workflows/actions and Event Manager unification -> 3B2 signal box, matrix, timetable -> 4 track plan (`4a` editor service recording, `4b` binder/page and `UndoRedoService<T>` retirement) -> 5 docs, hard guard, closure. Event Manager and Track Plan keep their private stacks and page-local buttons until 3B1 and 4; their page-level `Ctrl+Z` accelerator (`TrackPlanPage`) stays closer to the focus than the shell one, so a key press never runs two undos.
+- Original plan (superseded where it differs): Delivery is split into five small Master-Merge slices (`<= 25` files / `<= 400` changed lines per slice per `AGENTS.md`, splitting Slice 3 into `3A` and `3B` — and further splitting if any sub-slice approaches `25` files / `400` lines):
   - **Slice 1**: `ISolutionHistoryService` / `SolutionHistoryService` core + `SolutionSession` integration + unit & runtime-safety tests.
   - **Slice 2**: Shell `MainWindowViewModel` commands, `MainWindow.xaml` Undo/Redo toolbar buttons, `Ctrl+Z`/`Ctrl+Y` focus-safe shortcuts, and skipped-target banner.
   - **Slice 3 (`3A` & `3B`)**: Entity/collection page ViewModels + `EntityTemplates.xaml`/`View5x5.xaml` `LostFocus` alignment (`3A`), plus `WorkflowLibraryViewModel`, `EventManagerViewModel` local stack removal, `SignalBox`, `Matrix`, and `Timetable` (`3B`).
