@@ -182,3 +182,43 @@ export interface ExampleData {
   signalBox: SignalBoxFile;
   texts: TextsFile;
 }
+
+export type CollectionFieldKind = 'text' | 'number' | 'toggle' | 'select';
+
+/** One labelled property of a collection item (FR-083); edits live in browser memory only. */
+export interface CollectionField {
+  label: string;
+  kind: CollectionFieldKind;
+  value: string | number | boolean;
+  /** Choices of a `select` field. */
+  options?: string[];
+}
+
+export interface CollectionList {
+  title: string;
+  entries: string[];
+}
+
+export interface CollectionItem {
+  id: string;
+  name: string;
+  fields: CollectionField[];
+  lists: CollectionList[];
+}
+
+export interface CollectionData {
+  title: string;
+  /** Singular noun used by the Add and Delete buttons, for example "journey". */
+  noun: string;
+  searchLabel: string;
+  /** Plain commands of the properties pane that only show the desktop hint. */
+  commands: string[];
+  /** Optional catalogue whose entries are added to the first list of the selected item. */
+  library: CollectionList | null;
+  items: CollectionItem[];
+}
+
+export interface CollectionsFile {
+  journeys: CollectionData;
+  locomotives: CollectionData;
+}

@@ -34,7 +34,7 @@
       "pathIconData": null,
       "featureToggleKey": "Journeys",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "timetable",
@@ -118,7 +118,7 @@
       "pathIconData": null,
       "featureToggleKey": "Locomotives",
       "badge": null,
-      "demoPage": false
+      "demoPage": true
     },
     {
       "key": "passengerwagons",

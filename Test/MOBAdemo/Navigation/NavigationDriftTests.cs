@@ -10,7 +10,7 @@ using Moba.Test.MOBAdemo.Build;
 [TestFixture]
 internal sealed class NavigationDriftTests
 {
-    private static readonly string[] DemoKeys = ["traincontrol", "workflows", "trackplaneditor", "signalbox"];
+    private static readonly string[] DemoKeys = ["traincontrol", "journeys", "workflows", "locomotives", "trackplaneditor", "signalbox"];
 
     private static readonly string[] BoldKeys = ["traincontrol", "journeys"];
 
@@ -88,7 +88,7 @@ internal sealed class NavigationDriftTests
     }
 
     [Test]
-    public void NavigationJson_MarksExactlyTheFourDemoPages()
+    public void NavigationJson_MarksExactlyTheDemoPages()
     {
         Assert.That(Json().DemoKeys, Is.EquivalentTo(DemoKeys));
     }

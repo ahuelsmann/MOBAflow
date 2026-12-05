@@ -10,13 +10,13 @@ describe('navigation.json shape (the drift test in Test/MOBAdemo/Navigation comp
     expect(new Set(entries.map((entry) => entry.key)).size).toBe(entries.length);
   });
 
-  it('marks exactly the four demo pages as available', () => {
+  it('marks exactly the demo pages as available', () => {
     expect(
       entries
         .filter((entry) => entry.demoPage)
         .map((entry) => entry.key)
         .sort(),
-    ).toEqual(['signalbox', 'trackplaneditor', 'traincontrol', 'workflows']);
+    ).toEqual(['journeys', 'locomotives', 'signalbox', 'trackplaneditor', 'traincontrol', 'workflows']);
   });
 
   it('has bold entries only for Train Control and Journeys', () => {
