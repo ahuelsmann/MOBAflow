@@ -56,7 +56,11 @@ public sealed partial class MainWindowViewModel
     /// </summary>
     /// <param name="shortcut">The requested action.</param>
     /// <param name="focusedElement">The focused element at the time of the key press.</param>
-    /// <returns><see langword="true"/> when the shell executed the action (the key is handled).</returns>
+    /// <returns>
+    /// <see langword="false"/> only when a focused text input keeps the key for its own text undo; otherwise
+    /// <see langword="true"/>: the shell owns the key and runs the action when one is available (an empty history still
+    /// swallows the key, so it never falls through to another control).
+    /// </returns>
     public bool TryHandleHistoryShortcut(HistoryShortcut shortcut, object? focusedElement)
     {
         if (SolutionShortcutGuard.ShouldYield(focusedElement))
@@ -65,12 +69,11 @@ public sealed partial class MainWindowViewModel
         }
 
         var command = shortcut == HistoryShortcut.Undo ? UndoCommand : RedoCommand;
-        if (!command.CanExecute(null))
+        if (command.CanExecute(null))
         {
-            return false;
+            command.Execute(null);
         }
 
-        command.Execute(null);
         return true;
     }
 
@@ -125,13 +128,11 @@ public sealed partial class MainWindowViewModel
         _historyFailureMessage = result.FailureMessage;
         NotifyHistoryStateChanged();
 
-        // A skipped or failed step is announced through the polite status; a successful one gets a short sentence.
-        var announcement = result.Applied
-            ? $"{(undo ? "Undid" : "Redid")}: {result.Description}"
-            : HistoryStatusMessage;
-        if (!string.IsNullOrEmpty(announcement))
+        // Only a successful step gets a Narrator sentence; a skipped or failed one is announced once, by the polite InfoBar.
+        if (result.Applied)
         {
-            HistoryAnnouncementRaised?.Invoke(this, new HistoryAnnouncementEventArgs(announcement));
+            HistoryAnnouncementRaised?.Invoke(
+                this, new HistoryAnnouncementEventArgs($"{(undo ? "Undid" : "Redid")}: {result.Description}"));
         }
     }
 

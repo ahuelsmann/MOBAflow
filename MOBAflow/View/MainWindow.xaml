@@ -11,6 +11,21 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
     <Grid x:Name="RootGrid">
+        <!--  Solution Undo/Redo shortcuts. Grid is not invokable, so Handled=false only passes the key on to a focused text input.  -->
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator
+                Key="Z"
+                Invoked="OnUndoAccelerator"
+                Modifiers="Control" />
+            <KeyboardAccelerator
+                Key="Y"
+                Invoked="OnRedoAccelerator"
+                Modifiers="Control" />
+            <KeyboardAccelerator
+                Key="Z"
+                Invoked="OnRedoAccelerator"
+                Modifiers="Control,Shift" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -98,44 +113,28 @@
                             </AppBarButton.Icon>
                         </AppBarButton>
                         <AppBarSeparator />
-                        <!--  Shared solution Undo/Redo. Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z yield to a focused text input (see MainWindow.History.cs).  -->
+                        <!--  Shared solution Undo/Redo. The accelerators sit on RootGrid, not on these buttons: a button accelerator with Handled=false would invoke the button. The text override only shows the shortcut hint.  -->
                         <AppBarButton
                             AutomationProperties.HelpText="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}"
                             AutomationProperties.Name="Undo"
                             Command="{x:Bind ViewModel.UndoCommand}"
-                            KeyboardAcceleratorPlacementMode="Hidden"
+                            KeyboardAcceleratorTextOverride="Ctrl+Z"
                             Label="Undo"
                             ToolTipService.ToolTip="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}">
                             <AppBarButton.Icon>
                                 <FontIcon Glyph="&#xE7A7;" />
                             </AppBarButton.Icon>
-                            <AppBarButton.KeyboardAccelerators>
-                                <KeyboardAccelerator
-                                    Key="Z"
-                                    Invoked="OnUndoAccelerator"
-                                    Modifiers="Control" />
-                            </AppBarButton.KeyboardAccelerators>
                         </AppBarButton>
                         <AppBarButton
                             AutomationProperties.HelpText="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}"
                             AutomationProperties.Name="Redo"
                             Command="{x:Bind ViewModel.RedoCommand}"
-                            KeyboardAcceleratorPlacementMode="Hidden"
+                            KeyboardAcceleratorTextOverride="Ctrl+Y"
                             Label="Redo"
                             ToolTipService.ToolTip="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}">
                             <AppBarButton.Icon>
                                 <FontIcon Glyph="&#xE7A6;" />
                             </AppBarButton.Icon>
-                            <AppBarButton.KeyboardAccelerators>
-                                <KeyboardAccelerator
-                                    Key="Y"
-                                    Invoked="OnRedoAccelerator"
-                                    Modifiers="Control" />
-                                <KeyboardAccelerator
-                                    Key="Z"
-                                    Invoked="OnRedoAccelerator"
-                                    Modifiers="Control,Shift" />
-                            </AppBarButton.KeyboardAccelerators>
                         </AppBarButton>
                         <AppBarSeparator />
                         <!--  Simulation  -->

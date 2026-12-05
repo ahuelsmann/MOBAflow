@@ -527,7 +527,8 @@ public sealed partial class MainWindow
         FocusManager.LostFocus -= OnFocusManagerLostFocus;
     }
 
-    // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z: a focused text input keeps the key for its own text undo, so Handled stays false.
+    // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z sit on RootGrid (not invokable). Handled is false only when a focused text input keeps
+    // the key for its own text undo; every other key press is owned by the shell, even when there is nothing to undo.
     private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
         args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement());
 

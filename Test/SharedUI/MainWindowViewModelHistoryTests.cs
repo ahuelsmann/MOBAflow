@@ -86,6 +86,9 @@ internal static class MainWindowViewModelHistoryTests
         var (viewModel, session) = Create(pages);
         session.History.Record("Edit gone", () => { }, () => { }, canApply: () => false);
 
+        var announcements = new List<string>();
+        viewModel.HistoryAnnouncementRaised += (_, e) => announcements.Add(e.Text);
+
         viewModel.UndoCommand.Execute(null);
         var shown = (viewModel.HasHistoryStatusMessage, viewModel.HistoryStatusMessage);
         viewModel.DismissHistoryStatusCommand.Execute(null);
@@ -95,6 +98,7 @@ internal static class MainWindowViewModelHistoryTests
             Assert.That(shown.HasHistoryStatusMessage, Is.True);
             Assert.That(shown.HistoryStatusMessage, Does.Contain("no longer exists"));
             Assert.That(viewModel.HasHistoryStatusMessage, Is.False);
+            Assert.That(announcements, Is.Empty, "A skipped step is announced once, by the polite InfoBar.");
         }
     }
 
@@ -112,7 +116,7 @@ internal static class MainWindowViewModelHistoryTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(viewModel.HistoryStatusMessage, Does.Contain("Edit broken").And.Contain("failed"));
-            Assert.That(announcements, Has.Count.EqualTo(1));
+            Assert.That(announcements, Is.Empty, "A failed step is announced once, by the polite InfoBar, not twice.");
         }
     }
 
@@ -161,9 +165,30 @@ internal static class MainWindowViewModelHistoryTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That((undone, redone, nothingLeft), Is.EqualTo((true, true, false)));
+            Assert.That((undone, redone, nothingLeft), Is.EqualTo((true, true, true)), "The shell owns the key even with nothing to redo.");
             Assert.That(afterUndo, Is.EqualTo("Original"));
             Assert.That(session.SelectedProject.Name, Is.EqualTo("Edited"));
+        }
+    }
+
+    [Test]
+    public static void Shortcut_InPasswordBoxOrTextBox_NeverRunsUndoOrRedoForAnyShortcut()
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, session) = Create(pages);
+        session.SelectedProject!.Name = "Edited";
+        viewModel.UndoCommand.Execute(null);
+
+        var results = new[] { new PasswordBox(), (object)new TextBox() }
+            .SelectMany(element => new[] { HistoryShortcut.Undo, HistoryShortcut.Redo }
+                .Select(shortcut => viewModel.TryHandleHistoryShortcut(shortcut, element)))
+            .ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(results, Has.All.False);
+            Assert.That(session.SelectedProject.Name, Is.EqualTo("Original"));
+            Assert.That(session.History.CanRedo, Is.True);
         }
     }
 
@@ -262,6 +287,8 @@ internal static class MainWindowViewModelHistoryTests
     }
 
     private sealed class TextBox;
+
+    private sealed class PasswordBox;
 
     private sealed class Button;
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.Architecture;
 
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 /// <summary>The shell Undo/Redo buttons must be named, show the step description and own their keyboard accelerators.</summary>
@@ -9,10 +10,10 @@ internal static class MainWindowHistoryXamlTests
 {
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
 
-    [TestCase("UndoCommand", "Undo", "UndoTooltip", "OnUndoAccelerator")]
-    [TestCase("RedoCommand", "Redo", "RedoTooltip", "OnRedoAccelerator")]
-    public static void CommandBarButton_HasNameHelpTextTooltipIconAndAccelerators(
-        string command, string name, string tooltip, string handler)
+    [TestCase("UndoCommand", "Undo", "UndoTooltip", "Ctrl+Z")]
+    [TestCase("RedoCommand", "Redo", "RedoTooltip", "Ctrl+Y")]
+    public static void CommandBarButton_HasNameHelpTextTooltipIconAndShortcutHint(
+        string command, string name, string tooltip, string hint)
     {
         var button = LoadMainWindow().Descendants(Xaml + "AppBarButton")
             .Single(element => ((string?)element.Attribute("Command"))?.Contains($"ViewModel.{command}", StringComparison.Ordinal) == true);
@@ -23,24 +24,57 @@ internal static class MainWindowHistoryXamlTests
             Assert.That((string?)button.Attribute("Label"), Is.EqualTo(name));
             Assert.That((string?)button.Attribute("AutomationProperties.HelpText"), Does.Contain(tooltip));
             Assert.That((string?)button.Attribute("ToolTipService.ToolTip"), Does.Contain(tooltip));
+            Assert.That((string?)button.Attribute("KeyboardAcceleratorTextOverride"), Is.EqualTo(hint));
             Assert.That(button.Descendants(Xaml + "FontIcon"), Is.Not.Empty);
-            var accelerators = button.Descendants(Xaml + "KeyboardAccelerator").ToList();
-            Assert.That(accelerators, Is.Not.Empty);
-            Assert.That(accelerators.Select(item => (string?)item.Attribute("Invoked")), Has.All.EqualTo(handler));
-            Assert.That(accelerators.Select(item => (string?)item.Attribute("Modifiers")), Has.All.StartsWith("Control"));
+            Assert.That(button.Descendants(Xaml + "KeyboardAccelerator"), Is.Empty,
+                "The accelerators belong on RootGrid; on the button, Handled=false would invoke it.");
         }
     }
 
     [Test]
-    public static void RedoButton_AcceptsCtrlYAndCtrlShiftZ()
+    public static void RootGrid_OwnsTheUndoAndRedoAccelerators()
     {
-        var keys = LoadMainWindow().Descendants(Xaml + "AppBarButton")
-            .Single(element => ((string?)element.Attribute("Label")) == "Redo")
-            .Descendants(Xaml + "KeyboardAccelerator")
-            .Select(item => ((string?)item.Attribute("Key"), (string?)item.Attribute("Modifiers")));
+        var rootGrid = LoadMainWindow().Descendants(Xaml + "Grid")
+            .Single(element => element.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "RootGrid"));
+        var keys = rootGrid.Element(Xaml + "Grid.KeyboardAccelerators")!
+            .Elements(Xaml + "KeyboardAccelerator")
+            .Select(item => ((string?)item.Attribute("Key"), (string?)item.Attribute("Modifiers"), (string?)item.Attribute("Invoked")));
 
-        Assert.That(keys, Is.EquivalentTo(((string?, string?)[])[("Y", "Control"), ("Z", "Control,Shift")]));
+        Assert.That(keys, Is.EquivalentTo(((string?, string?, string?)[])[
+            ("Z", "Control", "OnUndoAccelerator"),
+            ("Y", "Control", "OnRedoAccelerator"),
+            ("Z", "Control,Shift", "OnRedoAccelerator")]));
     }
+
+    [Test]
+    public static void NoAcceleratorSitsOnAnInvokableControl()
+    {
+        // WinUI invokes a button, menu item or hyperlink when its accelerator handler leaves Handled=false.
+        var invokable = LoadMainWindow().Descendants(Xaml + "KeyboardAccelerator")
+            .Where(accelerator => accelerator.Ancestors().Any(ancestor => IsInvokable(ancestor.Name.LocalName)))
+            .Select(accelerator => (string?)accelerator.Attribute("Key"))
+            .ToList();
+
+        Assert.That(invokable, Is.Empty);
+    }
+
+    [TestCase("OnUndoAccelerator", "HistoryShortcut.Undo")]
+    [TestCase("OnRedoAccelerator", "HistoryShortcut.Redo")]
+    public static void AcceleratorHandlers_SetHandledFromTheViewModelDecision(string handler, string shortcut)
+    {
+        var code = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "MOBAflow", "View", "MainWindow.xaml.cs"));
+        var start = code.IndexOf($"void {handler}(", StringComparison.Ordinal);
+
+        Assert.That(start, Is.GreaterThanOrEqualTo(0));
+        var statement = code[start..code.IndexOf(';', start)];
+        Assert.That(statement,
+            Does.Match(@"args\.Handled\s*=\s*ViewModel\.TryHandleHistoryShortcut\(" + Regex.Escape(shortcut) + ","));
+    }
+
+    private static bool IsInvokable(string elementName) =>
+        elementName.EndsWith("Button", StringComparison.Ordinal)
+        || elementName.StartsWith("MenuFlyoutItem", StringComparison.Ordinal)
+        || elementName is "ToggleMenuFlyoutItem" or "RadioMenuFlyoutItem" or "NavigationViewItem" or "ListViewItem" or "ComboBoxItem";
 
     [Test]
     public static void HistoryStatusInfoBar_IsPoliteAndClosable()
@@ -56,7 +90,10 @@ internal static class MainWindowHistoryXamlTests
         }
     }
 
-    private static XElement LoadMainWindow()
+    private static XElement LoadMainWindow() =>
+        XDocument.Load(Path.Combine(FindRepositoryRoot(), "MOBAflow", "View", "MainWindow.xaml")).Root!;
+
+    private static string FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "MOBAflow", "View", "MainWindow.xaml")))
@@ -65,6 +102,6 @@ internal static class MainWindowHistoryXamlTests
         }
 
         Assert.That(directory, Is.Not.Null, "Repository root not found.");
-        return XDocument.Load(Path.Combine(directory!.FullName, "MOBAflow", "View", "MainWindow.xaml")).Root!;
+        return directory!.FullName;
     }
 }
