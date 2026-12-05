@@ -5,6 +5,8 @@ using System.ComponentModel;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Moba.MOBAflow.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
 using Moba.SharedUI.Service;
@@ -63,6 +65,21 @@ internal sealed partial class TrainCardDialog : ContentDialog
 
     public static Visibility HasTextVisibility(string? value) =>
         string.IsNullOrWhiteSpace(value) ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>Decodes the current photo file fresh (no shared cache) so screen and print show the same, latest file.</summary>
+    public static ImageSource? LoadPhoto(string? photoPath) => TrainCardPhotoLoader.CreateScreenImage(photoPath);
+
+    /// <summary>Shows the photo only while a readable file exists; a missing photo collapses the image and drops it from UI Automation.</summary>
+    public static Visibility PhotoVisibility(string? photoPath) =>
+        TrainCardPhotoLoader.HasReadablePhotoFile(photoPath) ? Visibility.Visible : Visibility.Collapsed;
+
+    private void PhotoImage_ImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (sender is Image image)
+        {
+            image.Visibility = Visibility.Collapsed;
+        }
+    }
 
     public static string FormatOrientationText(string? orientationText) =>
         string.IsNullOrWhiteSpace(orientationText)
