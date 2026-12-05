@@ -98,13 +98,19 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// <param name="canApply">Optional check that the target still exists before replay.</param>
     /// <param name="coalesceKey">Optional key merging consecutive unsealed edits of the same target.</param>
     /// <param name="owner">Optional owner (for example the owning project) reported in <see cref="HistoryAppliedEventArgs.Owners"/>.</param>
+    /// <param name="blockedReason">
+    /// Optional check before a replay (argument: whether it is an undo) that returns a user-facing reason when the step
+    /// must not run now, for example because a deletion would remove a runtime-controlled locomotive. The step is then
+    /// skipped, stays where it is and the reason becomes <see cref="StatusMessage"/>.
+    /// </param>
     HistoryRecordResult Record(
         string description,
         Action undo,
         Action redo,
         Func<bool>? canApply = null,
         string? coalesceKey = null,
-        object? owner = null);
+        object? owner = null,
+        Func<bool, string?>? blockedReason = null);
 
     /// <summary>
     /// Begins a transaction scope. Disposing an outer scope first rolls back inner scopes that were leaked

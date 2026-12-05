@@ -2,9 +2,12 @@
 
 namespace Moba.Test.SharedUI;
 
+using Moba.Backend.Interface;
+using Moba.Contracts.Runtime;
 using Moba.Domain;
 using Moba.Domain.Enum;
 using Moba.SharedUI.Desktop.Service;
+using Moba.SharedUI.Interface;
 using Moba.SharedUI.ViewModel;
 using Moba.Test.Helpers;
 
@@ -57,6 +60,114 @@ internal static partial class SolutionSessionHistoryTests
 
         session.History.Redo();
         Assert.That(project.Locomotives, Does.Not.Contain(first));
+    }
+
+    [Test]
+    public static void RedoOfDelete_WhenTheLocomotiveBecameControlled_IsBlockedAndKeepsItsStep()
+    {
+        var locomotive = new Locomotive { Name = "BR 110", DigitalAddress = 3 };
+        var project = new Project { Name = "P", Locomotives = [locomotive] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var current = new List<MobaRuntimeSnapshot>();
+        var snapshots = new Mock<IProjectRuntimeSnapshots>();
+        snapshots.SetupGet(x => x.Snapshots).Returns(() => current.ToArray());
+        void Publish(bool connected)
+        {
+            current.Clear();
+            current.Add(new MobaRuntimeSnapshot
+            {
+                ProjectId = project.Id,
+                IsConnected = connected,
+                LocomotiveStates = new Dictionary<int, LocomotiveRuntimeSnapshot> { [3] = new() { Address = 3 } }
+            });
+            snapshots.Raise(x => x.RuntimeSnapshotChanged += null, new ProjectRuntimeSnapshotEventArgs(current[0]));
+        }
+
+        using var pages = new TestRollingStockPages();
+        var page = pages.GetLocomotivesPage(session, runtimeSnapshots: snapshots.Object);
+        page.SelectedLocomotive = session.SelectedProject!.Locomotives[0];
+        page.DeleteLocomotiveCommand.Execute(null);
+        session.History.Undo();
+
+        Publish(connected: true);
+        var redone = session.History.Redo();
+        var whileControlled = (project.Locomotives.Contains(locomotive), session.History.RedoCount, session.History.StatusMessage);
+        Publish(connected: false);
+        var redoneAfterRelease = session.History.Redo();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(redone, Is.False);
+            Assert.That(whileControlled.Item1, Is.True);
+            Assert.That(whileControlled.Item2, Is.EqualTo(1));
+            Assert.That(whileControlled.Item3, Does.Contain("BR 110").And.Contain("Stop controlling"));
+            Assert.That(redoneAfterRelease, Is.True);
+            Assert.That(project.Locomotives, Is.Empty);
+        }
+    }
+
+    [Test]
+    public static void UndoOfAdd_WhileTheRemovalIsVetoed_KeepsTheItemAndTheStep()
+    {
+        var project = new Project { Name = "P" };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var vm = session.SelectedProject!;
+        var model = new Locomotive { Name = "BR 110" };
+        var vetoed = true;
+        SolutionHistoryEdits.Add(session, "Add locomotive BR 110", project, project.Locomotives, vm.Locomotives, model,
+            new LocomotiveViewModel(model), removeGuard: () => vetoed ? "Stop controlling it." : null);
+
+        var undone = session.History.Undo();
+        var (held, undoCount, message) = (project.Locomotives.Contains(model), session.History.UndoCount, session.History.StatusMessage);
+        vetoed = false;
+        var undoneAfter = session.History.Undo();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undone, Is.False);
+            Assert.That((held, undoCount, message), Is.EqualTo((true, 1, "Stop controlling it.")));
+            Assert.That((undoneAfter, project.Locomotives), Is.EqualTo((true, new List<Locomotive>())));
+        }
+    }
+
+    [Test]
+    public static void Remove_WhenTheGuardForbidsOrTheWrapperIsMissing_RecordsNothing()
+    {
+        var model = new Locomotive { Name = "BR 110" };
+        var project = new Project { Name = "P", Locomotives = [model] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var vm = session.SelectedProject!;
+
+        var vetoed = SolutionHistoryEdits.Remove(session, "Delete locomotive BR 110", project, project.Locomotives, vm.Locomotives,
+            model, vm.Locomotives[0], removeGuard: () => "no");
+        var strayWrapper = SolutionHistoryEdits.Remove(session, "Delete locomotive BR 110", project, project.Locomotives, vm.Locomotives,
+            model, new LocomotiveViewModel(model));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((vetoed, strayWrapper), Is.EqualTo((false, false)));
+            Assert.That((project.Locomotives, vm.Locomotives.Count, session.History.UndoCount), Is.EqualTo((new List<Locomotive> { model }, 1, 0)));
+        }
+    }
+
+    [Test]
+    public static async Task SaveFailureAfterAStep_IsReportedToTheCaller()
+    {
+        var project = new Project { Name = "P" };
+        var solution = new Solution { Projects = [project] };
+        var session = new Mock<ISolutionSession>();
+        session.SetupGet(x => x.Solution).Returns(solution);
+        session.SetupGet(x => x.History).Returns(new global::Moba.SharedUI.Service.SolutionHistoryService());
+        session.Setup(x => x.SaveSolutionInternalAsync()).Returns(Task.FromException(new IOException("disk full")));
+        var failure = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var projectVm = new ProjectViewModel(project, TestViewModelServices.Default);
+        var model = new Locomotive { Name = "BR 110" };
+
+        SolutionHistoryEdits.Add(session.Object, "Add locomotive BR 110", project, project.Locomotives, projectVm.Locomotives, model,
+            new LocomotiveViewModel(model), onSaveFailed: ex => failure.TrySetResult(ex));
+
+        var reported = await failure.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        Assert.That(reported.Message, Is.EqualTo("disk full"));
     }
 
     [Test]

@@ -66,7 +66,8 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
 
     /// <inheritdoc />
     public HistoryRecordResult Record(
-        string description, Action undo, Action redo, Func<bool>? canApply = null, string? coalesceKey = null, object? owner = null)
+        string description, Action undo, Action redo, Func<bool>? canApply = null, string? coalesceKey = null, object? owner = null,
+        Func<bool, string?>? blockedReason = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(description);
         ArgumentNullException.ThrowIfNull(undo);
@@ -77,7 +78,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
 
         SetStatus(null);
-        var step = new Step(description, undo, redo, canApply, owner);
+        var step = new Step(description, undo, redo, canApply, owner, blockedReason);
         if (_scopes.Count > 0)
         {
             _scopes[^1].Steps.Add(step);
@@ -90,7 +91,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         {
             ClearRedo();
             top.Description = description;
-            top.Steps[0] = top.Steps[0] with { Description = description, Redo = redo, CanApply = canApply, Owner = owner };
+            top.Steps[0] = top.Steps[0] with { Description = description, Redo = redo, CanApply = canApply, Owner = owner, BlockedReason = blockedReason };
             NotifyChanged();
             return HistoryRecordResult.Coalesced;
         }
@@ -176,6 +177,23 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         {
             entry.Release();
             SetStatus($"Skipped {action} step '{description}' because its target no longer exists.");
+            NotifyChanged();
+            return false;
+        }
+
+        // A blocked step stays where it was, so the operator can retry once the reason is gone.
+        if (entry.Steps.Select(step => step.BlockedReason?.Invoke(isUndo)).FirstOrDefault(static reason => !string.IsNullOrWhiteSpace(reason)) is { } blockedReason)
+        {
+            if (isUndo)
+            {
+                _undo.AddLast(entry);
+            }
+            else
+            {
+                _redo.Push(entry);
+            }
+
+            SetStatus(blockedReason);
             NotifyChanged();
             return false;
         }
@@ -466,7 +484,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         Raise(() => HistoryChanged?.Invoke(this, EventArgs.Empty));
     }
 
-    private sealed record Step(string Description, Action Undo, Action Redo, Func<bool>? CanApply, object? Owner);
+    private sealed record Step(string Description, Action Undo, Action Redo, Func<bool>? CanApply, object? Owner, Func<bool, string?>? BlockedReason = null);
 
     private sealed class Entry(string description, List<Step> steps, string? coalesceKey)
     {

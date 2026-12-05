@@ -298,7 +298,8 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         // One history step adds model and wrapper and saves once.
         SolutionHistoryEdits.Add(_session, $"Add locomotive {locomotive.Name}", project.Model,
             project.Model.Locomotives, project.Locomotives, locomotive, locoVm,
-            SolutionHistoryEdits.RefreshConsists(project, locomotive.Id));
+            SolutionHistoryEdits.RefreshConsists(project, locomotive.Id),
+            RemovalGuard(project.Model, locomotive), ex => LogSaveFailed(_logger, "Save rolling stock", ex));
         SelectedLocomotive = locoVm;
         AttachLocomotivePhotoCommand(SelectedLocomotive);
 
@@ -331,7 +332,8 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         // restores the consist rows together with the locomotive.
         SolutionHistoryEdits.Remove(_session, $"Delete locomotive {locomotiveName}", selectedProject.Model,
             selectedProject.Model.Locomotives, selectedProject.Locomotives, locoModel, selectedLoco,
-            SolutionHistoryEdits.RefreshConsists(selectedProject, locoModel.Id));
+            SolutionHistoryEdits.RefreshConsists(selectedProject, locoModel.Id),
+            RemovalGuard(selectedProject.Model, locoModel), ex => LogSaveFailed(_logger, "Save rolling stock", ex));
 
         // Clear selection only if it's still the same object
         if (ReferenceEquals(SelectedLocomotive, selectedLoco))
@@ -341,6 +343,13 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
 
         LogLocomotiveDeleted(_logger, locomotiveName);
     }
+
+    // Undo of an add and redo of a delete remove the locomotive too: a controlled locomotive stays also then, and the
+    // step stays in the history until the runtime lets go of it.
+    private Func<string?> RemovalGuard(Project project, Locomotive locomotive) => () =>
+        _control.IsControlled(project.Id, locomotive)
+            ? $"Stop controlling locomotive {locomotive.Name} before Undo or Redo removes it."
+            : null;
 
     /// <summary>
     /// Gets why the selected locomotive cannot be deleted, or <see langword="null"/> when it can: a locomotive that
