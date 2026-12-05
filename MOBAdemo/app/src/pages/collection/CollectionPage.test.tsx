@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import collections from '../../examples/collections.json';
+import texts from '../../examples/texts.json';
 import { App } from '../../App';
 import { browserOnlyHint } from './CollectionPage';
 import { JourneysPage, LocomotivesPage } from './CollectionPages';
@@ -10,6 +11,7 @@ describe('CollectionPage (FR-080, FR-081, FR-083)', () => {
     render(<LocomotivesPage />);
     expect(screen.getByRole('heading', { level: 1, name: 'Locomotives' })).toBeInTheDocument();
     expect(screen.getByText(browserOnlyHint)).toBeVisible();
+    expect(browserOnlyHint).toBe(texts.browserOnlyHint);
     const list = screen.getByRole('list', { name: 'Locomotives library' });
     expect(within(list).getAllByRole('button')).toHaveLength(collections.locomotives.items.length);
     expect(within(list).getByRole('button', { name: 'BR 211' })).toHaveAttribute('aria-pressed', 'true');
@@ -81,5 +83,69 @@ describe('CollectionPage (FR-080, FR-081, FR-083)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Journeys' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Journeys' })).toBeInTheDocument();
     expect(within(screen.getByRole('main')).queryByText(/not included in this web demo/)).toBeNull();
+  });
+});
+
+describe('Review fixes (H1-L5)', () => {
+  it('shows (unnamed) for an empty name and keeps the list button named (L1)', () => {
+    render(<LocomotivesPage />);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '' } });
+    expect(screen.getByRole('button', { name: '(unnamed)' })).toBeVisible();
+  });
+
+  it('lets a number field be cleared and clamps to the minimum on blur (L2)', () => {
+    render(<LocomotivesPage />);
+    const address = screen.getByLabelText('Address');
+    fireEvent.change(address, { target: { value: '' } });
+    expect(address).toHaveValue(null);
+    fireEvent.blur(address);
+    expect(address).toHaveValue(0);
+    fireEvent.change(address, { target: { value: '-5' } });
+    fireEvent.blur(address);
+    expect(address).toHaveValue(0);
+  });
+
+  it('keeps a persistent status region whose text changes (L3)', () => {
+    render(<LocomotivesPage />);
+    const search = screen.getByRole('searchbox', { name: 'Search locomotives' });
+    const regions = screen.getAllByRole('status');
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    expect(screen.getAllByRole('status')).toEqual(regions);
+    expect(screen.getByText('No locomotive matches.')).toBeVisible();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getAllByRole('status')).toEqual(regions);
+  });
+
+  it('rejects a city that is already part of the journey and says so (L4)', () => {
+    render(<JourneysPage />);
+    const stations = screen.getByRole('list', { name: 'Stations of ICE 1 Nord-Süd' });
+    const count = within(stations).getAllByRole('listitem').length;
+    fireEvent.click(within(screen.getByRole('list', { name: 'City Library' })).getByRole('button', { name: 'Hamburg Hbf' }));
+    expect(within(stations).getAllByRole('listitem')).toHaveLength(count);
+    expect(screen.getByText('Hamburg Hbf is already assigned.')).toBeVisible();
+  });
+
+  it('selects and removes a station without the desktop hint (L4)', () => {
+    render(<JourneysPage />);
+    const stations = screen.getByRole('list', { name: 'Stations of ICE 1 Nord-Süd' });
+    const first = within(stations).getAllByRole('button')[0]!;
+    expect(first).not.toHaveAccessibleDescription('Available in the MOBAflow desktop app');
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove selected from Stations' }));
+    expect(within(stations).getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('follows the WinUI pane order: Journeys, Stations, City Library, no Properties (L5)', () => {
+    render(<JourneysPage />);
+    const labels = screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'));
+    expect(labels).toEqual(['Journeys list', 'Stations', 'City Library']);
+  });
+
+  it('gives the catalogue heading a pane header and the icon buttons tooltips (M3, nits)', () => {
+    render(<JourneysPage />);
+    const heading = screen.getByRole('heading', { level: 2, name: 'City Library' });
+    expect(heading.closest('.collection-pane-header')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Add journey' })).toHaveAttribute('title', 'Add journey');
   });
 });

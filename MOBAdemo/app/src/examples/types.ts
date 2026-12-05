@@ -20,7 +20,7 @@ export interface NavigationEntry {
   featureToggleKey: string | null;
   /** Preview badge label, null for no badge. */
   badge: string | null;
-  /** True for the four pages the demo shows; every other entry is disabled (FR-027). */
+  /** True for entries that open an example page; other entries open the desktop-only explanation page (FR-035, FR-080). */
   demoPage: boolean;
 }
 
@@ -160,6 +160,8 @@ export interface TextsFile {
   };
   firstVisitMessage: { severity: 'info'; text: string };
   inertHint: string;
+  /** Visible on every example page (FR-082). */
+  browserOnlyHint: string;
   fixedProjectHint: string;
 }
 
@@ -197,6 +199,10 @@ export interface CollectionField {
 export interface CollectionList {
   title: string;
   entries: string[];
+  /** For a library: index of the item list that receives a clicked entry (default 0). */
+  targetList?: number;
+  /** For a library: reject an entry that is already assigned within the item (`item`) or to any item (`collection`). */
+  unique?: 'item' | 'collection';
 }
 
 export interface CollectionItem {
@@ -206,9 +212,13 @@ export interface CollectionItem {
   lists: CollectionList[];
 }
 
+export type CollectionPane = 'list' | 'properties' | 'lists' | 'libraries';
+
 export interface CollectionData {
   /** Level-1 heading when it differs from the list title (the navigation title). */
   pageTitle?: string;
+  /** Pane order of the matching WinUI page; defaults to list, properties, lists, libraries. Item lists render inside the properties pane when `lists` is absent. */
+  paneOrder?: CollectionPane[];
   title: string;
   /** Singular noun used by the Add and Delete buttons, for example "journey". */
   noun: string;
@@ -217,6 +227,8 @@ export interface CollectionData {
   commands: string[];
   /** Optional catalogue whose entries are added to the first list of the selected item. */
   library: CollectionList | null;
+  /** Further catalogues next to `library`. */
+  moreLibraries?: CollectionList[];
   items: CollectionItem[];
 }
 

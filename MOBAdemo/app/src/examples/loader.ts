@@ -262,7 +262,7 @@ function parseTexts(raw: unknown): TextsFile {
   check(typeof statusBar['trackPowerOn'] === 'boolean', 'statusBar.trackPowerOn must be true or false');
   const message = objectOf(check, file['firstVisitMessage'], 'firstVisitMessage');
   check(message['severity'] === 'info' && isNonEmptyText(message['text']), 'firstVisitMessage needs severity info and text');
-  check(isNonEmptyText(file['inertHint']) && isNonEmptyText(file['fixedProjectHint']), 'the hints are missing');
+  check(isNonEmptyText(file['inertHint']) && isNonEmptyText(file['fixedProjectHint']) && isNonEmptyText(file['browserOnlyHint']), 'the hints are missing');
   return file as unknown as TextsFile;
 }
 

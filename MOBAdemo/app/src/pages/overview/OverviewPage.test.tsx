@@ -56,4 +56,30 @@ describe('OverviewPage (FR-080, FR-081)', () => {
     fireEvent.click(within(screen.getByRole('list', { name: 'Z21 Finder' })).getByRole('button', { name: 'Z21 XL (example C)' }));
     expect(within(assigned).getAllByRole('listitem')).toHaveLength(2);
   });
+
+  it('keeps a Z21 on one project and follows the WinUI pane order of Solution (L4, L5)', () => {
+    render(<SolutionPage />);
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Solution list', 'Z21 Finder', 'Properties']);
+    expect(screen.queryByLabelText('Locomotives')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save solution' })).toBeNull();
+    const assigned = screen.getByRole('list', { name: 'Assigned Z21 of MOBAflow demo layout' });
+    fireEvent.click(within(screen.getByRole('list', { name: 'Z21 Finder' })).getByRole('button', { name: 'Z21 white (example A)' }));
+    expect(within(assigned).getAllByRole('listitem')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Shunting yard' }));
+    fireEvent.click(within(screen.getByRole('list', { name: 'Z21 Finder' })).getByRole('button', { name: 'Z21 white (example A)' }));
+    expect(screen.getByText('Z21 white (example A) is already assigned.')).toBeVisible();
+    expect(within(screen.getByRole('list', { name: 'Assigned Z21 of Shunting yard' })).queryAllByRole('listitem')).toHaveLength(0);
+  });
+
+  it('lets counter settings be cleared and refuses negative counter values (L2)', () => {
+    render(<OverviewPage />);
+    const laps = screen.getByLabelText('Target lap count');
+    fireEvent.change(laps, { target: { value: '' } });
+    expect(laps).toHaveValue(null);
+    fireEvent.blur(laps);
+    expect(laps).toHaveValue(0);
+    const row = within(screen.getByRole('table')).getByRole('row', { name: /InPort 3/ });
+    fireEvent.change(within(row).getByLabelText('New counter value for InPort 3'), { target: { value: '-4' } });
+    expect(within(row).getByRole('button', { name: 'Set InPort 3' })).toBeDisabled();
+  });
 });
