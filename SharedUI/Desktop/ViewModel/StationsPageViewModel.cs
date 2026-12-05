@@ -80,23 +80,19 @@ public sealed partial class StationsPageViewModel : ObservableObject, IDisposabl
         StationsPageSelectedObject = newValue;
         if (newValue is not null && !_disposed)
         {
-            _session.TrackChanges(newValue);
             newValue.Platforms.CollectionChanged += OnPlatformsChanged;
         }
     }
 
     partial void OnSelectedProjectStationPlatformChanged(PlatformViewModel? oldValue, PlatformViewModel? newValue)
     {
-        if (oldValue is not null) _session.UntrackChanges(oldValue);
         StationsPageSelectedObject = (object?)newValue ?? SelectedProjectStation;
-        if (newValue is not null && !_disposed) _session.TrackChanges(newValue);
     }
 
     private void DetachStation(StationViewModel? station)
     {
         if (station is null) return;
         station.Platforms.CollectionChanged -= OnPlatformsChanged;
-        _session.UntrackChanges(station);
     }
 
     private void OnPlatformsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -160,7 +156,6 @@ public sealed partial class StationsPageViewModel : ObservableObject, IDisposabl
         _session.SolutionReplacing -= OnSolutionReplacing;
         if (_observedProject is not null) _observedProject.Stations.CollectionChanged -= OnStationsChanged;
         DetachStation(SelectedProjectStation);
-        if (SelectedProjectStationPlatform is { } platform) _session.UntrackChanges(platform);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{OperationName} failed")]

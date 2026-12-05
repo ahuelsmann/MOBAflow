@@ -134,13 +134,11 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         if (oldValue is not null)
         {
             oldValue.PropertyChanged -= OnLocomotivePropertyChanged;
-            _session.UntrackChanges(oldValue);
         }
         if (newValue is not null && !_disposed)
         {
             AttachLocomotivePhotoCommand(newValue);
             newValue.PropertyChanged += OnLocomotivePropertyChanged;
-            _session.TrackChanges(newValue);
         }
         NotifyDeleteStateChanged();
         Usage.SetTarget(SelectedProject?.Model, newValue?.Model.Id);
@@ -221,7 +219,6 @@ public sealed partial class LocomotivesPageViewModel : ObservableObject, IDispos
         if (SelectedLocomotive is { } locomotive)
         {
             locomotive.PropertyChanged -= OnLocomotivePropertyChanged;
-            _session.UntrackChanges(locomotive);
         }
         GC.SuppressFinalize(this);
     }

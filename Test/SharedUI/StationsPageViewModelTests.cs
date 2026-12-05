@@ -167,8 +167,9 @@ internal sealed partial class StationsPageViewModelTests : IDisposable
         oldPlatform.Name = "Old platform";
         Assert.That(_page.SelectedProjectStationPlatform, Is.Null);
         Assert.That(_page.StationsPageSelectedObject, Is.SameAs(_page.SelectedProjectStation));
-        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
-        _runtime.Verify(value => value.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Never);
+        // The session tracks every station and platform of the solution, so the deselected ones still save.
+        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
+        _runtime.Verify(value => value.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Test]
@@ -179,7 +180,8 @@ internal sealed partial class StationsPageViewModelTests : IDisposable
         var old = _page.SelectedProjectStation!;
         var platform = old.Platforms[0];
         _page.SelectedProjectStationPlatform = platform;
-        _session.SelectedProject = new ProjectViewModel(new Project(), TestViewModelServices.Default);
+        var newProject = new Project();
+        _session.SelectedProject = new ProjectViewModel(newProject, TestViewModelServices.Default);
         _io.Invocations.Clear();
         _runtime.Invocations.Clear();
         old.Name = "Old";
@@ -190,8 +192,9 @@ internal sealed partial class StationsPageViewModelTests : IDisposable
         Assert.That(_page.AddProjectStationCommand.CanExecute(null), Is.True);
         Assert.That(_page.DeleteProjectStationCommand.CanExecute(null), Is.False);
         Assert.That(_page.AddPlatformToProjectStationCommand.CanExecute(null), Is.False);
-        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
-        _runtime.Verify(value => value.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Never);
+        // The old edits still save their own project but never refresh the runtime of the newly selected one.
+        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
+        _runtime.Verify(value => value.UpdateProjectAsync(newProject, It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Test]
@@ -288,7 +291,8 @@ internal sealed partial class StationsPageViewModelTests : IDisposable
         Assert.That(notifications, Is.Zero);
         Assert.That(_page.SelectedProjectStation, Is.SameAs(station));
         Assert.That(_page.SelectedProjectStationPlatform, Is.SameAs(platform));
-        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
+        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
+        _io.Invocations.Clear();
         _library.Workflows!.Single().Name = "Shared editor still active";
         _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
     }

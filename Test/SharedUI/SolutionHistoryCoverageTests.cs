@@ -1,0 +1,106 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+
+namespace Moba.Test.SharedUI;
+
+using Moba.Domain;
+
+using System.Collections;
+using System.Reflection;
+using System.Text.Json.Serialization;
+
+/// <summary>
+/// <c>FR-017</c> coverage guard: every persisted member reachable from <see cref="Solution"/> is registered with the
+/// test that proves its edit is undoable, or with a documented exclusion. Warn-only until slice 5 makes it a hard
+/// failure; stale registry entries fail already.
+/// </summary>
+[TestFixture]
+internal static class SolutionHistoryCoverageTests
+{
+    private static readonly Dictionary<string, string> Covered = new(StringComparer.Ordinal)
+    {
+        ["Solution.Name"] = nameof(SolutionSessionHistoryTests.SolutionName_Edit_IsUndoable),
+        ["Project.Name"] = nameof(SolutionSessionHistoryTests.NonSelectedProject_Edit_IsUndoable),
+        ["Locomotive.Name"] = nameof(SolutionSessionHistoryTests.NonSelectedLocomotiveJourneyAndWagon_Edits_AreUndoableInReverseOrder),
+        ["Journey.Name"] = nameof(SolutionSessionHistoryTests.NonSelectedLocomotiveJourneyAndWagon_Edits_AreUndoableInReverseOrder),
+        ["Wagon.Name"] = nameof(SolutionSessionHistoryTests.NonSelectedLocomotiveJourneyAndWagon_Edits_AreUndoableInReverseOrder),
+        ["Workflow.Name"] = nameof(SolutionSessionHistoryTests.WorkflowAddedAfterProjectSelection_Edit_IsUndoable),
+        ["Platform.Name"] = nameof(SolutionSessionHistoryTests.NestedWrappers_PlatformAndWorkflowAction_Edits_AreUndoable),
+        ["WorkflowAction.Name"] = nameof(SolutionSessionHistoryTests.NestedWrappers_PlatformAndWorkflowAction_Edits_AreUndoable),
+    };
+
+    /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>
+    private static readonly Dictionary<string, string> Excluded = new(StringComparer.Ordinal)
+    {
+        ["Solution.SchemaVersion"] = "Format marker written by the serializer, never edited by the user.",
+    };
+
+    [Test]
+    public static void PersistedMembers_AreCoveredOrExcluded_WarnsUntilSliceFive()
+    {
+        var members = PersistedMembers();
+        var uncovered = members.Where(m => !Covered.ContainsKey(m) && !Excluded.ContainsKey(m)).Order().ToList();
+        var stale = Covered.Keys.Concat(Excluded.Keys).Where(k => !members.Contains(k)).Order().ToList();
+        var missingTests = Covered.Where(c => !TestExists(c.Value)).Select(c => c.Key).Order().ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(stale, Is.Empty, "Registry entries that are not persisted members any more");
+            Assert.That(missingTests, Is.Empty, "Covered members whose test does not exist");
+        }
+
+        if (uncovered.Count > 0)
+        {
+            Assert.Warn($"{uncovered.Count} persisted member(s) have no registered history coverage yet: {string.Join(", ", uncovered)}");
+        }
+    }
+
+    private static HashSet<string> PersistedMembers()
+    {
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<Type>();
+        Walk(typeof(Solution), visited, members);
+        return members;
+    }
+
+    private static void Walk(Type type, HashSet<Type> visited, HashSet<string> members)
+    {
+        if (!visited.Add(type))
+        {
+            return;
+        }
+
+        foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+        {
+            if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length > 0
+                || property.GetCustomAttribute<JsonIgnoreAttribute>() is { Condition: JsonIgnoreCondition.Always })
+            {
+                continue;
+            }
+
+            // Inherited members belong to the base type's key, so a derived wrapper never hides a base member.
+            members.Add($"{(property.DeclaringType ?? type).Name}.{property.Name}");
+            var target = ElementTypeOf(property.PropertyType);
+            if (target.Namespace is { } ns && ns.StartsWith("Moba.Domain", StringComparison.Ordinal) && !target.IsEnum)
+            {
+                Walk(target, visited, members);
+            }
+        }
+    }
+
+    private static Type ElementTypeOf(Type type)
+    {
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (underlying != typeof(string) && typeof(IEnumerable).IsAssignableFrom(underlying)
+            && underlying.IsGenericType && underlying.GetGenericArguments().Length == 1)
+        {
+            return underlying.GetGenericArguments()[0];
+        }
+
+        return underlying;
+    }
+
+    private static bool TestExists(string name) =>
+        typeof(SolutionSessionHistoryTests).Assembly.GetTypes().Any(t =>
+            t.GetMethods(BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Any(m => m.Name == name && m.GetCustomAttribute<TestAttribute>() is not null));
+}

@@ -119,7 +119,8 @@ internal sealed partial class WagonsPageViewModelTests : IDisposable
         _io.Invocations.Clear();
         passenger.Name = "Detached passenger";
         goods.Name = "Detached goods";
-        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
+        // The session, not the page, tracks the wagons: a disposed page does not stop their edits from saving.
+        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
         project.PassengerWagons.Clear();
         project.GoodsWagons.Clear();
         _session.SelectedProject = new ProjectViewModel(new Project(), TestViewModelServices.Default);

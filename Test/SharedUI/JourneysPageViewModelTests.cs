@@ -163,8 +163,10 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         Assert.That(_page.SelectedStation, Is.Null);
         Assert.That(_page.JourneysPageSelectedObject, Is.SameAs(nextJourney));
         Assert.That(_page.JourneysPagePropertiesTitle, Is.EqualTo("Journey Properties"));
-        oldStation.Name = "Detached station";
-        VerifyNoSavesOrRuntimeUpdates();
+        // The session tracks every station of the solution, whichever editor the page shows.
+        ClearInvocations();
+        oldStation.Name = "Deselected station";
+        VerifySavesAndRuntimeUpdates();
     }
 
     [Test]
@@ -218,7 +220,7 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         Assert.That(_page.SelectedJourney, Is.SameAs(_session.SelectedJourney));
         Assert.That(_page.SelectedStation, Is.Null);
         Assert.That(_page.JourneysPageSelectedObject, Is.Null);
-        VerifyNoSavesOrRuntimeUpdates();
+        VerifySavesAndRuntimeUpdates();
         _page.SelectedJourney!.Name = "Current journey";
         Assert.That(SavedProject().Journeys[1].Name, Is.EqualTo("Current journey"));
     }
@@ -263,6 +265,7 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         var notifications = new List<string?>();
         _page.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
         oldProject.Journeys.Clear();
+        ClearInvocations();
         oldJourney.RefreshStations();
         oldJourney.Name = "Stale";
         station.Name = "Stale station";
@@ -353,7 +356,8 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         using var assertions = Assert.EnterMultipleScope();
         Assert.That(_page.JourneysPageSelectedObject, Is.SameAs(next));
         old.Name = "Previous editor";
-        VerifyNoSavesOrRuntimeUpdates();
+        VerifySavesAndRuntimeUpdates();
+        ClearInvocations();
         next.Name = "Current editor";
         Assert.That(SavedProject().Journeys[0].Stations[1].Name, Is.EqualTo(next.Name));
         _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Once);
@@ -420,7 +424,15 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         if (boundary != "dispose") Assert.That(_page.JourneysPageSelectedObject, Is.Not.SameAs(station));
         ClearInvocations();
         station.Name = "Detached properties object";
-        VerifyNoSavesOrRuntimeUpdates();
+        if (boundary is "refresh" or "solution")
+        {
+            // A discarded wrapper is released by the session; every other station stays tracked.
+            VerifyNoSavesOrRuntimeUpdates();
+        }
+        else
+        {
+            VerifySavesAndRuntimeUpdates();
+        }
     }
 
     [Test]
@@ -468,8 +480,9 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
         pending.SetResult([new City()]);
         await load.ConfigureAwait(false);
         Assert.That(_page.CityLibrary, Is.Empty);
+        ClearInvocations();
         station.Name = "Detached";
-        VerifyNoSavesOrRuntimeUpdates();
+        VerifySavesAndRuntimeUpdates();
         journey.Name = "Still tracked by session";
         Assert.That(SavedProject().Journeys[0].Name, Is.EqualTo("Still tracked by session"));
         var notifications = new List<string?>();
@@ -562,6 +575,12 @@ public sealed partial class JourneyCounterProjectionTests : IDisposable
     {
         _io.Invocations.Clear();
         _runtime.Invocations.Clear();
+    }
+
+    private void VerifySavesAndRuntimeUpdates()
+    {
+        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
+        _runtime.Verify(value => value.UpdateProjectAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     private void VerifyNoSavesOrRuntimeUpdates()

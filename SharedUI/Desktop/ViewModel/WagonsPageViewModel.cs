@@ -166,7 +166,6 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         {
             AttachWagonPhotoCommand(newValue);
             newValue.PropertyChanged += OnWagonPropertyChanged;
-            _session.TrackChanges(newValue);
         }
     }
 
@@ -174,7 +173,6 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
     {
         if (wagon is null) return;
         wagon.PropertyChanged -= OnWagonPropertyChanged;
-        _session.UntrackChanges(wagon);
     }
 
     private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)

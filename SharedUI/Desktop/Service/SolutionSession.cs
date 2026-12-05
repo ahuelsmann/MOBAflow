@@ -21,6 +21,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 using Moba.SharedUI.ViewModel;
+using Moba.SharedUI.ViewModel.Action;
 using Moba.SharedUI.Service;
 
 /// <summary>
@@ -40,6 +41,8 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private static readonly HashSet<string> NonPersistentProperties = new(StringComparer.Ordinal)
     {
         "IsSelected", "IsExpanded", "IsHighlighted", "IsCurrentStation", "CurrentStation", "CurrentPos",
+        "IsPickerSelected", "CanvasX", "CanvasY", "HasCustomPosition", "HasValidationIssue", "ValidationMessage",
+        "BackgroundColor", "ForegroundColor", "Position",
     };
 
     private static readonly Action<ILogger, Exception?> LogRuntimeUpdateFailed =
@@ -132,6 +135,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         SolutionViewModel = new SolutionViewModel(solution, _viewModelServices);
         HasSolution = solution.Projects.Count > 0;
         SelectedProject = SolutionViewModel.Projects.FirstOrDefault();
+        TrackSolutionTree();
     }
 
     /// <inheritdoc />
@@ -351,12 +355,14 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     }
 
     /// <inheritdoc />
-    public void TrackChanges(INotifyPropertyChanged source)
+    public void TrackChanges(INotifyPropertyChanged source) => TrackChangesCore(source, SelectedProject);
+
+    private void TrackChangesCore(INotifyPropertyChanged source, ProjectViewModel? owner)
     {
         ArgumentNullException.ThrowIfNull(source);
         source.PropertyChanged -= OnTrackedModelPropertyChanged;
         source.PropertyChanged += OnTrackedModelPropertyChanged;
-        if (SelectedProject is { } owner)
+        if (owner is not null)
         {
             _trackedOwners.AddOrUpdate(source, owner);
         }
@@ -406,45 +412,39 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     partial void OnSelectedProjectChanged(ProjectViewModel? oldValue, ProjectViewModel? newValue)
     {
         // Selecting a project only decides which runtime the UI shows; every project keeps running.
+        // Change tracking does not depend on the selection (SolutionSession.Tracking.cs). A project that is not part of
+        // the solution tree, such as one a host assigns directly, is attached while selected and released afterwards.
         _projectRuntimes.SelectProject(newValue?.Model.Id);
-        if (oldValue != null)
+        if (oldValue is not null && SolutionViewModel?.Projects.Contains(oldValue) != true)
         {
-            UntrackChanges(oldValue);
+            UntrackWrapper(oldValue);
         }
 
-        if (newValue == null)
+        if (newValue is not null)
         {
-            return;
-        }
-
-        TrackChanges(newValue);
-        foreach (var workflow in newValue.Workflows)
-        {
-            TrackChanges(workflow);
-        }
-
-        foreach (var train in newValue.Trains)
-        {
-            TrackChanges(train);
+            TrackWrapper(newValue, newValue);
         }
     }
 
     partial void OnSelectedJourneyChanged(JourneyViewModel? oldValue, JourneyViewModel? newValue)
     {
-        if (oldValue != null)
+        if (oldValue is not null && !IsJourneyInTree(oldValue))
         {
-            UntrackChanges(oldValue);
+            UntrackWrapper(oldValue);
         }
 
-        if (newValue != null)
+        if (newValue is not null)
         {
-            TrackChanges(newValue);
+            TrackWrapper(newValue, SelectedProject);
         }
     }
 
+    private bool IsJourneyInTree(JourneyViewModel journey) =>
+        SolutionViewModel?.Projects.Any(project => project.Journeys.Contains(journey)) == true;
+
     private void OnTrackedModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (IsNonPersistentProperty(e.PropertyName))
+        if (IsNonPersistentProperty(e.PropertyName) || IsDerivedMember(sender, e.PropertyName))
         {
             return;
         }
@@ -558,6 +558,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
 
     private sealed record RuntimeOwner(ProjectViewModel Project, bool ReplaceRuntime);
 
+    // Workflow actions are renumbered whenever the list changes; the ordinal follows the order. A platform number is data.
+    private static bool IsDerivedMember(object? owner, string? name) =>
+        name == nameof(WorkflowActionViewModel.Number)
+        && (owner as Type ?? owner?.GetType()) is { } type
+        && typeof(WorkflowActionViewModel).IsAssignableFrom(type);
+
     private static bool IsNonPersistentProperty(string? name) =>
         name is not null
         && (NonPersistentProperties.Contains(name)
@@ -625,7 +631,8 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         TrainViewModel vm => Solution.Projects.Any(p => p.Trains.Contains(vm.Model)),
         WorkflowViewModel vm => Solution.Projects.Any(p => p.Workflows.Contains(vm.Model)),
         JourneyViewModel vm => Solution.Projects.Any(p => p.Journeys.Contains(vm.Model)),
-        StationViewModel vm => Solution.Projects.Any(p => p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
+        StationViewModel vm => Solution.Projects.Any(p => p.Stations.Contains(vm.Model) || p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
+        PlatformViewModel vm => Solution.Projects.Any(p => p.Stations.Concat(p.Journeys.SelectMany(j => j.Stations)).Any(s => s.Platforms.Contains(vm.Model))),
         WagonViewModel vm => Solution.Projects.Any(p => p.PassengerWagons.Contains(vm.Model) || p.GoodsWagons.Contains(vm.Model)),
         _ => true,
     };
@@ -633,11 +640,13 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private static Dictionary<string, PropertyInfo> GetTrackedProperties(Type type) =>
         TrackedPropertyCache.GetOrAdd(type, static t =>
             t.GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                .Where(static p => p is { CanRead: true, CanWrite: true }
+                .Where(p => p is { CanRead: true, CanWrite: true }
                     && p.GetMethod is { IsPublic: true }
                     && p.SetMethod is { IsPublic: true }
                     && p.GetIndexParameters().Length == 0
-                    && !IsNonPersistentProperty(p.Name))
+                    && !typeof(System.Windows.Input.ICommand).IsAssignableFrom(p.PropertyType)
+                    && !IsNonPersistentProperty(p.Name)
+                    && !IsDerivedMember(t, p.Name))
                 .ToDictionary(static p => p.Name, StringComparer.Ordinal));
 
     private ProjectViewModel? OwnerOf(object? sender) => sender switch

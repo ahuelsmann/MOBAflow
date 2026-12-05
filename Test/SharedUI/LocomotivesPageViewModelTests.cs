@@ -209,7 +209,8 @@ internal sealed partial class LocomotivesPageViewModelTests : IDisposable
         _page.PropertyChanged += (_, _) => notifications++;
         _io.Invocations.Clear();
         locomotive.Name = "Detached";
-        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
+        // The session, not the page, tracks the locomotive: a disposed page does not stop its edits from saving.
+        _io.Verify(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.AtLeastOnce);
         project.Locomotives.Clear();
         _session.SelectedProject = new ProjectViewModel(new Project(), TestViewModelServices.Default);
         using (Assert.EnterMultipleScope())
