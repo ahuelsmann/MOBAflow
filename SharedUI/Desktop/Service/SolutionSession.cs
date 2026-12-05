@@ -439,8 +439,10 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         }
     }
 
+    // A journey of the selected project counts too: that project is attached while selected even outside the tree.
     private bool IsJourneyInTree(JourneyViewModel journey) =>
-        SolutionViewModel?.Projects.Any(project => project.Journeys.Contains(journey)) == true;
+        SolutionViewModel?.Projects.Any(project => project.Journeys.Contains(journey)) == true
+        || SelectedProject?.Journeys.Contains(journey) == true;
 
     private void OnTrackedModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

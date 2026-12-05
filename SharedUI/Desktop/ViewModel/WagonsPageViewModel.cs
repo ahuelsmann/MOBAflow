@@ -16,7 +16,6 @@ using Moba.SharedUI.ViewModel;
 /// <summary>Owns passenger and goods wagon editing shared by inventory pages and train libraries.</summary>
 public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
 {
-    private const string SaveRollingStockOperation = "Save rolling stock";
 
     private readonly ISolutionSession _session;
     private readonly PhotoAssignmentService _photos;
@@ -327,14 +326,15 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
             Name = $"Passenger Wagon {SelectedProject.Model.PassengerWagons.Count + 1}"
         };
 
-        SelectedProject.Model.PassengerWagons.Add(wagon);
         var wagonVm = new PassengerWagonViewModel(wagon);
-        SelectedProject.PassengerWagons.Add(wagonVm);
+        var owner = SelectedProject;
+        SolutionHistoryEdits.Add(_session, $"Add passenger wagon {wagon.Name}", owner.Model,
+            owner.Model.PassengerWagons, owner.PassengerWagons, wagon, wagonVm,
+            SolutionHistoryEdits.RefreshConsists(owner, wagon.Id));
         SelectedPassengerWagon = wagonVm;
         AttachWagonPhotoCommand(SelectedPassengerWagon);
 
         LogWagonAdded(_logger, "passenger", wagon.Name);
-        SaveChanges(SaveRollingStockOperation);
     }
 
     [RelayCommand(CanExecute = nameof(CanDeletePassengerWagon))]
@@ -346,13 +346,14 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         var selectedWagon = SelectedPassengerWagon;
         var project = SelectedProject;
         var wagonName = selectedWagon.Name;
-        project.PassengerWagons.Remove(selectedWagon);
-        project.Model.PassengerWagons.Remove((PassengerWagon)selectedWagon.Model);
+        var model = (PassengerWagon)selectedWagon.Model;
+        SolutionHistoryEdits.Remove(_session, $"Delete passenger wagon {wagonName}", project.Model,
+            project.Model.PassengerWagons, project.PassengerWagons, model, selectedWagon,
+            SolutionHistoryEdits.RefreshConsists(project, model.Id));
         if (ReferenceEquals(SelectedPassengerWagon, selectedWagon))
             SelectedPassengerWagon = null;
 
         LogWagonDeleted(_logger, "passenger", wagonName);
-        SaveChanges(SaveRollingStockOperation);
     }
 
     private bool CanDeletePassengerWagon() => SelectedPassengerWagon != null;
@@ -373,14 +374,15 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
             Name = $"Goods Wagon {SelectedProject.Model.GoodsWagons.Count + 1}"
         };
 
-        SelectedProject.Model.GoodsWagons.Add(wagon);
         var wagonVm = new GoodsWagonViewModel(wagon);
-        SelectedProject.GoodsWagons.Add(wagonVm);
+        var owner = SelectedProject;
+        SolutionHistoryEdits.Add(_session, $"Add goods wagon {wagon.Name}", owner.Model,
+            owner.Model.GoodsWagons, owner.GoodsWagons, wagon, wagonVm,
+            SolutionHistoryEdits.RefreshConsists(owner, wagon.Id));
         SelectedGoodsWagon = wagonVm;
         AttachWagonPhotoCommand(SelectedGoodsWagon);
 
         LogWagonAdded(_logger, "goods", wagon.Name);
-        SaveChanges(SaveRollingStockOperation);
     }
 
     [RelayCommand(CanExecute = nameof(CanDeleteGoodsWagon))]
@@ -392,13 +394,14 @@ public sealed partial class WagonsPageViewModel : ObservableObject, IDisposable
         var selectedWagon = SelectedGoodsWagon;
         var project = SelectedProject;
         var wagonName = selectedWagon.Name;
-        project.GoodsWagons.Remove(selectedWagon);
-        project.Model.GoodsWagons.Remove((GoodsWagon)selectedWagon.Model);
+        var model = (GoodsWagon)selectedWagon.Model;
+        SolutionHistoryEdits.Remove(_session, $"Delete goods wagon {wagonName}", project.Model,
+            project.Model.GoodsWagons, project.GoodsWagons, model, selectedWagon,
+            SolutionHistoryEdits.RefreshConsists(project, model.Id));
         if (ReferenceEquals(SelectedGoodsWagon, selectedWagon))
             SelectedGoodsWagon = null;
 
         LogWagonDeleted(_logger, "goods", wagonName);
-        SaveChanges(SaveRollingStockOperation);
     }
 
     private bool CanDeleteGoodsWagon() => SelectedGoodsWagon != null;

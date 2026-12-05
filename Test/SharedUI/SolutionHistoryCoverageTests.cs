@@ -32,6 +32,17 @@ internal static class SolutionHistoryCoverageTests
         ["Locomotive.Id"] = nameof(SolutionSessionHistoryTests.LocomotiveAddAndDelete_AreOneStepEachAndRestoreTheSameInstanceAtItsIndex),
         ["Project.LocomotiveWhistleRules"] = nameof(SolutionSessionHistoryTests.WhistleRuleAddAndDelete_AreOneStepEachAndUndoable),
         ["LocomotiveWhistleRule.Id"] = nameof(SolutionSessionHistoryTests.WhistleRuleAddAndDelete_AreOneStepEachAndUndoable),
+
+        // Slice 3A1b: wagons, trains and consist rows (add, delete, reorder; the rows are untracked wrappers).
+        ["Project.PassengerWagons"] = nameof(SolutionSessionHistoryTests.WagonAddAndDelete_AreOneStepEachAndUndoable),
+        ["Project.GoodsWagons"] = nameof(SolutionSessionHistoryTests.WagonAddAndDelete_AreOneStepEachAndUndoable),
+        ["Wagon.Id"] = nameof(SolutionSessionHistoryTests.WagonAddAndDelete_AreOneStepEachAndUndoable),
+        ["Project.Trains"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
+        ["Train.Id"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
+        ["Train.Vehicles"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
+        ["Vehicle.VehicleId"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
+        ["Vehicle.VehicleKind"] = nameof(SolutionSessionHistoryTests.TrainAddAndDelete_AreOneStepEachAndConsistRowsAreOneStepEach),
+        ["Vehicle.IsReversed"] = nameof(SolutionSessionHistoryTests.ConsistDirectionToggle_IsOneUndoableStep),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>

@@ -12,8 +12,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 using Domain;
-
-using Helper;
+using Domain.Enum;
 
 using System.Collections.ObjectModel;
 using Moba.SharedUI.ViewModel;
@@ -27,6 +26,7 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
     private readonly LayoutPersistenceService _layout;
     private readonly ILogger<TrainsPageViewModel> _logger;
     private bool _disposed;
+    private IReadOnlyList<ConsistEntry> _consistBaseline = [];
     private bool _isTrainsListExpanded;
     private bool _isTrainsLocomotiveLibraryExpanded;
     private bool _isTrainsPassengerLibraryExpanded;
@@ -169,6 +169,7 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
     partial void OnSelectedTrainChanged(TrainViewModel? value)
     {
         SelectedVehicle = null;
+        _consistBaseline = ConsistOf(value);
 
         if (value != null && !_disposed)
         {
@@ -184,11 +185,68 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
     {
         if (_session.IsAutoSaveSuppressed)
         {
+            _consistBaseline = ConsistOf(SelectedTrain);
             return;
         }
 
-        SaveChanges();
+        RecordConsistChange();
         RefreshProjectRuntimeSnapshot();
+    }
+
+    private sealed record ConsistEntry(Guid VehicleId, TrainVehicleKind VehicleKind, bool IsReversed);
+
+    private static IReadOnlyList<ConsistEntry> ConsistOf(TrainViewModel? train) =>
+        [.. train?.Model.Vehicles.Select(vehicle => new ConsistEntry(vehicle.VehicleId, vehicle.VehicleKind, vehicle.IsReversed)) ?? []];
+
+    /// <summary>
+    /// Records what changed in the selected train's consist since the last change as one history step and saves once.
+    /// An add, remove, reorder or direction change is one step; nothing is recorded while history replays.
+    /// </summary>
+    private void RecordConsistChange()
+    {
+        if (SelectedTrain is not { } train || SelectedProject is not { } project)
+        {
+            return;
+        }
+
+        var before = _consistBaseline;
+        var after = ConsistOf(train);
+        _consistBaseline = after;
+        if (_session.History.IsApplyingHistory || before.SequenceEqual(after))
+        {
+            return;
+        }
+
+        var description = (after.Count - before.Count) switch
+        {
+            > 0 => $"Add vehicle to train {train.Name}",
+            < 0 => $"Remove vehicle from train {train.Name}",
+            _ when before.Select(entry => entry.VehicleId).SequenceEqual(after.Select(entry => entry.VehicleId)) => $"Reverse vehicle in train {train.Name}",
+            _ => $"Reorder consist of train {train.Name}",
+        };
+        _session.History.Record(
+            description,
+            undo: () => RestoreConsist(train, before),
+            redo: () => RestoreConsist(train, after),
+            canApply: () => _session.Solution.Projects.Contains(project.Model) && project.Model.Trains.Contains(train.Model),
+            owner: project.Model);
+        SaveChanges();
+    }
+
+    private void RestoreConsist(TrainViewModel train, IReadOnlyList<ConsistEntry> consist)
+    {
+        train.ReplaceVehicles(consist.Select(entry => new Vehicle
+        {
+            VehicleId = entry.VehicleId,
+            VehicleKind = entry.VehicleKind,
+            IsReversed = entry.IsReversed
+        }));
+        if (ReferenceEquals(SelectedTrain, train))
+        {
+            _consistBaseline = consist;
+            SelectedVehicle = null;
+            OnPropertyChanged(nameof(SelectedVehicles));
+        }
     }
 
     /// <summary>
@@ -237,11 +295,11 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var train = EntityEditorHelper.AddEntity(
-            SelectedProject.Model.Trains,
-            SelectedProject.Trains,
-            () => new Train { Name = $"Train {SelectedProject.Model.Trains.Count + 1}" },
-            model => new TrainViewModel(model, SelectedProject));
+        var project = SelectedProject;
+        var model = new Train { Name = $"Train {project.Model.Trains.Count + 1}" };
+        var train = new TrainViewModel(model, project);
+        SolutionHistoryEdits.Add(_session, $"Add train {model.Name}", project.Model,
+            project.Model.Trains, project.Trains, model, train, SyncTrainSelection);
 
         SelectedTrain = train;
         OnPropertyChanged(nameof(FilteredTrains));
@@ -255,11 +313,25 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
             return;
         }
 
-        EntityEditorHelper.DeleteEntity(
-            SelectedTrain,
-            SelectedProject.Model.Trains,
-            SelectedProject.Trains,
-            () => SelectedTrain = SelectedProject.Trains.FirstOrDefault());
+        if (SelectedTrain is not { } train)
+        {
+            return;
+        }
+
+        SolutionHistoryEdits.Remove(_session, $"Delete train {train.Name}", SelectedProject.Model,
+            SelectedProject.Model.Trains, SelectedProject.Trains, train.Model, train, SyncTrainSelection);
+
+        OnPropertyChanged(nameof(FilteredTrains));
+        OnPropertyChanged(nameof(SelectedVehicles));
+    }
+
+    // A replayed step can remove or restore the selected train.
+    private void SyncTrainSelection()
+    {
+        if (SelectedTrain is null || SelectedProject?.Trains.Contains(SelectedTrain) != true)
+        {
+            SelectedTrain = SelectedProject?.Trains.FirstOrDefault();
+        }
 
         OnPropertyChanged(nameof(FilteredTrains));
         OnPropertyChanged(nameof(SelectedVehicles));
@@ -289,9 +361,9 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // The consist change raises VehiclesModified, which records the step and saves.
         item.RemoveCommand.Execute(null);
         OnPropertyChanged(nameof(SelectedVehicles));
-        SaveChanges();
     }
 
     public void SynchronizeSelectedVehicles()
@@ -303,7 +375,6 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
 
         SelectedTrain.SynchronizeVehiclesFromItems();
         OnPropertyChanged(nameof(SelectedVehicles));
-        SaveChanges();
     }
 
     private void AddVehicleToSelectedTrain<TVehicle>(
@@ -319,6 +390,6 @@ public sealed partial class TrainsPageViewModel : ObservableObject, IDisposable
 
         insertAction(SelectedTrain, vehicle, insertIndex);
         OnPropertyChanged(nameof(SelectedVehicles));
-        SaveChanges();
+        RecordConsistChange();
     }
 }

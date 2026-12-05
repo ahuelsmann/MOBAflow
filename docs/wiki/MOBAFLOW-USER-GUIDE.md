@@ -411,13 +411,14 @@ counters, and it is not stored in the solution file.
 Undo and Redo are being extended page by page to cover everything saved in the
 solution file. At the moment they revert property edits (names, addresses and other
 fields) of every item of the open solution, assigning a Z21 to a project in one step,
-and on the Locomotives page adding and deleting locomotives and whistle rules. Each of
-these is one step named after the item, for example "Delete locomotive BR 110". Undo
-brings a deleted locomotive back at its place in the list with everything that refers
-to it, such as its vehicle in a train's composition; photo files on disk are not deleted
-or restored. Wagons, trains and their compositions, stations, journeys, workflows, the
-signal box, matrices, the timetable and the Track Plan are not covered for adding,
-deleting and reordering yet. The Event Manager and the
+and on the Locomotives, Wagons and Trains pages adding and deleting locomotives,
+passenger and goods wagons, whistle rules and trains as well as adding, removing and
+reordering the vehicles of a train and turning a vehicle around. Each of these is one
+step named after the item, for example "Delete locomotive BR 110". Undo brings a deleted
+item back at its place in the list with everything that refers to it, such as the
+vehicle in a train's composition; photo files on disk are not deleted or restored.
+Stations, journeys, workflows, the signal box, matrices, the timetable and the Track
+Plan are not covered for adding, deleting and reordering yet. The Event Manager and the
 Track Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
 Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
 

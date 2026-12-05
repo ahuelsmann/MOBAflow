@@ -106,6 +106,22 @@ public sealed class TrainViewModel : ObservableObject, IViewModelWrapper<Train>
         VehiclesModified?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Replaces the consist with copies of <paramref name="vehicles"/> and renews the rows, without raising
+    /// <see cref="VehiclesModified"/>: used when the shared history restores a consist.
+    /// </summary>
+    public void ReplaceVehicles(IEnumerable<Vehicle> vehicles)
+    {
+        ArgumentNullException.ThrowIfNull(vehicles);
+        Model.Vehicles = [.. vehicles.Select(vehicle => new Vehicle
+        {
+            VehicleId = vehicle.VehicleId,
+            VehicleKind = vehicle.VehicleKind,
+            IsReversed = vehicle.IsReversed
+        })];
+        RefreshVehicleItems();
+    }
+
     public void RefreshVehicleItems()
     {
         VehicleItems.Clear();
