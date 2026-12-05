@@ -151,7 +151,7 @@
                         <AutoSuggestBox
                             Grid.Row="0"
                             Margin="0,0,0,8"
-                            PlaceholderText="Search locomotives..."
+                            PlaceholderText="Search by name or ID..."
                             QueryIcon="Find"
                             Text="{x:Bind ViewModel.LocomotivesPage.LocomotiveSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 

@@ -627,7 +627,7 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
             true,
             CopyDisplayName(locomotive.Name, UnnamedVehicleLabel),
             kindLabel,
-            identityText,
+            string.Create(CultureInfo.InvariantCulture, $"{kindLabel} · {VehicleShortId.Label} {VehicleShortId.Format(vehicleId)}"),
             isReversed,
             configuredDcc,
             dccText,
