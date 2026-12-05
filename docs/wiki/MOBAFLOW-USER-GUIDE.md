@@ -396,8 +396,8 @@ solution file. At the moment they revert property edits (names, addresses and ot
 fields) of the selected item and assigning a Z21 to a project in one step. Adding,
 deleting and reordering items, workflows, the signal box, matrices, the timetable and
 the Track Plan are not part of the shared history yet. The Event Manager and the Track
-Plan keep their own Undo and Redo buttons for now, and **Ctrl+Z** on the Track Plan page
-uses the Track Plan's own history.
+Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
+Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
 
 If a step cannot be applied because the item it changed no longer exists, MOBAflow skips
 it and shows a message under the command bar that you can close.
