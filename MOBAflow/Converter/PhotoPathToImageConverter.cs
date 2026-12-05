@@ -32,6 +32,10 @@ public partial class PhotoPathToImageConverter : IValueConverter
         }
     }
 
+    /// <summary>Resolves a stored relative photo path to an existing absolute file path, or <see langword="null"/>.</summary>
+    internal static string? TryResolveAbsolutePath(string? relativePath) =>
+        PhotoPathHelper.TryResolveExistingPhotoFullPath(_sPhotoBasePath, relativePath);
+
     public object? Convert(object value, Type targetType, object parameter, string language)
     {
         if (value is not string path || string.IsNullOrWhiteSpace(path))

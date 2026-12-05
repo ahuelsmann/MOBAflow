@@ -43,6 +43,12 @@ public sealed partial class LocomotiveViewModel : ObservableObject, IViewModelWr
         OnPropertyChanged(nameof(HasPhoto));
     }
 
+    /// <summary>Gets the complete locomotive GUID as text, for the read-only copyable ID field.</summary>
+    public string IdText => Model.Id.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Gets the short ID (last GUID block, uppercase) that is printed on the train card and searchable.</summary>
+    public string ShortId => Service.VehicleShortId.Format(Model.Id);
+
     /// <summary>
     /// Gets or sets the display name of the locomotive.
     /// </summary>

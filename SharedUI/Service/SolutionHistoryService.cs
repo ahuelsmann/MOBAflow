@@ -35,6 +35,9 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
     public event EventHandler<HistoryAppliedEventArgs>? StepApplied;
 
     /// <inheritdoc />
+    public event EventHandler<System.IO.ErrorEventArgs>? SubscriberFailed;
+
+    /// <inheritdoc />
     public int MaxCapacity { get; }
 
     /// <inheritdoc />
@@ -419,7 +422,7 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         Raise(() => OnPropertyChanged(nameof(IsApplyingHistory)));
     }
 
-    private static void Raise(Action notify)
+    private void Raise(Action notify)
     {
         try
         {
@@ -427,7 +430,20 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // A faulty subscriber must not corrupt or mask the history operation.
+            // A faulty subscriber must not corrupt or mask the history operation; it is reported instead.
+            ReportSubscriberFailure(ex);
+        }
+    }
+
+    private void ReportSubscriberFailure(Exception failure)
+    {
+        try
+        {
+            SubscriberFailed?.Invoke(this, new System.IO.ErrorEventArgs(failure));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A failing failure handler has nowhere left to report to.
         }
     }
 

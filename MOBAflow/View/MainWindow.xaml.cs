@@ -11,6 +11,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Moba.MOBAflow.Converter;
 using Moba.SharedUI.Desktop.ViewModel;
@@ -107,6 +108,7 @@ public sealed partial class MainWindow
             ApplyOperatingStateBadgeThemeBrushes();
             ApplyZ21TrackPowerIconConnectedState();
             SubscribeWindowEvents();
+            InitializeHistoryShortcuts();
             _logger.LogInformation("[Startup] MainWindow constructor completed in {ElapsedMs}ms", timer.ElapsedMilliseconds);
         }
         catch (Exception ex)
@@ -502,6 +504,63 @@ public sealed partial class MainWindow
     private void RequestShutdown()
     {
         ShutdownRequested?.Invoke(this, EventArgs.Empty);
+    }
+    #endregion
+
+    #region Undo/Redo
+    private void InitializeHistoryShortcuts()
+    {
+        ViewModel.HistoryAnnouncementRaised += OnHistoryAnnouncementRaised;
+
+        // A committed text edit is one history step: focus entering or leaving a text input, and Enter, seal it.
+        FocusManager.GotFocus += OnFocusManagerGotFocus;
+        FocusManager.LostFocus += OnFocusManagerLostFocus;
+        RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), true);
+        Closed += OnHistoryWindowClosed;
+    }
+
+    private void OnHistoryWindowClosed(object sender, WindowEventArgs args)
+    {
+        Closed -= OnHistoryWindowClosed;
+        ViewModel.HistoryAnnouncementRaised -= OnHistoryAnnouncementRaised;
+        FocusManager.GotFocus -= OnFocusManagerGotFocus;
+        FocusManager.LostFocus -= OnFocusManagerLostFocus;
+    }
+
+    // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z sit on RootGrid (not invokable). Handled is false only when a focused text input keeps
+    // the key for its own text undo; every other key press is owned by the shell, even when there is nothing to undo.
+    private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement());
+
+    private void OnRedoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo, GetFocusedElement());
+
+    private void OnFocusManagerGotFocus(object? sender, FocusManagerGotFocusEventArgs e) =>
+        ViewModel.NotifyFocusChanged(null, e.NewFocusedElement);
+
+    private void OnFocusManagerLostFocus(object? sender, FocusManagerLostFocusEventArgs e) =>
+        ViewModel.NotifyFocusChanged(e.OldFocusedElement, null);
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            ViewModel.NotifyTextInputCommitted(GetFocusedElement());
+        }
+    }
+
+    private object? GetFocusedElement() =>
+        Content?.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) : null;
+
+    // Narrator reads an ActionCompleted notification once; the InfoBar covers skipped and failed steps.
+    private void OnHistoryAnnouncementRaised(object? sender, HistoryAnnouncementEventArgs e)
+    {
+        var peer = FrameworkElementAutomationPeer.FromElement(RootGrid) ?? FrameworkElementAutomationPeer.CreatePeerForElement(RootGrid);
+        peer.RaiseNotificationEvent(
+            AutomationNotificationKind.ActionCompleted,
+            AutomationNotificationProcessing.ImportantMostRecent,
+            e.Text,
+            "SolutionHistory");
     }
     #endregion
 }

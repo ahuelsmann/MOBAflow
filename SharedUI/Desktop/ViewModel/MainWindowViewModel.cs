@@ -108,6 +108,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ApplyRuntimeSnapshot(_runtimeSnapshots.Current);
 
         AttachSolutionSession();
+        AttachHistory();
         HandleSelectedProjectChanged();
         SaveSolutionCommand.NotifyCanExecuteChanged();
         ConnectCommand.NotifyCanExecuteChanged();
@@ -274,6 +275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _isShuttingDown = true;
         _session.BeginShutdown();
         SystemStatus.PropertyChanged -= OnSystemStatusPropertyChanged;
+        DetachHistory();
         Diagnostics.Dispose();
         SystemStatus.Dispose();
         StationsPage.Dispose();
