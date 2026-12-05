@@ -105,6 +105,15 @@ describe('Review fixes (H1-L5)', () => {
     expect(address).toHaveValue(0);
   });
 
+  it('uses the minimum of the field, so Feedback input never drops below 1 as in the WinUI page', () => {
+    render(<LocomotivesPage />);
+    const input = screen.getByLabelText('Feedback input');
+    expect(input).toHaveAttribute('min', '1');
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue(1);
+  });
+
   it('keeps a persistent status region whose text changes (L3)', () => {
     render(<LocomotivesPage />);
     const search = screen.getByRole('searchbox', { name: 'Search locomotives' });
