@@ -228,9 +228,11 @@ Replaces the desktop-only explanation entries with example pages. Stacked branch
 | P1 | Shared collection page, Journeys, Locomotives | Framework plus the first two most visible entries |
 | P2 | Overview, Solution | Dashboard cards |
 | P3 | Stations, Passenger Wagons, Goods Wagons, Trains | Reuse the collection page |
-| P4 | Timetable, Event Manager, Journey Map | |
+| P4 | Timetable, Event Manager, Journey Map | Event Manager has the Workflow Library column and assigned-workflow list as in `EventManagerPage.xaml`; the journey selector and the Default InPort box are left out on purpose (one example journey, no new events from a default InPort) |
 | P5 | Monitor, Recorder, ESP32 Display, Matrix Images | |
 | P6 | Settings, Help, Info | Removes `DesktopOnlyPage` and the explanation text |
+
+Every example file of these pages (`collections.json`, `overview.json`, `timetable-services.json`, `journey-map.json`, `tools.json`) is validated by a `parse-*.ts` function next to `loader.ts` that throws `ExampleDataError` with the file name; each has Vitest tests with negative cases. The Playwright suite refuses to run against a host bundle older than the app sources (run `pwsh MOBAdemo/build.ps1` and the Release build first).
 
 ## Requirement coverage
 

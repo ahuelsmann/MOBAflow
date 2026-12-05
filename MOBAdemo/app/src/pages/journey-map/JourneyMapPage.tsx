@@ -1,11 +1,11 @@
 import { useId, useState } from 'react';
 import mapJson from '../../examples/journey-map.json';
-import type { JourneyMapFile } from '../../examples/types';
+import { parseJourneyMap } from '../../examples/parse-journey-map';
 import { InertButton } from '../../shell/inert/InertButton';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import './journey-map.css';
 
-const journeys = (mapJson as JourneyMapFile).journeys;
+const journeys = parseJourneyMap(mapJson).journeys;
 
 /** Journey Map example page (FR-080): route with stops, progress and status; "Next stop" moves only the marker in the browser. */
 export function JourneyMapPage() {

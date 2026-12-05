@@ -60,6 +60,26 @@ describe('TimetablePage (FR-080, FR-081)', () => {
     expect(screen.queryByRole('button', { name: /IC 7/ })).toBeNull();
     expect(screen.getByText('Select a service')).toBeVisible();
   });
+
+  it('moves focus to the next service after Delete definition and to the search box when none is left (L2)', () => {
+    render(<TimetablePage />);
+    const remaining = () => within(screen.getByRole('list', { name: 'Timetable services' })).queryAllByRole('button');
+    while (remaining().length > 0) {
+      fireEvent.click(remaining()[0]!);
+      fireEvent.click(screen.getByRole('button', { name: 'Delete definition' }));
+      const next = remaining()[0];
+      expect(document.activeElement).toBe(next ?? screen.getByRole('searchbox', { name: 'Search services' }));
+    }
+  });
+
+  it('keeps the Clear filters button outside the status region of the empty state (nit)', () => {
+    render(<TimetablePage />);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search services' }), { target: { value: 'zzz' } });
+    const status = screen.getByText('No matching services').closest('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(within(status as HTMLElement).queryByRole('button')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+  });
 });
 
 describe('JourneyMapPage and EventManagerPage (FR-080)', () => {
@@ -76,10 +96,14 @@ describe('JourneyMapPage and EventManagerPage (FR-080)', () => {
     expect(screen.getByRole('button', { name: 'Previous stop' })).toBeDisabled();
   });
 
-  it('shows the event list with workflow select and enabled switch', () => {
+  it('shows the event list with the workflow library and enabled switch', () => {
     render(<EventManagerPage />);
     expect(screen.getByRole('heading', { level: 1, name: 'Event Manager' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Workflow')).toHaveValue('Arrival Main Station');
+    const assigned = screen.getByRole('list', { name: 'Workflow of Arrival announcement' });
+    expect(within(assigned).getAllByRole('button').map((button) => button.textContent)).toEqual(['Arrival Main Station']);
+    fireEvent.click(screen.getByRole('button', { name: 'Shunting Announcement' }));
+    expect(within(assigned).getAllByRole('button').map((button) => button.textContent)).toEqual(['Arrival Main Station', 'Shunting Announcement']);
+    expect(screen.getByLabelText('InPort')).toHaveAttribute('min', '1');
     const enabled = screen.getByRole('switch', { name: 'Enabled' });
     fireEvent.click(enabled);
     expect(enabled).not.toBeChecked();
