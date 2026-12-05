@@ -35,42 +35,42 @@ export const defaultSources: RawExamples = {
 const FUNCTION_COUNT = 32;
 const TIME_PATTERN = /^\d{2}:\d{2}$/;
 
-type Check = (condition: boolean, problem: string) => asserts condition;
+export type Check = (condition: boolean, problem: string) => asserts condition;
 
-function checker(file: string): Check {
+export function checker(file: string): Check {
   return (condition, problem) => {
     if (!condition) throw new ExampleDataError(file, problem);
   };
 }
 
-type Obj = Record<string, unknown>;
+export type Obj = Record<string, unknown>;
 
-function isObject(value: unknown): value is Obj {
+export function isObject(value: unknown): value is Obj {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isText(value: unknown): value is string {
+export function isText(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-function isNonEmptyText(value: unknown): value is string {
+export function isNonEmptyText(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function isNumber(value: unknown): value is number {
+export function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function isNumberIn(value: unknown, min: number, max: number): boolean {
+export function isNumberIn(value: unknown, min: number, max: number): boolean {
   return isNumber(value) && value >= min && value <= max;
 }
 
-function objectOf(check: Check, value: unknown, where: string): Obj {
+export function objectOf(check: Check, value: unknown, where: string): Obj {
   check(isObject(value), `${where} must be an object`);
   return value;
 }
 
-function arrayOf(check: Check, value: unknown, where: string): unknown[] {
+export function arrayOf(check: Check, value: unknown, where: string): unknown[] {
   check(Array.isArray(value), `${where} must be a list`);
   return value;
 }
