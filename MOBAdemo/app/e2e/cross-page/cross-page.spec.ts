@@ -7,8 +7,10 @@ const SCRIPT_STYLE_BUDGET_BYTES = 200_000;
 const REPEAT_VISIT_BUDGET_BYTES = 100_000;
 
 const DEMO_PAGES = ['Train Control', 'Workflows', 'Track Plan', 'Signal Box'] as const;
+/** Example pages that replaced desktop-only entries (FR-080); every slice appends its pages. */
+const EXAMPLE_PAGES = ['Journeys', 'Locomotives', 'Overview', 'Solution', 'Stations', 'Passenger Wagons', 'Goods Wagons', 'Trains'] as const;
 
-async function openDemoPage(page: Page, title: (typeof DEMO_PAGES)[number]): Promise<void> {
+async function openDemoPage(page: Page, title: string): Promise<void> {
   const nav = page.getByRole('navigation', { name: 'MOBAflow pages' });
   const entry = nav.getByRole('button', { name: title });
   await expect(entry).toBeEnabled();
@@ -122,8 +124,8 @@ test.describe('MOBAdemo cross-page browser checks (slice 19)', () => {
     }
   });
 
-  test('SC-009: passes axe-core on all four pages in both themes at full, compact, and narrow widths', async ({ browser }) => {
-    test.setTimeout(90_000);
+  test('SC-009: passes axe-core on all demo and example pages in both themes at full, compact, and narrow widths', async ({ browser }) => {
+    test.setTimeout(300_000);
     const context = await browser.newContext({
       extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.183' },
     });
@@ -138,7 +140,7 @@ test.describe('MOBAdemo cross-page browser checks (slice 19)', () => {
         await page.setViewportSize({ width, height: 800 });
         for (const theme of ['dark', 'light']) {
           await expect(lightButton).toHaveAttribute('aria-pressed', String(theme === 'light'));
-          for (const title of DEMO_PAGES) {
+          for (const title of [...DEMO_PAGES, ...EXAMPLE_PAGES]) {
             await openDemoPage(page, title);
             const audit = await new AxeBuilder({ page }).analyze();
             if (audit.violations.length > 0) {

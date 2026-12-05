@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import overviewJson from '../../examples/overview.json';
 import type { OverviewFile, OverviewRow } from '../../examples/types';
 import { browserOnlyHint } from '../collection/CollectionPage';
+import { ClampedNumberInput } from '../collection/ClampedNumberInput';
 import './overview.css';
 
 const overview = overviewJson as OverviewFile;
@@ -57,7 +58,7 @@ export function OverviewPage() {
           <h2 className="moba-col-title">{overview.counterSettings.title}</h2>
           <div className="overview-field">
             <label htmlFor={`${prefix}-laps`}>Target lap count</label>
-            <input id={`${prefix}-laps`} type="number" min={0} className="overview-input" value={lapCount} onChange={(event) => setLapCount(Number(event.currentTarget.value) || 0)} />
+            <ClampedNumberInput id={`${prefix}-laps`} className="overview-input" value={lapCount} onCommit={setLapCount} />
           </div>
           <label className="overview-toggle">
             <input type="checkbox" role="switch" checked={timerFilter} onChange={(event) => setTimerFilter(event.currentTarget.checked)} />
@@ -66,7 +67,7 @@ export function OverviewPage() {
           <p className="overview-note">{overview.counterSettings.timerFilterHint}</p>
           <div className="overview-field">
             <label htmlFor={`${prefix}-interval`}>Timer interval (seconds)</label>
-            <input id={`${prefix}-interval`} type="number" min={0} className="overview-input" disabled={!timerFilter} value={interval} onChange={(event) => setIntervalSeconds(Number(event.currentTarget.value) || 0)} />
+            <ClampedNumberInput id={`${prefix}-interval`} className="overview-input" disabled={!timerFilter} value={interval} onCommit={setIntervalSeconds} />
           </div>
           <p className="overview-note">{overview.counterSettings.intervalHint}</p>
         </section>
@@ -100,7 +101,7 @@ export function OverviewPage() {
                         setInputs((current) => current.map((entry, i) => (i === index ? value : entry)));
                       }}
                     />
-                    <button type="button" aria-label={`Set ${port.name}`} disabled={inputs[index] === ''} onClick={() => setCount(index, Number(inputs[index]) || 0)}>Set</button>
+                    <button type="button" aria-label={`Set ${port.name}`} disabled={inputs[index] === '' || Number(inputs[index]) < 0} onClick={() => setCount(index, Math.max(0, Number(inputs[index]) || 0))}>Set</button>
                     <button type="button" aria-label={`Reset ${port.name}`} onClick={() => setCount(index, 0)}>Reset</button>
                   </td>
                 </tr>
