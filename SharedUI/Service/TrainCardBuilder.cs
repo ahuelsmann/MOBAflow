@@ -95,8 +95,12 @@ public sealed record TrainCardPosition(
     bool IsReversed,
     uint? ConfiguredDccAddress,
     string? DccAddressText,
-    IReadOnlyList<TrainCardDiagnostic> Diagnostics)
+    IReadOnlyList<TrainCardDiagnostic> Diagnostics,
+    string? PhotoPath = null)
 {
+    /// <summary>Gets whether a stored photo reference was copied for this position (it may still be unreadable at presentation time).</summary>
+    public bool HasPhoto => !string.IsNullOrWhiteSpace(PhotoPath);
+
     /// <summary>Gets textual reversed-orientation indicator, or <c>null</c> when standard orientation is used.</summary>
     public string? OrientationText => IsReversed ? TrainCardBuilder.ReversedText : null;
 
@@ -631,7 +635,8 @@ public sealed class TrainCardBuilder : ITrainCardBuilder
             isReversed,
             configuredDcc,
             dccText,
-            Array.Empty<TrainCardDiagnostic>());
+            Array.Empty<TrainCardDiagnostic>(),
+            string.IsNullOrWhiteSpace(locomotive.PhotoPath) ? null : locomotive.PhotoPath.Trim());
     }
 
     private static TrainCardPosition ResolveWagonPosition<TWagon>(

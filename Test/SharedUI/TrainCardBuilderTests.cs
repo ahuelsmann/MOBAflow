@@ -262,6 +262,55 @@ internal static class TrainCardBuilderTests
     }
 
     [Test]
+    public static void Build_LocomotivePhoto_CopiesTheStoredReferenceOnlyForValidLocomotives()
+    {
+        var locoId = Guid.Parse("30000000-0000-0000-0000-000000000001");
+        var blankId = Guid.Parse("30000000-0000-0000-0000-000000000002");
+        var missingId = Guid.Parse("30000000-0000-0000-0000-000000000003");
+        var wagonId = Guid.Parse("40000000-0000-0000-0000-000000000001");
+        var train = new Train
+        {
+            Id = Guid.Parse("20000000-0000-0000-0000-000000000001"),
+            Name = "Photos",
+            Vehicles =
+            [
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = locoId },
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = blankId },
+                new Vehicle { VehicleKind = TrainVehicleKind.Locomotive, VehicleId = missingId },
+                new Vehicle { VehicleKind = TrainVehicleKind.PassengerWagon, VehicleId = wagonId }
+            ]
+        };
+        var project = new Project
+        {
+            Id = Guid.Parse("10000000-0000-0000-0000-000000000001"),
+            Name = "P",
+            Trains = [train],
+            Locomotives =
+            [
+                new Locomotive { Id = locoId, Name = "BR 218", PhotoPath = "photos/locomotives/a.jpg" },
+                new Locomotive { Id = blankId, Name = "Blank", PhotoPath = "  " }
+            ],
+            PassengerWagons = [new PassengerWagon { Id = wagonId, Name = "Coach", PhotoPath = "photos/passenger-wagons/b.jpg" }]
+        };
+
+        var card = Builder.Build(new Solution { Projects = [project] }, project, train, FixedCreatedAt);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.Positions[0].PhotoPath, Is.EqualTo("photos/locomotives/a.jpg"));
+            Assert.That(card.Positions[0].HasPhoto, Is.True);
+            Assert.That(card.Positions[1].PhotoPath, Is.Null);
+            Assert.That(card.Positions[1].HasPhoto, Is.False);
+            Assert.That(card.Positions[2].PhotoPath, Is.Null);
+            Assert.That(card.Positions[3].PhotoPath, Is.Null);
+        }
+
+        // Editing the stored path after generation must not alter the frozen card.
+        project.Locomotives[0].PhotoPath = "photos/locomotives/changed.jpg";
+        Assert.That(card.Positions[0].PhotoPath, Is.EqualTo("photos/locomotives/a.jpg"));
+    }
+
+    [Test]
     public static void Build_NullVehiclesOrStaleMembership_ProducesUnavailableStateDistinctFromEmptyConsist()
     {
         var activeTrain = new Train { Name = "Active" };

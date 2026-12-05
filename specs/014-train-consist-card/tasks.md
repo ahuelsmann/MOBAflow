@@ -80,13 +80,13 @@ No [P] tasks are enabled under this single-writer allocation. Conceptually indep
 
 ## Follow-up 2026-12-05: photo, short ID, search, read-only GUID (#321)
 
-- [ ] T025 [P] Tests first: short-ID formatting, search matching (full GUID, last block, case-insensitive, prefix, duplicates), builder short ID and no full vehicle GUID, photo reference copied, missing photo path handled (FR-017, FR-019)
-- [ ] T026 Add `VehicleShortId` helper and apply it to card position identity text (FR-006, FR-017)
-- [ ] T027 Carry the locomotive photo reference in `TrainCardPosition` (FR-019)
-- [ ] T028 Extend locomotive search in `LocomotivesPageViewModel` with GUID/short-ID matching (FR-017)
-- [ ] T029 Add the read-only copyable GUID text box with accessible name to the locomotive details (FR-018)
-- [ ] T030 Show the photo on the dialog card and in the A5 print layout, tolerant of missing/unreadable files (FR-019)
-- [ ] T031 Update user guide: short ID, search, read-only GUID, photo on card
+- [x] T025 [P] Tests first: short-ID formatting, search matching (full GUID, last block, case-insensitive, prefix, duplicates), builder short ID and no full vehicle GUID, photo reference copied, missing photo path handled (FR-017, FR-019)
+- [x] T026 Add `VehicleShortId` helper and apply it to card position identity text (FR-006, FR-017)
+- [x] T027 Carry the locomotive photo reference in `TrainCardPosition` (FR-019)
+- [x] T028 Extend locomotive search in `LocomotivesPageViewModel` with GUID/short-ID matching (FR-017)
+- [x] T029 Add the read-only copyable GUID text box with accessible name to the locomotive details (FR-018)
+- [x] T030 Show the photo on the dialog card and in the A5 print layout, tolerant of missing/unreadable files (FR-019)
+- [x] T031 Update user guide: short ID, search, read-only GUID, photo on card
 - [ ] T032 Run gates and record that Windows UI, digital A5 and physical print acceptance remain unperformed (FR-016)
 
 ## Requirement coverage

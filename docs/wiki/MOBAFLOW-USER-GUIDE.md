@@ -175,6 +175,11 @@ listed. The complete ID is in the **ID (GUID)** field of the locomotive and in
 `solution.json`. References that point to a locomotive that does not exist keep
 their complete ID in the explanation, because there is no record to look up.
 
+If a locomotive has a photo, the card shows it below the locomotive name, and
+the printed A5 card shows it at most 35 mm high with its proportions kept. When
+the photo file is missing or cannot be read, the card is shown and printed
+without a photo; nothing else changes.
+
 Edits or selection changes made after opening do not silently alter an open
 card; close and reopen **Train card** to capture a fresh snapshot. Keyboard
 focus moves into the scrollable reading view, traverses **Print** and **Close**
