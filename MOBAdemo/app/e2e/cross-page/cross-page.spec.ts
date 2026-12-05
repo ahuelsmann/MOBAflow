@@ -124,38 +124,32 @@ test.describe('MOBAdemo cross-page browser checks (slice 19)', () => {
     }
   });
 
-  test('SC-009: passes axe-core on all demo and example pages in both themes at full, compact, and narrow widths', async ({ browser }) => {
-    test.setTimeout(300_000);
-    const context = await browser.newContext({
-      extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.183' },
-    });
-    try {
-      const page = await context.newPage();
-      await page.goto('/', { waitUntil: 'networkidle' });
-
-      const findings: Array<{ width: number; page: string; theme: string; violations: unknown[] }> = [];
-      const lightButton = page.getByRole('button', { name: 'Light theme' });
-
-      for (const width of [1280, 1100, 900]) {
+  const axeRuns = [1280, 1100, 900].flatMap((width) => (['dark', 'light'] as const).map((theme) => ({ width, theme })));
+  for (const [index, { width, theme }] of axeRuns.entries()) {
+    test(`SC-009: passes axe-core on all demo and example pages in the ${theme} theme at ${width}px`, async ({ browser }) => {
+      test.setTimeout(150_000);
+      const context = await browser.newContext({
+        extraHTTPHeaders: { 'X-Forwarded-For': `198.51.100.${190 + index}` },
+      });
+      try {
+        const page = await context.newPage();
         await page.setViewportSize({ width, height: 800 });
-        for (const theme of ['dark', 'light']) {
-          await expect(lightButton).toHaveAttribute('aria-pressed', String(theme === 'light'));
-          for (const title of [...DEMO_PAGES, ...EXAMPLE_PAGES]) {
-            await openDemoPage(page, title);
-            const audit = await new AxeBuilder({ page }).analyze();
-            if (audit.violations.length > 0) {
-              findings.push({ width, page: title, theme, violations: audit.violations });
-            }
-          }
-          await lightButton.click();
-        }
-      }
+        await page.goto('/', { waitUntil: 'networkidle' });
+        if (theme === 'light') await page.getByRole('button', { name: 'Light theme' }).click();
+        await expect(page.getByRole('button', { name: 'Light theme' })).toHaveAttribute('aria-pressed', String(theme === 'light'));
 
-      expect(findings, JSON.stringify(findings, null, 2)).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  });
+        const findings: Array<{ page: string; violations: unknown[] }> = [];
+        for (const title of [...DEMO_PAGES, ...EXAMPLE_PAGES]) {
+          await openDemoPage(page, title);
+          const audit = await new AxeBuilder({ page }).analyze();
+          if (audit.violations.length > 0) findings.push({ page: title, violations: audit.violations });
+        }
+        expect(findings, JSON.stringify(findings, null, 2)).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 
   test('SC-006: stays within compressed transfer budgets with all four demo pages enabled', async ({ browser }) => {
     const context = await browser.newContext({

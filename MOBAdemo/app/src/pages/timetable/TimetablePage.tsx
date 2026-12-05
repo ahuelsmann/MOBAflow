@@ -1,11 +1,12 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import servicesJson from '../../examples/timetable-services.json';
-import type { TimetableService, TimetableServicesFile } from '../../examples/types';
+import { parseTimetableServices } from '../../examples/parse-timetable-services';
+import type { TimetableService } from '../../examples/types';
 import { InertButton } from '../../shell/inert/InertButton';
 import { browserOnlyHint } from '../collection/CollectionPage';
 import './timetable.css';
 
-const initial = (servicesJson as TimetableServicesFile).services;
+const initial = parseTimetableServices(servicesJson).services;
 
 type Status = 'Planned' | 'Held' | 'Completed' | 'Cancelled';
 
@@ -26,6 +27,9 @@ export function TimetablePage() {
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
   const [stopIndex, setStopIndex] = useState(0);
   const [actuals, setActuals] = useState<Record<string, string>>({});
+  const listRef = useRef<HTMLUListElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const refocusAfterDelete = useRef(false);
   const query = search.trim().toLowerCase();
   const hours = [...new Set(initial.map((service) => service.hour))];
   const visible = services.filter(
@@ -34,6 +38,20 @@ export function TimetablePage() {
   );
   const selected = services.find((service) => service.id === selectedId);
   const status = selected ? statuses[selected.id] ?? 'Planned' : 'Planned';
+
+  // After a delete the focused button is gone: move focus to the next service, or to the search box when none is left.
+  useEffect(() => {
+    if (!refocusAfterDelete.current) return;
+    refocusAfterDelete.current = false;
+    (listRef.current?.querySelector<HTMLElement>('button') ?? searchRef.current)?.focus();
+  }, [services]);
+
+  function deleteSelected() {
+    if (!selected) return;
+    refocusAfterDelete.current = true;
+    setServices((current) => current.filter((service) => service.id !== selected.id));
+    setSelectedId(null);
+  }
 
   function updateService(change: (service: TimetableService) => TimetableService) {
     setServices((current) => current.map((service) => (service.id === selectedId ? change(service) : service)));
@@ -79,10 +97,10 @@ export function TimetablePage() {
               <option value="all">All hours</option>
               {hours.map((value) => <option key={value} value={value}>{value}:00</option>)}
             </select>
-            <input type="search" className="timetable-input" aria-label="Search services" placeholder="Search services..." value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
+            <input ref={searchRef} type="search" className="timetable-input" aria-label="Search services" placeholder="Search services..." value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
             <button type="button" aria-label="Clear timetable filters" onClick={clearFilters}>Clear</button>
           </div>
-          <ul className="timetable-list" aria-label="Timetable services">
+          <ul ref={listRef} className="timetable-list" aria-label="Timetable services">
             {visible.map((service) => (
               <li key={service.id}>
                 <button type="button" className="timetable-list-item" aria-pressed={service.id === selectedId} onClick={() => { setSelectedId(service.id); setStopIndex(0); }}>
@@ -92,11 +110,13 @@ export function TimetablePage() {
             ))}
           </ul>
           {visible.length === 0 && (
-            <div role="status" className="timetable-empty">
-              <p><strong>No matching services</strong></p>
-              <p>Change your search or clear the filters.</p>
+            <>
+              <div role="status" className="timetable-empty">
+                <p><strong>No matching services</strong></p>
+                <p>Change your search or clear the filters.</p>
+              </div>
               <button type="button" onClick={clearFilters}>Clear filters</button>
-            </div>
+            </>
           )}
         </section>
 
@@ -123,7 +143,7 @@ export function TimetablePage() {
                 <InertButton className="timetable-command">Next train</InertButton>
                 <InertButton className="timetable-command">Next journey</InertButton>
                 <button type="button" onClick={() => setStatus('Cancelled')}>Cancel service</button>
-                <button type="button" onClick={() => { setServices((current) => current.filter((service) => service.id !== selected.id)); setSelectedId(null); }}>Delete definition</button>
+                <button type="button" onClick={deleteSelected}>Delete definition</button>
               </div>
 
               <h3>Station stops</h3>

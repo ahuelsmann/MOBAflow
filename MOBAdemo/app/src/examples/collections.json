@@ -66,9 +66,9 @@
             "options": ["14", "28", "126"]
           },
           {"label": "Feedback whistle automation", "kind": "toggle", "value": true},
-          {"label": "Feedback input", "kind": "number", "value": 4},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 4},
           {"label": "Delay (ms)", "kind": "number", "value": 250},
-          {"label": "Active (ms)", "kind": "number", "value": 800}
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 800}
         ],
         "lists": [
           {
@@ -90,9 +90,9 @@
             "options": ["14", "28", "126"]
           },
           {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
-          {"label": "Feedback input", "kind": "number", "value": 0},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 1},
           {"label": "Delay (ms)", "kind": "number", "value": 0},
-          {"label": "Active (ms)", "kind": "number", "value": 0}
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 1}
         ],
         "lists": [
           {
@@ -114,9 +114,9 @@
             "options": ["14", "28", "126"]
           },
           {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
-          {"label": "Feedback input", "kind": "number", "value": 0},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 1},
           {"label": "Delay (ms)", "kind": "number", "value": 0},
-          {"label": "Active (ms)", "kind": "number", "value": 0}
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 1}
         ],
         "lists": [
           {
@@ -376,55 +376,43 @@
     "noun": "event",
     "searchLabel": "Search events",
     "commands": ["Undo", "Redo", "Duplicate event", "Move up", "Move down", "Reset all InPort counters"],
-    "library": null,
+    "paneOrder": ["list", "libraries", "properties"],
+    "library": {
+      "title": "Workflow Library",
+      "entries": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"],
+      "targetList": 0,
+      "unique": "item"
+    },
     "items": [
       {
         "id": "event-arrival",
         "name": "Arrival announcement",
         "fields": [
-          {"label": "InPort", "kind": "number", "value": 1},
-          {"label": "InPort count", "kind": "number", "value": 1},
-          {
-            "label": "Workflow",
-            "kind": "select",
-            "value": "Arrival Main Station",
-            "options": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"]
-          },
+          {"label": "InPort", "kind": "number", "min": 1, "value": 1},
+          {"label": "InPort count", "kind": "number", "min": 1, "value": 1},
           {"label": "Enabled", "kind": "toggle", "value": true}
         ],
-        "lists": []
+        "lists": [{"title": "Workflow", "entries": ["Arrival Main Station"]}]
       },
       {
         "id": "event-departure",
         "name": "Departure announcement",
         "fields": [
-          {"label": "InPort", "kind": "number", "value": 2},
-          {"label": "InPort count", "kind": "number", "value": 1},
-          {
-            "label": "Workflow",
-            "kind": "select",
-            "value": "Departure Main Station",
-            "options": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"]
-          },
+          {"label": "InPort", "kind": "number", "min": 1, "value": 2},
+          {"label": "InPort count", "kind": "number", "min": 1, "value": 1},
           {"label": "Enabled", "kind": "toggle", "value": true}
         ],
-        "lists": []
+        "lists": [{"title": "Workflow", "entries": ["Departure Main Station"]}]
       },
       {
         "id": "event-shunting",
         "name": "Shunting call",
         "fields": [
-          {"label": "InPort", "kind": "number", "value": 3},
-          {"label": "InPort count", "kind": "number", "value": 2},
-          {
-            "label": "Workflow",
-            "kind": "select",
-            "value": "Shunting Announcement",
-            "options": ["Arrival Main Station", "Departure Main Station", "Shunting Announcement"]
-          },
+          {"label": "InPort", "kind": "number", "min": 1, "value": 3},
+          {"label": "InPort count", "kind": "number", "min": 1, "value": 2},
           {"label": "Enabled", "kind": "toggle", "value": false}
         ],
-        "lists": []
+        "lists": [{"title": "Workflow", "entries": ["Shunting Announcement"]}]
       }
     ]
   }
