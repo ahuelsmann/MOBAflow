@@ -1,8 +1,8 @@
 import collectionsJson from '../../examples/collections.json';
-import type { CollectionsFile } from '../../examples/types';
+import { parseCollections } from '../../examples/parse-collections';
 import { CollectionPage } from './CollectionPage';
 
-const collections = collectionsJson as CollectionsFile;
+const collections = parseCollections(collectionsJson);
 
 export function JourneysPage() {
   return <CollectionPage data={collections.journeys} />;

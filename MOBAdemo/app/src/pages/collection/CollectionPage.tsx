@@ -55,7 +55,7 @@ function FieldEditor({ field, id, onChange }: Readonly<FieldEditorProps>) {
         </select>
       )}
       {field.kind === 'number' && (
-        <ClampedNumberInput id={id} className="collection-input" value={Number(field.value)} onCommit={onChange} />
+        <ClampedNumberInput id={id} className="collection-input" value={Number(field.value)} min={field.min} onCommit={onChange} />
       )}
       {field.kind === 'text' && (
         <input id={id} className="collection-input" value={String(field.value)} onChange={(event) => onChange(event.currentTarget.value)} />

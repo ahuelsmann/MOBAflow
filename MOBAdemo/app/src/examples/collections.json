@@ -66,9 +66,9 @@
             "options": ["14", "28", "126"]
           },
           {"label": "Feedback whistle automation", "kind": "toggle", "value": true},
-          {"label": "Feedback input", "kind": "number", "value": 4},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 4},
           {"label": "Delay (ms)", "kind": "number", "value": 250},
-          {"label": "Active (ms)", "kind": "number", "value": 800}
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 800}
         ],
         "lists": [
           {
@@ -90,9 +90,9 @@
             "options": ["14", "28", "126"]
           },
           {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
-          {"label": "Feedback input", "kind": "number", "value": 0},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 1},
           {"label": "Delay (ms)", "kind": "number", "value": 0},
-          {"label": "Active (ms)", "kind": "number", "value": 0}
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 1}
         ],
         "lists": [
           {
@@ -114,9 +114,9 @@
             "options": ["14", "28", "126"]
           },
           {"label": "Feedback whistle automation", "kind": "toggle", "value": false},
-          {"label": "Feedback input", "kind": "number", "value": 0},
+          {"label": "Feedback input", "kind": "number", "min": 1, "value": 1},
           {"label": "Delay (ms)", "kind": "number", "value": 0},
-          {"label": "Active (ms)", "kind": "number", "value": 0}
+          {"label": "Active (ms)", "kind": "number", "min": 1, "value": 1}
         ],
         "lists": [
           {
