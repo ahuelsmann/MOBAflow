@@ -596,8 +596,13 @@ internal static class MultiPageUndoRedoAcceptanceTests
         // 2. Move the ALREADY-SELECTED element A while it has an uncommitted name edit -> Rename commits separately BEFORE Move.
         planVm.SelectedElement = elemA;
         props.SelectedElement = elemA;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(planVm.SelectedElement, Is.SameAs(elemA));
+            Assert.That(props.SelectedElement, Is.SameAs(elemA));
+        }
+
         pendingRename = "A3";
-        Assert.That(planVm.SelectedElement, Is.SameAs(elemA));
         Assert.That(planVm.MoveElement(elemA.Id, 1, 0), Is.True);
         using (Assert.EnterMultipleScope())
         {
