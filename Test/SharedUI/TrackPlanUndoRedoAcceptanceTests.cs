@@ -101,26 +101,35 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         var first = new PlacedSegment(new G231(), 0, 0, 0);
         trackPlanVm.PlaceSegment(first, snapEnabled: false);
 
-        // 5. TrackPlan: Place second segment snapped to first
+        // 5. TrackPlan: Place second segment snapped to first (second.PortA -> first.PortB)
         var second = new PlacedSegment(new G231(), 230.93, 0, 0);
         trackPlanVm.PlaceSegment(second, snapEnabled: true);
-        var expectedConnection = project.TrackPlan!.Connections.Single();
-        var secondPair = new[] { expectedConnection.SourceSegment, expectedConnection.TargetSegment };
+        var snappedConnection = project.TrackPlan!.Connections.Single();
         using (Assert.EnterMultipleScope())
         {
             Assert.That(plan.Connections, Has.Count.EqualTo(1));
-            Assert.That(secondPair, Is.EquivalentTo(new[] { first.Segment.No, second.Segment.No }));
-            Assert.That(expectedConnection.SourcePort, Is.Not.Empty);
-            Assert.That(expectedConnection.TargetPort, Is.Not.Empty);
+            Assert.That(snappedConnection.SourceSegment, Is.EqualTo(second.Segment.No));
+            Assert.That(snappedConnection.SourcePort, Is.EqualTo("PortA"));
+            Assert.That(snappedConnection.TargetSegment, Is.EqualTo(first.Segment.No));
+            Assert.That(snappedConnection.TargetPort, Is.EqualTo("PortB"));
         }
 
-        // 6. TrackPlan: Grouped drag-move gesture -> single history step
+        // 6. TrackPlan: Grouped drag-move gesture -> single history step (total delta = (50, 20))
         var group = new HashSet<Guid> { first.Segment.No, second.Segment.No };
         trackPlanVm.BeginGesture();
         trackPlanVm.MoveGroup(group, 10, 5);
         trackPlanVm.MoveGroup(group, 20, 10);
         trackPlanVm.MoveGroup(group, 20, 5);
         trackPlanVm.CompleteMove(first.Segment.No, group, snapEnabled: false);
+        var movedFirst = project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No);
+        var movedSecond = project.TrackPlan.Segments.Single(s => s.Id == second.Segment.No);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(movedFirst.X, Is.EqualTo(50).Within(0.01));
+            Assert.That(movedFirst.Y, Is.EqualTo(20).Within(0.01));
+            Assert.That(movedSecond.X, Is.EqualTo(280.93).Within(0.01));
+            Assert.That(movedSecond.Y, Is.EqualTo(20).Within(0.01));
+        }
 
         // 7. TrackPlan: Assign feedback InPort
         trackPlanVm.SelectTrack(first.Segment.No);
@@ -147,6 +156,7 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         {
             Assert.That(plan.Segments, Has.Count.EqualTo(2));
             Assert.That(plan.Segments.Single(s => s.Segment.No == first.Segment.No).RotationDegrees, Is.EqualTo(15));
+            Assert.That(restoredFirstAfterDeleteUndo.RotationDegrees, Is.EqualTo(15));
             Assert.That(restoredFirstAfterDeleteUndo.Code, Is.EqualTo("G231"));
             Assert.That(restoredFirstAfterDeleteUndo.LibraryId, Is.EqualTo(TrackPlanTestGeometry.Catalog.LibraryId));
             Assert.That(restoredFirstAfterDeleteUndo.InPort, Is.EqualTo(7));
@@ -154,7 +164,11 @@ internal static class TrackPlanUndoRedoAcceptanceTests
 
         // 9 -> Undo Rotate first
         trackPlanVm.UndoCommand.Execute(null);
-        Assert.That(plan.Segments.Single(s => s.Segment.No == first.Segment.No).RotationDegrees, Is.Zero);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(plan.Segments.Single(s => s.Segment.No == first.Segment.No).RotationDegrees, Is.Zero);
+            Assert.That(project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No).RotationDegrees, Is.Zero);
+        }
 
         // 8 -> Undo Disconnect first
         trackPlanVm.UndoCommand.Execute(null);
@@ -162,10 +176,10 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(plan.Connections, Has.Count.EqualTo(1));
-            Assert.That(restoredConnection.SourceSegment, Is.EqualTo(expectedConnection.SourceSegment));
-            Assert.That(restoredConnection.SourcePort, Is.EqualTo(expectedConnection.SourcePort));
-            Assert.That(restoredConnection.TargetSegment, Is.EqualTo(expectedConnection.TargetSegment));
-            Assert.That(restoredConnection.TargetPort, Is.EqualTo(expectedConnection.TargetPort));
+            Assert.That(restoredConnection.SourceSegment, Is.EqualTo(second.Segment.No));
+            Assert.That(restoredConnection.SourcePort, Is.EqualTo("PortA"));
+            Assert.That(restoredConnection.TargetSegment, Is.EqualTo(first.Segment.No));
+            Assert.That(restoredConnection.TargetPort, Is.EqualTo("PortB"));
         }
 
         // 7 -> Undo Assign feedback InPort
@@ -178,11 +192,17 @@ internal static class TrackPlanUndoRedoAcceptanceTests
 
         // 6 -> Undo Grouped drag-move as ONE single step
         trackPlanVm.UndoCommand.Execute(null);
+        var undoneMoveFirst = project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No);
+        var undoneMoveSecond = project.TrackPlan.Segments.Single(s => s.Id == second.Segment.No);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(plan.Segments.Single(s => s.Segment.No == first.Segment.No).X, Is.Zero);
             Assert.That(plan.Segments.Single(s => s.Segment.No == first.Segment.No).Y, Is.Zero);
             Assert.That(plan.Segments.Single(s => s.Segment.No == second.Segment.No).X, Is.EqualTo(230.93));
+            Assert.That(undoneMoveFirst.X, Is.Zero);
+            Assert.That(undoneMoveFirst.Y, Is.Zero);
+            Assert.That(undoneMoveSecond.X, Is.EqualTo(230.93));
+            Assert.That(undoneMoveSecond.Y, Is.Zero);
         }
 
         using (Assert.EnterMultipleScope())
@@ -212,8 +232,8 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             Assert.That(session.History.RedoCount, Is.EqualTo(10));
         }
 
-        // Redo all 10 steps in exact forward order, verifying intermediate InPort and Connection states before Delete:
-        for (var i = 0; i < 7; i++)
+        // Redo steps 1..5 -> verify snapped domain connection endpoints immediately after Redo 5:
+        for (var i = 0; i < 5; i++)
         {
             Assert.That(session.History.Redo(), Is.True, $"Redo step {i + 1} should succeed.");
         }
@@ -221,17 +241,51 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         var redoneConnection = project.TrackPlan!.Connections.Single();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No).InPort, Is.EqualTo(7));
-            Assert.That(redoneConnection.SourceSegment, Is.EqualTo(expectedConnection.SourceSegment));
-            Assert.That(redoneConnection.SourcePort, Is.EqualTo(expectedConnection.SourcePort));
-            Assert.That(redoneConnection.TargetSegment, Is.EqualTo(expectedConnection.TargetSegment));
-            Assert.That(redoneConnection.TargetPort, Is.EqualTo(expectedConnection.TargetPort));
+            Assert.That(redoneConnection.SourceSegment, Is.EqualTo(second.Segment.No));
+            Assert.That(redoneConnection.SourcePort, Is.EqualTo("PortA"));
+            Assert.That(redoneConnection.TargetSegment, Is.EqualTo(first.Segment.No));
+            Assert.That(redoneConnection.TargetPort, Is.EqualTo("PortB"));
         }
 
-        for (var i = 7; i < 10; i++)
+        // Redo step 6 (Grouped move) -> verify persisted domain geometry before later edits:
+        var redoMove = session.History.Redo();
+        var redoneMovedFirst = project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No);
+        var redoneMovedSecond = project.TrackPlan.Segments.Single(s => s.Id == second.Segment.No);
+        using (Assert.EnterMultipleScope())
         {
-            Assert.That(session.History.Redo(), Is.True, $"Redo step {i + 1} should succeed.");
+            Assert.That(redoMove, Is.True);
+            Assert.That(redoneMovedFirst.X, Is.EqualTo(50).Within(0.01));
+            Assert.That(redoneMovedFirst.Y, Is.EqualTo(20).Within(0.01));
+            Assert.That(redoneMovedSecond.X, Is.EqualTo(280.93).Within(0.01));
+            Assert.That(redoneMovedSecond.Y, Is.EqualTo(20).Within(0.01));
         }
+
+        // Redo step 7 (Assign feedback InPort) -> verify persisted InPort before disconnect/delete:
+        var redoFeedback = session.History.Redo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(redoFeedback, Is.True);
+            Assert.That(project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No).InPort, Is.EqualTo(7));
+        }
+
+        // Redo step 8 (Disconnect) -> verify persisted Connections cleared before rotate/delete:
+        var redoDisconnect = session.History.Redo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(redoDisconnect, Is.True);
+            Assert.That(project.TrackPlan.Connections, Is.Empty);
+        }
+
+        // Redo step 9 (Rotate) -> verify persisted RotationDegrees == 15 before delete:
+        var redoRotate = session.History.Redo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(redoRotate, Is.True);
+            Assert.That(project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No).RotationDegrees, Is.EqualTo(15));
+        }
+
+        // Redo step 10 (Delete first):
+        Assert.That(session.History.Redo(), Is.True, "Redo step 10 should succeed.");
 
         await WaitUntilAsync(() => saveCount >= savesBeforeReplay + 20).ConfigureAwait(false);
 
@@ -247,6 +301,8 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             Assert.That(remainingDomainSegment?.Id, Is.EqualTo(second.Segment.No));
             Assert.That(remainingDomainSegment?.Code, Is.EqualTo("G231"));
             Assert.That(remainingDomainSegment?.LibraryId, Is.EqualTo(TrackPlanTestGeometry.Catalog.LibraryId));
+            Assert.That(remainingDomainSegment?.X, Is.EqualTo(280.93).Within(0.01));
+            Assert.That(remainingDomainSegment?.Y, Is.EqualTo(20).Within(0.01));
             Assert.That(project.TrackPlan?.Connections, Is.Empty);
             Assert.That(z21.Invocations.Count(i => !i.Method.IsSpecialName), Is.EqualTo(z21CommandsBefore),
                 "Replay must never emit Z21 hardware commands.");
