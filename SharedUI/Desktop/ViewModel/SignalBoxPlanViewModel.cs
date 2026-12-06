@@ -137,10 +137,16 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public int ElementCount => Elements.Count;
 
     /// <summary>
+    /// Raised immediately before <see cref="Refresh"/> clears and rebuilds <see cref="Elements"/>.
+    /// </summary>
+    public event EventHandler? PlanRefreshing;
+
+    /// <summary>
     /// Refreshes all collections from the underlying model.
     /// </summary>
     public void Refresh()
     {
+        PlanRefreshing?.Invoke(this, EventArgs.Empty);
         var selectedId = SelectedElement?.Id;
         Elements.Clear();
         foreach (var element in _model.Elements)
@@ -189,10 +195,21 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
             _ => null
         };
 
+        var created = CreateElement();
+        if (created is null)
+        {
+            return null;
+        }
+
+        // Flush pending edits on any previously selected element before starting the history scope.
+        if (SelectedElement is not null)
+        {
+            SelectedElement = null;
+        }
+
         var existing = HitTest(gridX, gridY);
         var description = existing is null ? $"Add signal box {typeTag}" : $"Replace signal box element with {typeTag}";
 
-        SbElement? created;
         _suppressSave = true;
         try
         {
@@ -200,12 +217,6 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
             if (existing is not null)
             {
                 RemoveElement(existing);
-            }
-
-            created = CreateElement();
-            if (created is null)
-            {
-                return null;
             }
 
             AddElementWithHistory(created, description);
@@ -246,6 +257,12 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
             element.X = x;
             element.Y = y;
             RefreshElementVisual(element);
+            SelectedElement = element;
+        }
+
+        // Commit pending edits on a previously selected element before recording the move step.
+        if (!ReferenceEquals(SelectedElement, element))
+        {
             SelectedElement = element;
         }
 

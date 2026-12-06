@@ -277,7 +277,10 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<IMultiplexerProvider, DefaultMultiplexerProvider>();
         services.AddSingleton<ISignalArticleCatalog>(sp =>
             new ViessmannSignalService(sp.GetRequiredService<MasterDataStore>()));
-        services.AddTransient<SignalBoxPropertiesViewModel>();
+        services.AddTransient(sp => new SignalBoxPropertiesViewModel(
+            sp.GetRequiredService<ISignalArticleCatalog>(),
+            sp.GetRequiredService<IMultiplexerProvider>(),
+            sp.GetRequiredService<ISolutionSession>()));
 
         services.AddSingleton<ISettingsService>(sp => new SettingsService(
             sp.GetRequiredService<UiSettings>(),

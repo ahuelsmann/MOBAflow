@@ -180,7 +180,9 @@ internal static class MatrixPageViewModelHistoryTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(xaml, Does.Contain("UpdateSourceTrigger=LostFocus"));
+            Assert.That(xaml, Does.Contain("KeyDown=\"OnNameKeyDown\""));
             Assert.That(xaml, Does.Not.Contain("UpdateSourceTrigger=PropertyChanged"));
+            Assert.That(xaml, Does.Not.Contain("TextChanged="));
         }
     }
 

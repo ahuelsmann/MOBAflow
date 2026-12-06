@@ -39,6 +39,7 @@ sealed partial class SignalBoxPage : IDisposable
     public InterlockingControlViewModel InterlockingViewModel { get; }
 
     private SignalBoxPlanViewModel? _planViewModel;
+    private (SbElement Element, FocusState State)? _pendingRestoreFocus;
 
     public SignalBoxPage(
         SignalBoxPageViewModel viewModel,
@@ -296,6 +297,7 @@ sealed partial class SignalBoxPage : IDisposable
         if (_planViewModel == null)
         {
             _planViewModel = new SignalBoxPlanViewModel(project.SignalBoxPlan, ViewModel.Session, project);
+            _planViewModel.PlanRefreshing += OnPlanViewModelRefreshing;
             _planViewModel.PropertyChanging += OnPlanViewModelPropertyChanging;
             _planViewModel.PropertyChanged += OnPlanViewModelPropertyChanged;
             _planViewModel.Elements.CollectionChanged += OnElementsCollectionChanged;
@@ -367,17 +369,31 @@ sealed partial class SignalBoxPage : IDisposable
             return;
         }
 
+        _planViewModel.PlanRefreshing -= OnPlanViewModelRefreshing;
         _planViewModel.PropertyChanging -= OnPlanViewModelPropertyChanging;
         _planViewModel.PropertyChanged -= OnPlanViewModelPropertyChanged;
         _planViewModel.Elements.CollectionChanged -= OnElementsCollectionChanged;
         _planViewModel.Dispose();
         _planViewModel = null;
+        _pendingRestoreFocus = null;
         _propertiesViewModel.SelectedElement = null;
     }
 
     public void Dispose()
     {
         DetachPlanViewModel();
+    }
+
+    private void OnPlanViewModelRefreshing(object? sender, EventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (_pendingRestoreFocus is null && DispatcherQueue.HasThreadAccess && CanvasControl != null)
+        {
+            _pendingRestoreFocus = SignalBoxCanvasControl.GetFocusedElementTarget(
+                CanvasControl.XamlRoot,
+                CanvasControl.FocusTargetLayer);
+        }
     }
 
     private void OnSignalBoxPlanHistoryApplied(object? sender, EventArgs e)
@@ -388,11 +404,14 @@ sealed partial class SignalBoxPage : IDisposable
         {
             if (_planViewModel is null)
             {
+                _pendingRestoreFocus = null;
                 return;
             }
 
             var focusTargetLayer = CanvasControl.FocusTargetLayer;
-            var focused = SignalBoxCanvasControl.GetFocusedElementTarget(CanvasControl.XamlRoot, focusTargetLayer);
+            var focused = _pendingRestoreFocus
+                ?? SignalBoxCanvasControl.GetFocusedElementTarget(CanvasControl.XamlRoot, focusTargetLayer);
+            _pendingRestoreFocus = null;
 
             _planViewModel.Refresh();
             foreach (var element in _planViewModel.Elements.ToList())
@@ -403,6 +422,7 @@ sealed partial class SignalBoxPage : IDisposable
             _propertiesViewModel.SelectedElement = _planViewModel.SelectedElement;
             _propertiesViewModel.RefreshSelectedElement();
             UpdateElementCount();
+            _pendingRestoreFocus = null;
 
             if (focused is { } target)
             {

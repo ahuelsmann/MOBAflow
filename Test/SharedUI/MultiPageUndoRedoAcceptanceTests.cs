@@ -512,6 +512,166 @@ internal static class MultiPageUndoRedoAcceptanceTests
     }
 
     [Test]
+    public static void SignalBoxPlan_SessionlessUnknownTagPreservesOccupant_MoveCommitsPendingEditBeforeMove_AndPlanRefreshingFiresBeforeClear()
+    {
+        var existingSwitch = new SbSwitch { Name = "W1", X = 1, Y = 1, Address = 1 };
+        var sessionlessPlan = new SignalBoxPlan { Elements = [existingSwitch] };
+        using var sessionlessVm = new SignalBoxPlanViewModel(sessionlessPlan);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(sessionlessVm.PlaceElement("UnknownTag", 1, 1), Is.Null);
+            Assert.That(sessionlessPlan.Elements.Single(), Is.SameAs(existingSwitch));
+            Assert.That(sessionlessVm.Elements.Single(), Is.SameAs(existingSwitch));
+        }
+
+        var elemA = new SbSwitch { Name = "A1", X = 0, Y = 0, Address = 1 };
+        var elemB = new SbSwitch { Name = "B1", X = 2, Y = 2, Address = 2 };
+        var project = new Project
+        {
+            Name = "Box",
+            SignalBoxPlan = new SignalBoxPlan { Elements = [elemA, elemB] }
+        };
+        var session = CreateSession(new Solution { Projects = [project] });
+        using var planVm = new SignalBoxPlanViewModel(project.SignalBoxPlan, session, project);
+        var props = CreateSignalBoxProperties(session);
+        var pendingRename = "A2";
+        var refreshingSawNonEmpty = false;
+        planVm.PlanRefreshing += (_, _) =>
+        {
+            if (planVm.Elements.Count > 0)
+            {
+                refreshingSawNonEmpty = true;
+            }
+        };
+
+        planVm.SelectedElement = elemA;
+        props.SelectedElement = elemA;
+        planVm.PropertyChanging += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement)
+                && !session.History.IsApplyingHistory
+                && pendingRename is not null)
+            {
+                props.SetElementName(pendingRename);
+                pendingRename = null;
+            }
+        };
+
+        // Move a DIFFERENT element while A has an uncommitted name edit -> Rename A must commit BEFORE Move B.
+        Assert.That(planVm.MoveElement(elemB.Id, 4, 4), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(elemA.Name, Is.EqualTo("A2"));
+            Assert.That((elemB.X, elemB.Y), Is.EqualTo((4, 4)));
+            Assert.That(session.History.UndoCount, Is.EqualTo(2));
+            Assert.That(session.History.UndoDescription, Is.EqualTo("Move signal box element"));
+        }
+
+        // First Undo reverses Move B (while keeping A2) AND PlanRefreshing fires synchronously before Elements clears.
+        Assert.That(session.History.Undo(), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((elemB.X, elemB.Y), Is.EqualTo((2, 2)));
+            Assert.That(elemA.Name, Is.EqualTo("A2"));
+            Assert.That(refreshingSawNonEmpty, Is.True);
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(elemA.Name, Is.EqualTo("A1"));
+        }
+
+        // Placing a new element while B has an uncommitted name edit commits Rename B BEFORE Add.
+        pendingRename = "B2";
+        planVm.SelectedElement = elemB;
+        props.SelectedElement = elemB;
+        var added = planVm.PlaceElement("TrackStraight", 6, 6);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(added, Is.Not.Null);
+            Assert.That(elemB.Name, Is.EqualTo("B2"));
+            Assert.That(session.History.UndoDescription, Does.StartWith("Add signal box"));
+        }
+    }
+
+    [Test]
+    public static async Task TimetableShiftSelectedCall_WhenSelectionClearsDuringSave_DoesNotThrow()
+    {
+        var station = new Station { Id = Guid.NewGuid(), Name = "Central", Platforms = [new Platform { Id = Guid.NewGuid(), Name = "1", Number = 1 }] };
+        var stop = new Station { Id = Guid.NewGuid(), Name = "Stop" };
+        var journey = new Journey { Id = Guid.NewGuid(), Name = "Main", Stations = [stop] };
+        var arrival = BaseTime;
+        var service = new TimetableService
+        {
+            ServiceNumber = "S1",
+            Name = "Express",
+            JourneyId = journey.Id,
+            ServiceDate = DateOnly.FromDateTime(arrival.UtcDateTime),
+            Calls =
+            [
+                new TimetableCall
+                {
+                    JourneyStopId = stop.Id,
+                    StationId = station.Id,
+                    PlatformId = station.Platforms[0].Id,
+                    ScheduledArrival = arrival,
+                    ScheduledDeparture = arrival.AddMinutes(3)
+                }
+            ]
+        };
+        var project = new Project
+        {
+            Name = "Timetable Project",
+            Stations = [station],
+            Journeys = [journey],
+            TimetableServices = [service]
+        };
+        TimetablePageViewModel? vm = null;
+        var saveTriggered = false;
+        var fileMock = TestFileServices.CreateMock();
+        fileMock.Setup(f => f.LoadFromPathAsync("timetable.json"))
+            .ReturnsAsync((new Solution { Projects = [project] }, "timetable.json", null));
+        fileMock.Setup(f => f.SaveAsync(It.IsAny<Solution>(), "timetable.json"))
+            .Callback(() =>
+            {
+                saveTriggered = true;
+                if (vm is not null)
+                {
+                    vm.SelectedCall = null;
+                    vm.SelectedService = null;
+                }
+            })
+            .ReturnsAsync((true, "timetable.json", null));
+
+        var session = TestSolutionSessions.Create(new Solution(), CreateDispatcher(), Mock.Of<IConnectionRuntime>(), fileMock.Object);
+        await session.LoadSolutionFromPathAsync("timetable.json").ConfigureAwait(false);
+        var bus = new EventBus(NullLogger<EventBus>.Instance);
+        var projection = new Mock<ITimetableRuntimeProjectionService>();
+        vm = new TimetablePageViewModel(
+            session,
+            new TimetableEvaluationService(),
+            new StubTimetableOperations(),
+            new TimetableTimingService(new FixedTimeProvider(BaseTime)),
+            projection.Object,
+            bus,
+            NullLogger<TimetablePageViewModel>.Instance,
+            new FixedTimeProvider(BaseTime));
+        try
+        {
+            await vm.RefreshAsync().ConfigureAwait(false);
+            vm.SelectedService = vm.Services.Single();
+            vm.SelectedCall = vm.Calls.Single();
+            await vm.ShiftSelectedCallLaterCommand.ExecuteAsync(null).ConfigureAwait(false);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(saveTriggered, Is.True);
+                Assert.That(service.Calls.Single().ScheduledArrival, Is.EqualTo(arrival.AddMinutes(5)));
+            }
+        }
+        finally
+        {
+            vm.Dispose();
+        }
+    }
+
+    [Test]
     public static async Task TimetableDefinitionsAndPolicy_AreUndoable_WhileRuntimeOperationsAndProjectionsAreExcluded()
     {
         var platformA = new Platform { Id = Guid.NewGuid(), Name = "1", Number = 1 };
@@ -566,7 +726,8 @@ internal static class MultiPageUndoRedoAcceptanceTests
         Assert.That((service.Calls.Single().ScheduledArrival, service.Calls.Single().ScheduledDeparture),
             Is.EqualTo((originalArrival, originalDeparture)), "Shift later +5 then earlier -5 returns to original time.");
 
-        vm.MinimumTurnaroundMinutes = -5; // clamps to MinimumValidTurnaround (1)
+        vm.MinimumTurnaroundMinutes = -5; // clamps negative values to 0
+        Assert.That(vm.MinimumTurnaroundMinutes, Is.Zero);
         vm.MinimumTurnaroundMinutes = 10;
         session.History.CommitCoalescing();
 
@@ -865,7 +1026,8 @@ internal static class MultiPageUndoRedoAcceptanceTests
             Assert.That(signalBoxPropsXaml, Does.Contain("ElementNameBox"));
             Assert.That(signalBoxPropsXaml, Does.Contain("LostFocus=\"OnElementNameLostFocus\""));
             Assert.That(signalBoxPropsXaml, Does.Contain("KeyDown=\"OnElementNameKeyDown\""));
-            Assert.That(signalBoxPropsXaml, Does.Not.Contain("TextChanged=\"OnElementNameTextChanged\""));
+            Assert.That(signalBoxPropsXaml, Does.Not.Contain("TextChanged=\"OnElementNameChanged\""));
+            Assert.That(signalBoxPropsXaml, Does.Not.Contain("TextChanged="));
         }
     }
 

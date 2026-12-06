@@ -315,6 +315,7 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
 
         _solutionSession.NotifyProjectEdited(project);
         await _solutionSession.SaveSolutionInternalAsync();
+        if (!ReferenceEquals(CurrentProject, project)) return;
         ResetFilters();
         await RefreshAsync();
         SelectedService = Services.FirstOrDefault(service => service.Id == definition.Id);
@@ -354,6 +355,7 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
 
         _solutionSession.NotifyProjectEdited(project);
         await _solutionSession.SaveSolutionInternalAsync();
+        if (!ReferenceEquals(CurrentProject, project)) return;
         await RefreshAsync();
         StatusText = "Service deleted";
     }
@@ -450,6 +452,8 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
         if (project is null || SelectedService is null || SelectedCall is null) return;
         var service = SelectedService.Model;
         var call = SelectedCall.Model;
+        var serviceId = service.Id;
+        var callId = call.Id;
         var oldArrival = call.ScheduledArrival;
         var oldDeparture = call.ScheduledDeparture;
         var newArrival = oldArrival.AddMinutes(minutes);
@@ -480,7 +484,8 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
 
         _solutionSession.NotifyProjectEdited(project);
         await _solutionSession.SaveSolutionInternalAsync();
-        await RefreshAndReselectAsync(SelectedService.Id, SelectedCall.Id);
+        if (!ReferenceEquals(CurrentProject, project)) return;
+        await RefreshAndReselectAsync(serviceId, callId);
         StatusText = $"Scheduled call shifted by {minutes} minutes";
     }
 
