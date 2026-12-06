@@ -100,6 +100,12 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         // 4. TrackPlan: Place first segment
         var first = new PlacedSegment(new G231(), 0, 0, 0);
         trackPlanVm.PlaceSegment(first, snapEnabled: false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(plan.Segments.Select(s => s.Segment.No), Is.EqualTo(new[] { first.Segment.No }));
+            Assert.That(project.TrackPlan?.Segments.Select(s => s.Id), Is.EqualTo(new[] { first.Segment.No }));
+            Assert.That(project.TrackPlan?.Connections, Is.Empty);
+        }
 
         // 5. TrackPlan: Place second segment snapped to first (second.PortA -> first.PortB)
         var second = new PlacedSegment(new G231(), 230.93, 0, 0);
@@ -107,6 +113,8 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         var snappedConnection = project.TrackPlan!.Connections.Single();
         using (Assert.EnterMultipleScope())
         {
+            Assert.That(plan.Segments.Select(s => s.Segment.No), Is.EqualTo(new[] { first.Segment.No, second.Segment.No }));
+            Assert.That(project.TrackPlan.Segments.Select(s => s.Id), Is.EqualTo(new[] { first.Segment.No, second.Segment.No }));
             Assert.That(plan.Connections, Has.Count.EqualTo(1));
             Assert.That(snappedConnection.SourceSegment, Is.EqualTo(second.Segment.No));
             Assert.That(snappedConnection.SourcePort, Is.EqualTo("PortA"));
@@ -267,6 +275,7 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             // 5 -> Redo Place second snapped to first
             Assert.That(session.History.Redo(), Is.True, "Redo step 5 should succeed.");
             Assert.That(plan.Segments.Select(s => s.Segment.No), Is.EqualTo(new[] { first.Segment.No, second.Segment.No }));
+            Assert.That(project.TrackPlan?.Segments.Select(s => s.Id), Is.EqualTo(new[] { first.Segment.No, second.Segment.No }));
         }
 
         var redoneConnection = project.TrackPlan!.Connections.Single();
