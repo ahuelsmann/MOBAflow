@@ -13,7 +13,7 @@ using System.ComponentModel;
 /// A minimal session over one prepared project wrapper for the workflow library and Event Manager tests: it counts
 /// saves, owns a real history and does not track changes (tests that need tracking use the real session).
 /// </summary>
-internal sealed class TestLibrarySession : ISolutionSession
+internal sealed partial class TestLibrarySession : ISolutionSession
 {
     private ProjectViewModel? _selectedProject;
     private JourneyViewModel? _selectedJourney;
