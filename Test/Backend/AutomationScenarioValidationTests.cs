@@ -343,6 +343,276 @@ internal static class AutomationScenarioValidationTests
         }
     }
 
+    [Test]
+    public static void ForLiveRuntime_RejectsNullAndSetsNonIsolatedTarget()
+    {
+        Assert.Throws<ArgumentNullException>(() => AutomationExecutionTarget.ForLiveRuntime(null!));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(AutomationExecutionTarget.IsolatedTestbench.IsIsolated, Is.True);
+            Assert.That(AutomationExecutionTarget.ForLiveRuntime(new object()).IsIsolated, Is.False);
+        }
+    }
+
+    [Test]
+    public static void Validator_ReportsExactCodesForUnknownTargetJourneyWorkflowAndUnresolvedJourneyEvent()
+    {
+        var (project, scenario, journey, _) = CreateValidProjectAndScenario();
+        var missingJourneyId = Guid.Parse("00000000-0000-0000-0000-000000000101");
+        var missingSelectedWorkflowId = Guid.Parse("00000000-0000-0000-0000-000000000102");
+        var missingEventWorkflowId = Guid.Parse("00000000-0000-0000-0000-000000000103");
+        scenario.SelectedJourneyIds.Add(missingJourneyId);
+        scenario.SelectedWorkflowIds.Add(missingSelectedWorkflowId);
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 4, Count = 1, WorkflowId = missingEventWorkflowId });
+
+        var result = new AutomationScenarioValidator().Validate(project, scenario, new object());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            AssertIssue(result, "target.isolated_required", "executionTarget", "isolated testbench target");
+            AssertIssue(result, "scenario.unknown_journey", "selectedJourneyIds", missingJourneyId.ToString());
+            AssertIssue(result, "scenario.unknown_workflow", "selectedWorkflowIds", missingSelectedWorkflowId.ToString());
+            AssertIssue(result, "project.unresolved_journey_workflow", $"journeys[{journey.Id}].eventPlan", missingEventWorkflowId.ToString());
+        }
+    }
+
+    [Test]
+    public static void Validator_FiltersWorkflowIssuesToSelectedWorkflowsAndErrorSeverityOnly()
+    {
+        var (project, scenario, _, selectedWorkflow) = CreateValidProjectAndScenario();
+        var unselectedWorkflow = new Workflow { Name = "Unselected" };
+        project.Workflows.Add(unselectedWorkflow);
+
+        var warningOnlyValidator = new StubWorkflowValidator((WorkflowValidationIssue[])[
+            new WorkflowValidationIssue("wf.warn", WorkflowValidationSeverity.Warning, selectedWorkflow.Id, null, "workflows[0]", "just a warning"),
+            new WorkflowValidationIssue("wf.other", WorkflowValidationSeverity.Error, unselectedWorkflow.Id, null, "workflows[1]", "unselected error"),
+        ]);
+        var validResult = new AutomationScenarioValidator(warningOnlyValidator).Validate(
+            project,
+            scenario,
+            AutomationExecutionTarget.IsolatedTestbench);
+
+        var errorValidator = new StubWorkflowValidator((WorkflowValidationIssue[])[
+            new WorkflowValidationIssue("wf.err", WorkflowValidationSeverity.Error, selectedWorkflow.Id, null, "workflows[0].actions[0]", "selected error"),
+        ]);
+        var invalidResult = new AutomationScenarioValidator(errorValidator).Validate(
+            project,
+            scenario,
+            AutomationExecutionTarget.IsolatedTestbench);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(validResult.IsValid, Is.True);
+            Assert.That(invalidResult.IsValid, Is.False);
+            AssertIssue(invalidResult, "wf.err", "workflows[0].actions[0]", "selected error");
+        }
+    }
+
+    [Test]
+    public static void Validator_ReportsUnknownIdsInEffectInvocationAndAbsenceExpectations()
+    {
+        var (project, scenario, _, workflow) = CreateValidProjectAndScenario();
+        var secondWorkflow = new Workflow
+        {
+            Name = "Second",
+            Actions = [new WorkflowAction { Name = "OtherAction", Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+        };
+        project.Workflows.Add(secondWorkflow);
+        var unknownWorkflowId = Guid.Parse("00000000-0000-0000-0000-000000000201");
+        var unknownActionId = Guid.Parse("00000000-0000-0000-0000-000000000202");
+        var unknownJourneyId = Guid.Parse("00000000-0000-0000-0000-000000000203");
+        var unknownLocoId = Guid.Parse("00000000-0000-0000-0000-000000000204");
+        var absenceWorkflowId = Guid.Parse("00000000-0000-0000-0000-000000000205");
+        var absenceJourneyId = Guid.Parse("00000000-0000-0000-0000-000000000206");
+
+        scenario.Expectations.Add(new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Command,
+            WorkflowId = unknownWorkflowId,
+            ActionId = secondWorkflow.Actions[0].Id,
+            JourneyId = unknownJourneyId,
+            LocomotiveId = unknownLocoId,
+        });
+        scenario.Expectations.Add(new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Command,
+            WorkflowId = workflow.Id,
+            ActionId = secondWorkflow.Actions[0].Id,
+        });
+        scenario.Expectations.Add(new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Command,
+            ActionId = unknownActionId,
+        });
+        scenario.Expectations.Add(new AbsenceExpectation
+        {
+            Target = new InvocationExpectation
+            {
+                WorkflowId = absenceWorkflowId,
+                JourneyId = absenceJourneyId,
+            }
+        });
+
+        var result = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            AssertIssue(result, "expectation.unknown_workflow", "expectations.workflowId", unknownWorkflowId.ToString());
+            AssertIssue(result, "expectation.unknown_action", "expectations.actionId", secondWorkflow.Actions[0].Id.ToString());
+            AssertIssue(result, "expectation.unknown_action", "expectations.actionId", unknownActionId.ToString());
+            AssertIssue(result, "expectation.unknown_journey", "expectations.journeyId", unknownJourneyId.ToString());
+            AssertIssue(result, "expectation.unknown_locomotive", "expectations.locomotiveId", unknownLocoId.ToString());
+            AssertIssue(result, "expectation.unknown_workflow", "expectations.workflowId", absenceWorkflowId.ToString());
+            AssertIssue(result, "expectation.unknown_journey", "expectations.journeyId", absenceJourneyId.ToString());
+        }
+    }
+
+    [Test]
+    public static void Validator_EnforcesEffectExpectationFieldLegalityAcrossAllKinds()
+    {
+        var (project, scenario, journey, workflow) = CreateValidProjectAndScenario();
+        var station = new Station { Name = "Hbf" };
+        journey.Stations.Add(station);
+        scenario.InitialState.JourneyStates[0].CurrentStopId = station.Id;
+        scenario.InitialState.JourneyStates[0].CurrentStopIndex = 0;
+        var loco = new Locomotive { Name = "BR 101" };
+        project.Locomotives.Add(loco);
+
+        foreach (AutomationExpectation expectation in new AutomationExpectation[]
+        {
+            new EffectExpectation { Kind = AutomationEffectKind.Command, WorkflowId = workflow.Id, ActionId = workflow.Actions[0].Id, JourneyId = journey.Id, LocomotiveId = loco.Id, Speed = 20, Direction = "Forward" },
+            new EffectExpectation { Kind = AutomationEffectKind.Drive, Speed = 30 },
+            new EffectExpectation { Kind = AutomationEffectKind.Function, FunctionIndex = 1 },
+            new EffectExpectation { Kind = AutomationEffectKind.Whistle, FunctionIndex = 2 },
+            new EffectExpectation { Kind = AutomationEffectKind.SignalAspect, SignalAspect = SignalAspect.Ks1 },
+            new EffectExpectation { Kind = AutomationEffectKind.Announcement, TextContains = "Gleis" },
+            new EffectExpectation { Kind = AutomationEffectKind.Audio, PathContains = ".wav" },
+            new EffectExpectation { Kind = AutomationEffectKind.Script, PathContains = ".ps1" },
+            new EffectExpectation { Kind = AutomationEffectKind.Display, DisplayDeviceId = Guid.NewGuid() },
+            new EffectExpectation { Kind = AutomationEffectKind.ChangeJourneyStop, TargetStationId = station.Id },
+            new InvocationExpectation { WorkflowId = workflow.Id, JourneyId = journey.Id },
+        })
+        {
+            scenario.Expectations.Add(expectation);
+        }
+
+        var validResult = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+
+        var (invalidProject, invalidScenario, _, _) = CreateValidProjectAndScenario();
+        foreach (var expectation in new EffectExpectation[]
+        {
+            new() { Kind = AutomationEffectKind.SignalAspect, Speed = 10 },
+            new() { Kind = AutomationEffectKind.SignalAspect, Direction = "Reverse" },
+            new() { Kind = AutomationEffectKind.Command, FunctionIndex = 0 },
+            new() { Kind = AutomationEffectKind.Drive, SignalAspect = SignalAspect.Hp0 },
+            new() { Kind = AutomationEffectKind.Command, TextContains = "abc" },
+            new() { Kind = AutomationEffectKind.Command, PathContains = "abc" },
+            new() { Kind = AutomationEffectKind.Command, DisplayDeviceId = Guid.NewGuid() },
+            new() { Kind = AutomationEffectKind.Command, TargetStationId = Guid.NewGuid() },
+        })
+        {
+            invalidScenario.Expectations.Add(expectation);
+        }
+
+        var invalidResult = new AutomationScenarioValidator().Validate(invalidProject, invalidScenario, AutomationExecutionTarget.IsolatedTestbench);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(validResult.IsValid, Is.True, string.Join("; ", validResult.Issues.Select(i => i.Message)));
+            Assert.That(invalidResult.IsValid, Is.False);
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.speed", "Speed/Direction");
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.functionIndex", "FunctionIndex");
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.signalAspect", "SignalAspect");
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.textContains", "TextContains");
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.pathContains", "PathContains");
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.displayDeviceId", "DisplayDeviceId");
+            AssertIssue(invalidResult, "expectation.illegal_field", "expectations.targetStationId", "TargetStationId");
+            Assert.That(invalidResult.Issues, Has.Count.EqualTo(8));
+        }
+    }
+
+    [Test]
+    public static void Validator_ValidatesJourneyStateExpectationsAndBoundaries()
+    {
+        var (project, scenario, journey, _) = CreateValidProjectAndScenario();
+        var stop1 = new Station { Name = "Stop 1" };
+        var stop2 = new Station { Name = "Stop 2" };
+        journey.Stations.AddRange((Station[])[stop1, stop2]);
+        scenario.InitialState.JourneyStates[0].CurrentStopId = stop1.Id;
+        scenario.InitialState.JourneyStates[0].CurrentStopIndex = 0;
+
+        foreach (var expectation in new StateExpectation[]
+        {
+            new() { TargetKind = AutomationStateTargetKind.Counter, InPort = 1, ExpectedCount = 1 },
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = journey.Id, ExpectedCurrentStopIndex = 0, ExpectedCurrentStopId = stop1.Id },
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = journey.Id, ExpectedCurrentStopIndex = 1, ExpectedCurrentStopId = stop2.Id },
+        })
+        {
+            scenario.Expectations.Add(expectation);
+        }
+
+        var validResult = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+
+        foreach (var expectation in new StateExpectation[]
+        {
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = Guid.NewGuid() },
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = journey.Id, ExpectedCurrentStopIndex = -1 },
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = journey.Id, ExpectedCurrentStopIndex = 2 },
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = journey.Id, ExpectedCurrentStopId = Guid.NewGuid() },
+            new() { TargetKind = AutomationStateTargetKind.Journey, JourneyId = journey.Id, ExpectedCurrentStopIndex = 0, ExpectedCurrentStopId = stop2.Id },
+        })
+        {
+            scenario.Expectations.Add(expectation);
+        }
+
+        var invalidResult = new AutomationScenarioValidator().Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench);
+
+        var (emptyProject, emptyScenario, emptyJourney, _) = CreateValidProjectAndScenario();
+        emptyScenario.Expectations.Add(new StateExpectation { TargetKind = AutomationStateTargetKind.Journey, JourneyId = emptyJourney.Id, ExpectedCurrentStopIndex = 0 });
+        emptyScenario.Expectations.Add(new StateExpectation { TargetKind = AutomationStateTargetKind.Journey, JourneyId = emptyJourney.Id, ExpectedCurrentStopId = stop1.Id });
+        var emptyResult = new AutomationScenarioValidator().Validate(emptyProject, emptyScenario, AutomationExecutionTarget.IsolatedTestbench);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(validResult.IsValid, Is.True, string.Join("; ", validResult.Issues.Select(i => i.Message)));
+            Assert.That(invalidResult.IsValid, Is.False);
+            AssertIssue(invalidResult, "expectation.unknown_journey", "expectations.journeyId", "unknown journey");
+            AssertIssue(invalidResult, "expectation.invalid_stop_index", "expectations.expectedCurrentStopIndex", "-1");
+            AssertIssue(invalidResult, "expectation.invalid_stop_index", "expectations.expectedCurrentStopIndex", "2");
+            AssertIssue(invalidResult, "expectation.unknown_stop", "expectations.expectedCurrentStopId", "does not belong");
+            AssertIssue(invalidResult, "expectation.mismatched_stop", "expectations.expectedCurrentStopId", "does not match");
+            Assert.That(emptyResult.IsValid, Is.False);
+            Assert.That(emptyResult.Issues.Count(i => i.Code == "expectation.invalid_stop" && i.FieldPath == "expectations.expectedCurrentStopId"), Is.EqualTo(2));
+        }
+    }
+
+    private static void AssertIssue(AutomationValidationResult result, string code, string fieldPath, string messageSubstring)
+    {
+        Assert.That(
+            result.Issues.Any(issue =>
+                issue.Code == code
+                && issue.FieldPath == fieldPath
+                && issue.Message.Contains(messageSubstring, StringComparison.Ordinal)),
+            Is.True,
+            $"Expected issue {code} at {fieldPath} containing '{messageSubstring}', actual: {string.Join("; ", result.Issues.Select(i => $"{i.Code}@{i.FieldPath}:{i.Message}"))}");
+    }
+
+    private sealed class StubWorkflowValidator(IReadOnlyList<WorkflowValidationIssue> issues) : IWorkflowValidator
+    {
+        public WorkflowValidationResult Validate(Project project)
+        {
+            var result = new WorkflowValidationResult();
+            foreach (var issue in issues)
+            {
+                result.Add(issue);
+            }
+
+            return result;
+        }
+    }
+
     private static (Project Project, AutomationScenario Scenario, Journey Journey, Workflow Workflow) CreateValidProjectAndScenario()
     {
         var workflow = new Workflow
