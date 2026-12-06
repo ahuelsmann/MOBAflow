@@ -190,6 +190,57 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
     }
 
     /// <summary>
+    /// Computes the next virtual instant in relative ticks from <see cref="VirtualAutomationClock.EpochUtc"/>
+    /// across <paramref name="nextInputTicks"/> and any pending owned timers, or <c>null</c> when none remain.
+    /// </summary>
+    public long? GetNextInstantTicks(long? nextInputTicks)
+    {
+        long? nextTimerTicks;
+        lock (_sync)
+        {
+            nextTimerTicks = _timers.Count == 0
+                ? null
+                : _timers.Min(static t => t.DeadlineUtc).UtcTicks - VirtualAutomationClock.EpochUtc.UtcTicks;
+        }
+
+        if (nextInputTicks is { } inputTick && nextTimerTicks is { } timerTick)
+        {
+            return Math.Min(inputTick, timerTick);
+        }
+
+        return nextInputTicks ?? nextTimerTicks;
+    }
+
+    /// <summary>
+    /// Advances to <paramref name="targetTicks"/> and settles that single virtual instant completely:
+    /// existing due work, explicit ordered inputs with immediately runnable descendants,
+    /// and all remaining same-time microtasks before returning.
+    /// </summary>
+    public async Task ProcessInstantAsync(
+        long targetTicks,
+        Func<bool> shouldContinue,
+        Func<long, bool> tryDeliverNextInputForTick)
+    {
+        ArgumentNullException.ThrowIfNull(shouldContinue);
+        ArgumentNullException.ThrowIfNull(tryDeliverNextInputForTick);
+
+        var targetUtc = VirtualAutomationClock.EpochUtc + TimeSpan.FromTicks(targetTicks);
+        _clock.AdvanceTo(targetUtc);
+
+        await DrainCurrentInstantAsync().ConfigureAwait(false);
+
+        while (shouldContinue() && tryDeliverNextInputForTick(targetTicks))
+        {
+            await DrainCurrentInstantAsync().ConfigureAwait(false);
+        }
+
+        if (shouldContinue())
+        {
+            await DrainCurrentInstantAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Drains the current instant, advances virtual time to the earliest pending timer if any,
     /// and drains that next instant.
     /// </summary>

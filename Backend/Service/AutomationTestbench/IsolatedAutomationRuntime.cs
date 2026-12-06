@@ -20,11 +20,13 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     private readonly InPortCounterService _counters;
     private readonly IJourneyManager _journeyManager;
     private readonly LocomotiveWhistleAutomationService _whistle;
+    private readonly RecordingLocomotiveFunctionCommandGateway _whistleGateway;
     private readonly AutomationTraceRecorder _recorder;
     private readonly Project _capturedProject;
 
     private (Guid WorkflowId, Guid ActionId, Guid CorrelationId)? _activeStepAttribution;
     private Task? _drainTask;
+    private Func<Task>? _additionalDrainAsync;
     private bool _inputAdmissionClosed;
     private bool _hasExecutionFault;
     private string? _executionErrorCode;
@@ -33,6 +35,8 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     private Guid? _failedCorrelationId;
     private bool _hasTestbenchFault;
     private string? _testbenchErrorCode;
+    private bool _hasDrainFailure;
+    private bool _isDrained;
 
     public IsolatedAutomationRuntime(
         Guid runId,
@@ -44,6 +48,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
         InPortCounterService counters,
         IJourneyManager journeyManager,
         LocomotiveWhistleAutomationService whistle,
+        RecordingLocomotiveFunctionCommandGateway whistleGateway,
         AutomationTraceRecorder recorder)
     {
         RunId = runId;
@@ -55,6 +60,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
         _counters = counters ?? throw new ArgumentNullException(nameof(counters));
         _journeyManager = journeyManager ?? throw new ArgumentNullException(nameof(journeyManager));
         _whistle = whistle ?? throw new ArgumentNullException(nameof(whistle));
+        _whistleGateway = whistleGateway ?? throw new ArgumentNullException(nameof(whistleGateway));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
 
         _counters.Counted += OnCounterIncremented;
@@ -76,6 +82,37 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     public bool HasTestbenchFault
     {
         get { lock (_faultSync) return _hasTestbenchFault; }
+    }
+
+    public bool HasDrainFailure
+    {
+        get { lock (_faultSync) return _hasDrainFailure; }
+    }
+
+    public bool IsDrained
+    {
+        get { lock (_faultSync) return _isDrained; }
+    }
+
+    public bool IsInputAdmissionClosed
+    {
+        get { lock (_faultSync) return _inputAdmissionClosed; }
+    }
+
+    internal void RegisterDrainParticipant(Func<Task> drainAction)
+    {
+        ArgumentNullException.ThrowIfNull(drainAction);
+        lock (_faultSync)
+        {
+            var previous = _additionalDrainAsync;
+            _additionalDrainAsync = previous is null
+                ? drainAction
+                : async () =>
+                {
+                    await previous().ConfigureAwait(false);
+                    await drainAction().ConfigureAwait(false);
+                };
+        }
     }
 
     public (string? ErrorCode, Guid? WorkflowId, Guid? ActionId, Guid? CorrelationId) GetFaultDetails()
@@ -125,6 +162,11 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                 InPort = input.InPort,
                 InputIsActive = input.IsActive
             });
+
+        if (input.IsActive)
+        {
+            _whistleGateway.RecordFeedbackTrigger(input.Id, checked((int)input.InPort));
+        }
 
         _feedbackSource.Emit(input, correlationId);
     }
@@ -177,33 +219,78 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
 
     private async Task CancelAndDrainCoreAsync()
     {
-        _journeyManager.CancelPendingWork();
-        _whistle.Dispose();
-
         try
         {
-            await Scheduler.CancelAndDrainAsync().ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            RecordTestbenchFault("testbench.drain_failed");
-            _ = ex;
+            _journeyManager.CancelPendingWork();
+            _whistle.Dispose();
+
+            try
+            {
+                await Scheduler.CancelAndDrainAsync().ConfigureAwait(false);
+                if (Scheduler.HasPendingWork)
+                {
+                    MarkDrainFailed();
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MarkDrainFailed();
+                _ = ex;
+            }
+
+            if (_additionalDrainAsync is { } additionalDrain)
+            {
+                try
+                {
+                    await additionalDrain().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    MarkDrainFailed();
+                    _ = ex;
+                }
+            }
+
+            try
+            {
+                _counters.Counted -= OnCounterIncremented;
+                foreach (var subscriptionId in _subscriptionIds)
+                {
+                    _eventBus.Unsubscribe(subscriptionId);
+                }
+
+                _subscriptionIds.Clear();
+                _journeyManager.Dispose();
+                await _counters.DisposeAsync().ConfigureAwait(false);
+                _feedbackSource.Dispose();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MarkDrainFailed();
+                _ = ex;
+            }
         }
         finally
         {
             _recorder.Seal();
+            lock (_faultSync)
+            {
+                _isDrained = !_hasDrainFailure;
+            }
         }
+    }
 
-        _counters.Counted -= OnCounterIncremented;
-        foreach (var subscriptionId in _subscriptionIds)
+    private void MarkDrainFailed()
+    {
+        lock (_faultSync)
         {
-            _eventBus.Unsubscribe(subscriptionId);
+            _hasDrainFailure = true;
+            if (!_hasTestbenchFault)
+            {
+                _hasTestbenchFault = true;
+                _testbenchErrorCode = "testbench.drain_failed";
+            }
         }
-
-        _subscriptionIds.Clear();
-        _journeyManager.Dispose();
-        await _counters.DisposeAsync().ConfigureAwait(false);
-        _feedbackSource.Dispose();
     }
 
     private void OnCounterIncremented(object? sender, InPortCountedEventArgs args)

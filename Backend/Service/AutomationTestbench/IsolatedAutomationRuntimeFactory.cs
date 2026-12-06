@@ -112,6 +112,7 @@ internal static class IsolatedAutomationRuntimeFactory
             counters,
             journeyManager,
             whistle,
+            whistleGateway,
             recorder);
 
         return runtime;
