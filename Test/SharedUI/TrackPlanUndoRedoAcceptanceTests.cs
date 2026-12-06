@@ -138,14 +138,20 @@ internal static class TrackPlanUndoRedoAcceptanceTests
 
         // 8. TrackPlan: Disconnect first from second
         trackPlanVm.DisconnectSelectedTrack();
+        Assert.That(project.TrackPlan.Connections, Is.Empty);
 
         // 9. TrackPlan: Rotate first
         trackPlanVm.RotateSelectedTrack(15);
+        Assert.That(project.TrackPlan.Segments.Single(s => s.Id == first.Segment.No).RotationDegrees, Is.EqualTo(15));
 
         // 10. TrackPlan: Delete first
         trackPlanVm.DeleteSelectedTrack();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.TrackPlan.Segments.Select(s => s.Id), Is.EqualTo(new[] { second.Segment.No }));
+            Assert.That(session.History.UndoCount, Is.EqualTo(10));
+        }
 
-        Assert.That(session.History.UndoCount, Is.EqualTo(10));
         var savesBeforeReplay = saveCount;
 
         // Undo in exact reverse order using TrackPlanViewModel, EventManagerViewModel, and session.History:
@@ -211,6 +217,8 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             Assert.That(session.History.Undo(), Is.True);
             Assert.That(plan.Segments, Has.Count.EqualTo(1));
             Assert.That(plan.Connections, Is.Empty);
+            Assert.That(project.TrackPlan.Segments.Select(s => s.Id), Is.EqualTo(new[] { first.Segment.No }));
+            Assert.That(project.TrackPlan.Connections, Is.Empty);
 
             // 4 -> Undo Place first
             Assert.That(session.History.Undo(), Is.True);
@@ -232,10 +240,33 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             Assert.That(session.History.RedoCount, Is.EqualTo(10));
         }
 
-        // Redo steps 1..5 -> verify snapped domain connection endpoints immediately after Redo 5:
-        for (var i = 0; i < 5; i++)
+        // Redo steps 1..5 individually to prove exact cross-page forward order and intermediate persisted state:
+        using (Assert.EnterMultipleScope())
         {
-            Assert.That(session.History.Redo(), Is.True, $"Redo step {i + 1} should succeed.");
+            // 1 -> Redo Locomotive rename
+            Assert.That(session.History.Redo(), Is.True, "Redo step 1 should succeed.");
+            Assert.That(locomotive.Name, Is.EqualTo("BR 140"));
+            Assert.That(journey.Name, Is.EqualTo("Main Line"));
+
+            // 2 -> Redo Journey rename
+            Assert.That(session.History.Redo(), Is.True, "Redo step 2 should succeed.");
+            Assert.That(journey.Name, Is.EqualTo("Express Line"));
+            Assert.That(journey.EventPlan.Events, Has.Count.EqualTo(1));
+
+            // 3 -> Redo EventManager add
+            Assert.That(session.History.Redo(), Is.True, "Redo step 3 should succeed.");
+            Assert.That(journey.EventPlan.Events, Has.Count.EqualTo(2));
+            Assert.That(project.TrackPlan, Is.Null);
+
+            // 4 -> Redo Place first
+            Assert.That(session.History.Redo(), Is.True, "Redo step 4 should succeed.");
+            Assert.That(plan.Segments.Select(s => s.Segment.No), Is.EqualTo(new[] { first.Segment.No }));
+            Assert.That(project.TrackPlan?.Segments.Select(s => s.Id), Is.EqualTo(new[] { first.Segment.No }));
+            Assert.That(project.TrackPlan?.Connections, Is.Empty);
+
+            // 5 -> Redo Place second snapped to first
+            Assert.That(session.History.Redo(), Is.True, "Redo step 5 should succeed.");
+            Assert.That(plan.Segments.Select(s => s.Segment.No), Is.EqualTo(new[] { first.Segment.No, second.Segment.No }));
         }
 
         var redoneConnection = project.TrackPlan!.Connections.Single();
