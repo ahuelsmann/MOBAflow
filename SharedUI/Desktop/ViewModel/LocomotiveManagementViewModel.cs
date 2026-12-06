@@ -4,6 +4,7 @@ namespace Moba.SharedUI.Desktop.ViewModel;
 
 using Backend.Service;
 using Backend.Service.Validation;
+using Common.Extension;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Domain;
@@ -79,6 +80,50 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
 
     public string AddressFindingSummary => $"{AddressFindingCount} finding(s) require attention.";
 
+    public string SelectedWhistleRuleName
+    {
+        get => SelectedWhistleRule?.Name ?? string.Empty;
+        set => EditSelectedWhistleRule(nameof(SelectedWhistleRuleName),
+            static r => r.Name, static (r, v) => r.Name = v, value ?? string.Empty, "whistle-name", refreshList: true);
+    }
+
+    public double SelectedWhistleRuleInPort
+    {
+        get => SelectedWhistleRule?.InPort ?? 1;
+        set => EditSelectedWhistleRuleInt(nameof(SelectedWhistleRuleInPort),
+            static r => r.InPort, static (r, v) => r.InPort = v, value, 1, int.MaxValue, "whistle-inport", refreshList: true);
+    }
+
+    public double SelectedWhistleRuleFunctionIndex
+    {
+        get => SelectedWhistleRule?.FunctionIndex ?? 2;
+        set => EditSelectedWhistleRuleInt(nameof(SelectedWhistleRuleFunctionIndex),
+            static r => r.FunctionIndex, static (r, v) => r.FunctionIndex = v, value, 0, Locomotive.MaxFunctionIndex, "whistle-fn", refreshList: true);
+    }
+
+    public double SelectedWhistleRuleDelayMilliseconds
+    {
+        get => SelectedWhistleRule?.DelayMilliseconds ?? 0;
+        set => EditSelectedWhistleRuleInt(nameof(SelectedWhistleRuleDelayMilliseconds),
+            static r => r.DelayMilliseconds, static (r, v) => r.DelayMilliseconds = v, value, 0, int.MaxValue, "whistle-delay");
+    }
+
+    public double SelectedWhistleRuleActiveDurationMilliseconds
+    {
+        get => SelectedWhistleRule?.ActiveDurationMilliseconds ?? 1000;
+        set => EditSelectedWhistleRuleInt(nameof(SelectedWhistleRuleActiveDurationMilliseconds),
+            static r => r.ActiveDurationMilliseconds, static (r, v) => r.ActiveDurationMilliseconds = v, value, 1, int.MaxValue, "whistle-duration");
+    }
+
+    public bool SelectedWhistleRuleEnabled
+    {
+        get => SelectedWhistleRule?.Enabled ?? false;
+        set => EditSelectedWhistleRule(nameof(SelectedWhistleRuleEnabled),
+            static r => r.Enabled, static (r, v) => r.Enabled = v, value, coalesceSuffix: null, refreshList: true);
+    }
+
+    partial void OnSelectedWhistleRuleChanged(LocomotiveWhistleRule? value) => NotifySelectedWhistleRuleChanged();
+
     public void SetContext(Project? project, Locomotive? locomotive)
     {
         AddressFindings.Clear();
@@ -107,14 +152,23 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             return;
 
         Passport = _libraryService.BuildPassport(locomotive);
+        RefreshDecoderSnapshots(locomotive);
+    }
+
+    private void RefreshDecoderSnapshots(Locomotive locomotive)
+    {
+        DecoderSnapshots.Clear();
         foreach (var snapshot in locomotive.Decoder?.CvSnapshots
                      .OrderByDescending(snapshot => snapshot.CapturedAt)
                      .ThenBy(snapshot => snapshot.Id) ?? Enumerable.Empty<DecoderCvSnapshot>())
+        {
             DecoderSnapshots.Add(snapshot);
+        }
     }
 
     private void RefreshWhistleRules()
     {
+        var selected = SelectedWhistleRule;
         WhistleRules.Clear();
         if (_project is null)
             return;
@@ -123,14 +177,106 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
                      .OrderBy(rule => rule.InPort)
                      .ThenBy(rule => rule.Id))
             WhistleRules.Add(rule);
+        if (selected is not null && WhistleRules.Contains(selected))
+            SelectedWhistleRule = selected;
     }
 
     // A replayed step can remove the selected rule or restore rules in another order.
+    private Action ReplayedCallback()
+    {
+        var vmRef = new WeakReference<LocomotiveManagementViewModel>(this);
+        return () => { if (vmRef.TryGetTarget(out var vm)) vm.OnWhistleRulesReplayed(); };
+    }
+
     private void OnWhistleRulesReplayed()
     {
         RefreshWhistleRules();
         if (SelectedWhistleRule is not null && !WhistleRules.Contains(SelectedWhistleRule))
             SelectedWhistleRule = null;
+        NotifySelectedWhistleRuleChanged();
+    }
+
+    private void NotifySelectedWhistleRuleChanged()
+    {
+        foreach (var p in new[] { nameof(SelectedWhistleRuleName), nameof(SelectedWhistleRuleInPort), nameof(SelectedWhistleRuleFunctionIndex), nameof(SelectedWhistleRuleDelayMilliseconds), nameof(SelectedWhistleRuleActiveDurationMilliseconds), nameof(SelectedWhistleRuleEnabled) })
+            OnPropertyChanged(p);
+    }
+
+    private void EditSelectedWhistleRuleInt(
+        string uiProperty,
+        Func<LocomotiveWhistleRule, int> getter,
+        Action<LocomotiveWhistleRule, int> setter,
+        double raw,
+        int min,
+        int max,
+        string coalesceSuffix,
+        bool refreshList = false)
+    {
+        if (!double.IsFinite(raw))
+            return;
+        var clamped = (int)Math.Clamp(Math.Round(raw), min, max);
+        EditSelectedWhistleRule(uiProperty, getter, setter, clamped, coalesceSuffix, refreshList);
+    }
+
+    private void EditSelectedWhistleRule<T>(
+        string uiProperty,
+        Func<LocomotiveWhistleRule, T> getter,
+        Action<LocomotiveWhistleRule, T> setter,
+        T newValue,
+        string? coalesceSuffix,
+        bool refreshList = false)
+    {
+        if (_project is null || SelectedWhistleRule is not { } rule || !IsProjectRuleInSolution(_session, _project, rule))
+            return;
+
+        var oldValue = getter(rule);
+        if (EqualityComparer<T>.Default.Equals(oldValue, newValue))
+            return;
+
+        var project = _project;
+        var session = _session;
+        setter(rule, newValue);
+        var vmRef = new WeakReference<LocomotiveManagementViewModel>(this);
+        session.History?.Record(
+            $"Edit whistle rule {rule.Name}",
+            undo: () => ApplyWhistleRuleEdit(vmRef, rule, setter, oldValue, uiProperty, refreshList),
+            redo: () => ApplyWhistleRuleEdit(vmRef, rule, setter, newValue, uiProperty, refreshList),
+            canApply: () => IsProjectRuleInSolution(session, project, rule),
+            coalesceKey: coalesceSuffix is null ? null : $"whistle:{rule.Id}:{coalesceSuffix}",
+            owner: project);
+
+        if (refreshList)
+            RefreshWhistleRules();
+        OnPropertyChanged(uiProperty);
+        if (!session.IsAutoSaveSuppressed)
+        {
+            session.NotifyProjectEdited(project);
+            session.SaveSolutionInternalAsync().Observe(ReportSaveFailure);
+        }
+    }
+
+    private static bool IsProjectRuleInSolution(ISolutionSession session, Project project, LocomotiveWhistleRule rule) =>
+        (session.Solution?.Projects.Contains(project) == true) && project.LocomotiveWhistleRules.Contains(rule);
+
+    private static bool IsProjectLocomotiveInSolution(ISolutionSession session, Project project, Locomotive locomotive) =>
+        (session.Solution?.Projects.Contains(project) == true) && project.Locomotives.Contains(locomotive);
+
+    private static void ApplyWhistleRuleEdit<T>(
+        WeakReference<LocomotiveManagementViewModel> vmRef,
+        LocomotiveWhistleRule rule,
+        Action<LocomotiveWhistleRule, T> setter,
+        T value,
+        string uiProperty,
+        bool refreshList)
+    {
+        setter(rule, value);
+        if (!vmRef.TryGetTarget(out var vm))
+            return;
+
+        if (refreshList && vm._project is not null)
+            vm.RefreshWhistleRules();
+        if (ReferenceEquals(vm.SelectedWhistleRule, rule))
+            vm.OnPropertyChanged(uiProperty);
     }
 
     private void ReportSaveFailure(Exception exception) => LogSaveFailed(_logger, "Save whistle rules", exception);
@@ -150,7 +296,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             Enabled = false
         };
         SolutionHistoryEdits.Add(_session, $"Add whistle rule {rule.Name} of {_locomotive.Name}", _project,
-            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed, onSaveFailed: ReportSaveFailure);
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, ReplayedCallback(), onSaveFailed: ReportSaveFailure);
         SelectedWhistleRule = rule;
         OperationStatus = "Whistle rule added. Configure its feedback input and timing.";
     }
@@ -162,7 +308,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             return;
         var rule = SelectedWhistleRule;
         if (!SolutionHistoryEdits.Remove(_session, $"Delete whistle rule {rule.Name}", _project,
-            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, OnWhistleRulesReplayed, onSaveFailed: ReportSaveFailure))
+            _project.LocomotiveWhistleRules, WhistleRules, rule, rule, ReplayedCallback(), onSaveFailed: ReportSaveFailure))
         {
             OperationStatus = "The whistle rule could not be removed.";
             return;
@@ -214,26 +360,48 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
     [RelayCommand]
     private async Task ImportCvSnapshotAsync()
     {
-        if (_locomotive is null)
+        if (_locomotive is not { } locomotive)
             return;
+        var project = _project;
+        var session = _session;
         try
         {
             var path = await _filePicker.BrowseForJsonFileAsync();
             if (path is null)
                 return;
             var json = await File.ReadAllTextAsync(path);
-            var decoder = _locomotive.Decoder;
+            var decoder = locomotive.Decoder;
+            var createdProfile = decoder is null;
             var protocol = decoder?.Protocol ?? DecoderProtocol.Dcc;
             var snapshot = _decoderCvService.Import(json, protocol);
-            if (decoder is null)
+            if (project is null || !IsProjectLocomotiveInSolution(session, project, locomotive))
+            {
+                OperationStatus = "CV import cancelled: the locomotive is no longer in the solution.";
+                return;
+            }
+            if (createdProfile)
             {
                 decoder = new LocomotiveDecoderProfile { Protocol = protocol };
-                _locomotive.Decoder = decoder;
+                locomotive.Decoder = decoder;
             }
-            decoder.CvSnapshots.Add(snapshot);
-            DecoderSnapshots.Insert(0, snapshot);
-            Passport = _libraryService.BuildPassport(_locomotive);
-            await SaveChangesAsync();
+            decoder!.CvSnapshots.Add(snapshot);
+            if (ReferenceEquals(_locomotive, locomotive))
+            {
+                RefreshDecoderSnapshots(locomotive);
+                Passport = _libraryService.BuildPassport(locomotive);
+            }
+            var vmRef = new WeakReference<LocomotiveManagementViewModel>(this);
+            session.History?.Record(
+                $"Import CV backup for {locomotive.Name}",
+                undo: () => ApplyImportedCvSnapshot(vmRef, locomotive, createdProfile ? null : decoder, snapshot, add: false),
+                redo: () => ApplyImportedCvSnapshot(vmRef, locomotive, decoder, snapshot, add: true),
+                canApply: () => IsProjectLocomotiveInSolution(session, project, locomotive),
+                owner: project);
+            if (!session.IsAutoSaveSuppressed)
+            {
+                session.NotifyProjectEdited(project);
+                await session.SaveSolutionInternalAsync();
+            }
             OperationStatus = "CV backup imported.";
         }
         catch (Exception exception)
@@ -242,8 +410,27 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
         }
     }
 
-    private Task SaveChangesAsync()
-        => _session.SaveSolutionInternalAsync();
+    private static void ApplyImportedCvSnapshot(
+        WeakReference<LocomotiveManagementViewModel> vmRef, Locomotive locomotive,
+        LocomotiveDecoderProfile? decoder, DecoderCvSnapshot snapshot, bool add)
+    {
+        if (add)
+        {
+            locomotive.Decoder = decoder;
+            if (decoder is not null && !decoder.CvSnapshots.Contains(snapshot))
+                decoder.CvSnapshots.Add(snapshot);
+        }
+        else if (decoder is null)
+            locomotive.Decoder = null;
+        else
+            decoder.CvSnapshots.Remove(snapshot);
+
+        if (vmRef.TryGetTarget(out var vm) && ReferenceEquals(vm._locomotive, locomotive))
+        {
+            vm.RefreshDecoderSnapshots(locomotive);
+            vm.Passport = vm._libraryService.BuildPassport(locomotive);
+        }
+    }
 
     private static string SafeFileName(string value)
     {

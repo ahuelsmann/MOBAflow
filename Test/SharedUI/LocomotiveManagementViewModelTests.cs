@@ -157,9 +157,11 @@ internal sealed class LocomotiveManagementViewModelTests
         picker.Setup(candidate => candidate.BrowseForJsonFileAsync()).ReturnsAsync(path);
         var locomotive = new Locomotive();
         var project = new Project { Locomotives = [locomotive] };
+        var sessionMock = new Mock<ISolutionSession>();
+        sessionMock.SetupGet(candidate => candidate.Solution).Returns(new Solution { Projects = [project] });
         var viewModel = TestRollingStockPages.CreateManagement(
             detector.Object,
-            Mock.Of<ISolutionSession>(),
+            sessionMock.Object,
             decoderCvService: cvService,
             filePicker: picker.Object);
         viewModel.SetContext(project, locomotive);
