@@ -2330,7 +2330,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA1707",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 10
+      "count": 9
     },
     {
       "project": "Test",
@@ -5277,7 +5277,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA2007",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 6
+      "count": 5
     },
     {
       "project": "Test",
@@ -5354,7 +5354,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CsWinRT1028",
       "path": "Test/SharedUI/EventManagerEventPlanTests.cs",
-      "count": 2
+      "count": 1
     },
     {
       "project": "Test",
@@ -5368,13 +5368,6 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CsWinRT1028",
       "path": "Test/SharedUI/TimetablePageViewModelTests.cs",
-      "count": 1
-    },
-    {
-      "project": "Test",
-      "targetFramework": "net10.0-windows10.0.22621.0",
-      "ruleId": "CsWinRT1028",
-      "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
       "count": 1
     },
     {

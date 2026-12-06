@@ -2890,7 +2890,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "SharedUI/Desktop/ViewModel/WorkflowLibraryViewModel.cs",
-      "count": 6
+      "count": 3
     },
     {
       "project": "SharedUI",
@@ -3562,7 +3562,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1707",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 10
+      "count": 9
     },
     {
       "project": "Test",
@@ -6404,7 +6404,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 6
+      "count": 5
     },
     {
       "project": "Test",
