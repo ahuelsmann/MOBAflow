@@ -1,7 +1,19 @@
 # Quickstart and Validation: Automation Testbench
 
 **Source Issue**: #35
-**Status**: Phase 2 (`T005–T015`) domain/scheduler foundations and Phase 3 (`T016–T027`, US1) headless isolated runtime implemented; US2–US4 playback controls, comparisons, persistence, and desktop UI remain open.
+**Status**: Phase 2 (`T005–T015`) domain/scheduler foundations, Phase 3 (`T016–T027`, US1) headless isolated runtime, and Phase 4 (`T028–T037`, US2) stateful playback controls, determinism, and joined disposal implemented; US3–US4 comparisons, persistence, and desktop UI remain open.
+
+## Phase 4 Slice 3 evidence (`T028–T037` — US2 playback controls, determinism, disposal)
+
+Implemented `AutomationPlaybackPacer` (wall-time speed scaling outside the runtime graph with `Pause`/`Cancel` wait interruption), `DeterministicAutomationWorkScheduler.GetNextInstantTicks` and `ProcessInstantAsync` (3-phase same-time instant progression: due timers/continuations -> ordered inputs with immediate descendants -> remaining same-time microtasks), `IsolatedAutomationRuntime` joined cancellation/drain-failure ownership retention + whistle contributor tracking in `RecordingLocomotiveFunctionCommandGateway`, and stateful `AutomationTestbenchService` control transitions (`Idle`, `Validating`, `Running`, `Paused`, `Cancelling`, terminal states; `PlayAsync`, `PauseAsync`, `SingleStepAsync`, `CancelAsync`, `RestartAsync`, `SetPlaybackSpeed`, `CancelIfActiveAsync`).
+
+Local verification on branch `feat/35-us2-playback-controls`:
+
+- Focused Release `net10.0` US2 tests (`AutomationScenarioRunnerTests`, `AutomationScenarioDeterminismTests`, `AutomationScenarioDisposalTests`, `VirtualAutomationClockTests`): **17 passed, 0 failed, 0 skipped** (state transitions, invalid control preservation, immediate pause interruption, single-step instant boundaries, 10-run/10-speed normalized trace & snapshot identity with equal-time inputs, source-local FIFO, independent journeys, stop-change announcements, coalesced whistle rule/input contributors, function-off cleanup on cancel, failed-drain ownership retention, and fresh restart).
+- Combined Release `net10.0` US1 + US2 + scheduler + production workflow/whistle regressions (`AutomationTestbench`, `AutomationScenario`, `AutomationWorkScheduler`, `VirtualAutomationClock`, `WorkflowSequence`, `WorkflowExecution`, `LocomotiveWhistle`): **101 passed, 0 failed, 0 skipped** (plus `AutomationTestbenchIsolationArchitectureTests`: **1 passed, 0 failed**).
+- Portable Release `net10.0` analyzer rebuild (`-m:1 -t:Rebuild -p:MobaAnalyzerGate=true -p:UseSharedCompilation=false`): **0 errors**, strict baseline matches **3,117 diagnostics in 1,130 groups** (zero new or increased diagnostics).
+- Windows Release `net10.0-windows10.0.22621.0` analyzer rebuild (`-m:1 -t:Rebuild -p:MobaAnalyzerGate=true -p:UseSharedCompilation=false`): **0 errors**, strict baseline matches **2,388 diagnostics in 964 groups** (zero new or increased diagnostics).
+- Mutation builds (`Backend.MutationTests.csproj`, `Common.MutationTests.csproj` in Release): **0 warnings, 0 errors**; `./scripts/Test-MutationLaneCoverage.ps1`: **356 test files registered** across all lanes (`backend`: 86).
 
 ## Phase 3 Slice 2 evidence (`T016–T027` — US1 headless isolated runtime)
 
