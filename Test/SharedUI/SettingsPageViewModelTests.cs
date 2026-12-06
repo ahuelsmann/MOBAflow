@@ -2,7 +2,6 @@
 namespace Moba.Test.SharedUI;
 
 using Microsoft.Extensions.Logging.Abstractions;
-using Moba.Test.Speech;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Interface;
 using Moba.SharedUI.Desktop.Service;
@@ -482,12 +481,12 @@ internal sealed class SettingsPageViewModelTests
     [Test]
     public void Capabilities_DisableUnsupportedOptionsAndListVoices()
     {
-        var azure = new SpeechOutputTests.FakeProvider("azure")
+        var azure = new FakeSpeechProvider("azure")
         {
             IsLocal = false,
             Capabilities = new SpeechCapabilities((SpeechVoice[])[new SpeechVoice("de-DE-KatjaNeural", "de-DE")], false, false)
         };
-        var system = new SpeechOutputTests.FakeProvider("system-speech");
+        var system = new FakeSpeechProvider("system-speech");
         var (viewModel, _, _, _) = Create(speechProviders: (ISpeechProvider[])[system, azure], configure: settings => settings.Speech.ProviderId = "azure");
 
         using (Assert.EnterMultipleScope())
@@ -518,7 +517,7 @@ internal sealed class SettingsPageViewModelTests
     [Test]
     public void Capabilities_ReportUnavailableProviderWithItsReason()
     {
-        var piper = new SpeechOutputTests.FakeProvider("piper")
+        var piper = new FakeSpeechProvider("piper")
         {
             Capabilities = new SpeechCapabilities([], true, true, false, "Piper model is missing.")
         };
@@ -535,7 +534,7 @@ internal sealed class SettingsPageViewModelTests
     [Test]
     public void Capabilities_UnreadableProviderStatusIsReportedAsUnavailable()
     {
-        var piper = new SpeechOutputTests.FakeProvider("piper")
+        var piper = new FakeSpeechProvider("piper")
         {
             CapabilityCheck = _ => throw new InvalidOperationException("boom")
         };
@@ -552,8 +551,8 @@ internal sealed class SettingsPageViewModelTests
     public async Task Capabilities_IgnoreAResultForAProviderThatIsNoLongerSelected()
     {
         var slowResult = new TaskCompletionSource<SpeechCapabilities>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var slow = new SpeechOutputTests.FakeProvider("piper") { CapabilityCheck = _ => slowResult.Task };
-        var system = new SpeechOutputTests.FakeProvider("system-speech")
+        var slow = new FakeSpeechProvider("piper") { CapabilityCheck = _ => slowResult.Task };
+        var system = new FakeSpeechProvider("system-speech")
         {
             Capabilities = new SpeechCapabilities([], true, false)
         };
@@ -722,7 +721,7 @@ internal sealed class SettingsPageViewModelTests
         cache.Setup(value => value.GetSizeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => size);
         cache.Setup(value => value.ClearAsync(It.IsAny<CancellationToken>()))
             .Callback(() => size = 0).Returns(Task.CompletedTask);
-        var output = new SpeechOutput(new UiSettings(), [], new SpeechOutputTests.FakePlayer(),
+        var output = new SpeechOutput(new UiSettings(), [], new FakeWavePlayer(),
             NullLogger<SpeechOutput>.Instance, cache.Object);
         await using var outputLifetime = output.ConfigureAwait(false);
         var (viewModel, _, _, _) = Create(speech: output);
@@ -753,14 +752,14 @@ internal sealed class SettingsPageViewModelTests
         var settings = new UiSettings();
         settings.Speech.ProviderId = "azure";
         settings.Speech.FallbackProviderId = "piper";
-        var azure = new SpeechOutputTests.FakeProvider("azure")
+        var azure = new FakeSpeechProvider("azure")
         {
             IsLocal = false,
             Synthesize = (_, _) => Task.FromResult(SpeechResult.Failure(SpeechFailureKind.Unavailable, "Azure is unreachable."))
         };
-        var piper = new SpeechOutputTests.FakeProvider("piper");
-        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, piper], new SpeechOutputTests.FakePlayer(),
-            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty());
+        var piper = new FakeSpeechProvider("piper");
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, piper], new FakeWavePlayer(),
+            NullLogger<SpeechOutput>.Instance, CreateEmptyAudioCache());
         await using var outputLifetime = output.ConfigureAwait(false);
         var (listening, _, _, _) = Create(speech: output);
         Assert.That(listening.HasSpeechDiagnostic, Is.False);
@@ -779,8 +778,8 @@ internal sealed class SettingsPageViewModelTests
     public async Task Diagnostics_ShowASkippedAnnouncement()
     {
         var settings = new UiSettings();
-        var output = new SpeechOutput(settings, [], new SpeechOutputTests.FakePlayer(),
-            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty());
+        var output = new SpeechOutput(settings, [], new FakeWavePlayer(),
+            NullLogger<SpeechOutput>.Instance, CreateEmptyAudioCache());
         await using var outputLifetime = output.ConfigureAwait(false);
         var (viewModel, _, _, _) = Create(speech: output);
 
@@ -795,10 +794,64 @@ internal sealed class SettingsPageViewModelTests
 
     private static ISpeechProvider[] Providers() =>
     [
-        new SpeechOutputTests.FakeProvider("system-speech"),
-        new SpeechOutputTests.FakeProvider("piper"),
-        new SpeechOutputTests.FakeProvider("azure") { IsLocal = false }
+        new FakeSpeechProvider("system-speech"),
+        new FakeSpeechProvider("piper"),
+        new FakeSpeechProvider("azure") { IsLocal = false }
     ];
+
+    private static IAudioCache CreateEmptyAudioCache()
+    {
+        var cache = new Mock<IAudioCache>();
+        cache.Setup(value => value.TryGetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AudioCacheLookup((ReadOnlyMemory<byte>?)null, 0));
+        return cache.Object;
+    }
+
+    private static byte[] CreateMinimalWaveAudio()
+    {
+        var audio = new byte[46];
+        "RIFF"u8.CopyTo(audio);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(audio.AsSpan(4, 4), audio.Length - 8);
+        "WAVEfmt "u8.CopyTo(audio.AsSpan(8));
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(audio.AsSpan(16, 4), 16);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(audio.AsSpan(20, 2), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(audio.AsSpan(22, 2), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(audio.AsSpan(24, 4), 1000);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(audio.AsSpan(28, 4), 2000);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(audio.AsSpan(32, 2), 2);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(audio.AsSpan(34, 2), 16);
+        "data"u8.CopyTo(audio.AsSpan(36));
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(audio.AsSpan(40, 4), 2);
+        audio[44] = 1;
+        return audio;
+    }
+
+    private sealed class FakeSpeechProvider(string id) : ISpeechProvider
+    {
+        public string Id => id;
+        public string DisplayName => id;
+        public string OptionsFingerprint { get; } = "default";
+        PreparedSpeechSynthesis ISpeechProvider.PrepareSynthesis(SpeechRequest request) =>
+            new(OptionsFingerprint, token => SynthesizeAsync(request, token));
+        public bool IsLocal { get; init; } = true;
+        public SpeechCapabilities Capabilities { get; init; } = new([], true, true);
+        public Func<CancellationToken, Task<SpeechCapabilities>>? CapabilityCheck { get; init; }
+        public SpeechResult Result { get; } = SpeechResult.Success(CreateMinimalWaveAudio());
+        public Func<SpeechRequest, CancellationToken, Task<SpeechResult>>? Synthesize { get; init; }
+        public Task<SpeechCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default) =>
+            CapabilityCheck?.Invoke(cancellationToken) ?? Task.FromResult(Capabilities);
+        public Task<SpeechResult> SynthesizeAsync(SpeechRequest request, CancellationToken cancellationToken = default) =>
+            Synthesize?.Invoke(request, cancellationToken) ?? Task.FromResult(Result);
+    }
+
+    private sealed class FakeWavePlayer : IWavePlayer
+    {
+        public Task PlayAsync(ReadOnlyMemory<byte> waveAudio, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class InMemoryCredentialStore : ISpeechCredentialStore
     {
