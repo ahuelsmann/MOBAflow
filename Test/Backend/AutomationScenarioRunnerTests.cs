@@ -1,0 +1,462 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+
+namespace Moba.Test.Backend;
+
+using Moba.Backend.Service.AutomationTestbench;
+using Moba.Common.Configuration;
+using Moba.Domain;
+using Moba.Domain.Enum;
+
+[TestFixture]
+internal static class AutomationScenarioRunnerTests
+{
+    private static readonly string[] ExpectedFirstAction = ["First"];
+    private static readonly string[] ExpectedTwoActions = ["First", "Second"];
+    private static readonly string[] ExpectedThreeActions = ["First", "Second", "Third"];
+
+    [Test]
+    public static async Task Play_InvalidScenario_TransitionsThroughValidatingToInvalidScenarioWithoutEffects()
+    {
+        var project = new Project { Name = "InvalidTest" };
+        var scenario = new AutomationScenario { Name = "   " };
+        var service = new AutomationTestbenchService();
+        var transitions = new List<(AutomationRunnerState From, AutomationRunnerState To)>();
+        service.StateChanged += (_, e) => transitions.Add((e.PreviousState, e.CurrentState));
+
+        var result = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Accepted, Is.True);
+            Assert.That(result.State, Is.EqualTo(AutomationRunnerState.InvalidScenario));
+            Assert.That(result.RunResult, Is.Not.Null);
+            Assert.That(result.RunResult!.Status, Is.EqualTo(AutomationRunStatus.InvalidScenario));
+            Assert.That(result.RunResult.ValidationIssues, Is.Not.Empty);
+            Assert.That(result.RunResult.Trace.Entries, Is.Empty);
+            Assert.That(transitions, Is.EqualTo(new[]
+            {
+                (AutomationRunnerState.Idle, AutomationRunnerState.Validating),
+                (AutomationRunnerState.Validating, AutomationRunnerState.InvalidScenario)
+            }));
+        }
+
+        // Recoverable from InvalidScenario: a subsequent valid Play succeeds.
+        var (validProject, validScenario) = CreateTimedScenario(delayAfterMs: 0, secondInputDelayMs: 0);
+        var validResult = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = validProject,
+            Scenario = validScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        }).ConfigureAwait(false);
+
+        Assert.That(validResult.State, Is.EqualTo(AutomationRunnerState.CompletedWithoutExpectations));
+    }
+
+    [Test]
+    public static async Task InvalidControls_FromIdlePausedRunningAndTerminal_PreserveStateAndReturnRecoverableError()
+    {
+        var (project, scenario) = CreateTimedScenario(delayAfterMs: 0, secondInputDelayMs: 5000);
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pacer = new AutomationPlaybackPacer(async (delay, ct) =>
+        {
+            waitEntered.TrySetResult();
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        });
+        var service = new AutomationTestbenchService(new AutomationScenarioValidator(), pacer);
+
+        // Idle invalid controls.
+        var pauseFromIdle = await service.PauseAsync().ConfigureAwait(false);
+        var cancelFromIdle = await service.CancelAsync().ConfigureAwait(false);
+        var resumeFromIdle = await service.PlayAsync().ConfigureAwait(false);
+        var stepFromIdle = await service.SingleStepAsync().ConfigureAwait(false);
+        var badSpeedZero = service.SetPlaybackSpeed(0.0);
+        var badSpeedNeg = service.SetPlaybackSpeed(-2.5);
+        var badSpeedNaN = service.SetPlaybackSpeed(double.NaN);
+        var badSpeedInf = service.SetPlaybackSpeed(double.PositiveInfinity);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pauseFromIdle.Accepted, Is.False);
+            Assert.That(cancelFromIdle.Accepted, Is.False);
+            Assert.That(resumeFromIdle.Accepted, Is.False);
+            Assert.That(stepFromIdle.Accepted, Is.False);
+            Assert.That(badSpeedZero.Accepted, Is.False);
+            Assert.That(badSpeedNeg.Accepted, Is.False);
+            Assert.That(badSpeedNaN.Accepted, Is.False);
+            Assert.That(badSpeedInf.Accepted, Is.False);
+            Assert.That(service.State, Is.EqualTo(AutomationRunnerState.Idle));
+            Assert.That(service.CurrentPlaybackSpeed, Is.EqualTo(1.0));
+        }
+
+        // Start Running and verify Running invalid controls without holding admission across the pacer wait.
+        var request = new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        };
+        var playTask = service.PlayAsync(request);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var playWhileRunning = await service.PlayAsync(request).ConfigureAwait(false);
+        var resumeWhileRunning = await service.PlayAsync().ConfigureAwait(false);
+        var stepWhileRunning = await service.SingleStepAsync(request).ConfigureAwait(false);
+        var stepNoArgWhileRunning = await service.SingleStepAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(service.State, Is.EqualTo(AutomationRunnerState.Running));
+            Assert.That(playWhileRunning.Accepted, Is.False);
+            Assert.That(resumeWhileRunning.Accepted, Is.False);
+            Assert.That(stepWhileRunning.Accepted, Is.False);
+            Assert.That(stepNoArgWhileRunning.Accepted, Is.False);
+        }
+
+        // Pause and verify Paused invalid controls.
+        var pauseResult = await service.PauseAsync().ConfigureAwait(false);
+        var playAfterPause = await playTask.ConfigureAwait(false);
+        var pauseWhilePaused = await service.PauseAsync().ConfigureAwait(false);
+        var otherScenario = new AutomationScenario { Name = "Different" };
+        var playOtherWhilePaused = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = otherScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pauseResult.Accepted, Is.True);
+            Assert.That(pauseResult.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(playAfterPause.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(pauseWhilePaused.Accepted, Is.False);
+            Assert.That(playOtherWhilePaused.Accepted, Is.False);
+            Assert.That(service.State, Is.EqualTo(AutomationRunnerState.Paused));
+        }
+
+        var cancelled = await service.CancelAsync().ConfigureAwait(false);
+        var pauseAfterCancel = await service.PauseAsync().ConfigureAwait(false);
+        var cancelAfterCancel = await service.CancelAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cancelled.Accepted, Is.True);
+            Assert.That(cancelled.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+            Assert.That(pauseAfterCancel.Accepted, Is.False);
+            Assert.That(cancelAfterCancel.Accepted, Is.False);
+            Assert.That(service.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+        }
+    }
+
+    [Test]
+    public static async Task Pause_InterruptsPlaybackWaitQuickly_WithoutAdvancingVirtualTimeOrFutureEffects()
+    {
+        var (project, scenario) = CreateTimedScenario(delayAfterMs: 0, secondInputDelayMs: 30_000);
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pacer = new AutomationPlaybackPacer(async (delay, ct) =>
+        {
+            waitEntered.TrySetResult();
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        });
+        var service = new AutomationTestbenchService(new AutomationScenarioValidator(), pacer);
+        var request = new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        };
+
+        var playTask = service.PlayAsync(request);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var startedPauseAt = DateTimeOffset.UtcNow;
+        var pauseResult = await service.PauseAsync().ConfigureAwait(false);
+        var pauseElapsed = DateTimeOffset.UtcNow - startedPauseAt;
+        var epochResult = await playTask.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pauseElapsed, Is.LessThan(TimeSpan.FromSeconds(2)), "Pause must interrupt playback pacing instead of waiting 30s.");
+            Assert.That(pauseResult.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(epochResult.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(service.CurrentVirtualTicks, Is.Zero);
+            Assert.That(service.SnapshotCurrentState().Counters.Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+            Assert.That(service.SnapshotCurrentTrace().RecordedEffects, Has.Count.EqualTo(1));
+        }
+
+        // Speed up for resume and complete the remaining input cleanly.
+        Assert.That(service.SetPlaybackSpeed(1_000_000.0).Accepted, Is.True);
+        var resumed = await service.PlayAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(resumed.State, Is.EqualTo(AutomationRunnerState.CompletedWithoutExpectations));
+            Assert.That(resumed.RunResult!.FinalState.Counters.Single(c => c.InPort == 1).Count, Is.EqualTo(2UL));
+            Assert.That(resumed.RunResult.Trace.RecordedEffects, Has.Count.EqualTo(2));
+        }
+    }
+
+    [Test]
+    public static async Task SingleStep_AdvancesOneVirtualInstantAtATime_AndReachesTerminalOnLastInstant()
+    {
+        var workflow1 = new Workflow
+        {
+            Name = "DelayedTwoStep",
+            Actions =
+            [
+                new WorkflowAction { Name = "First", Type = ActionType.Command, DelayAfterMs = 100, Command = new() { BytesBase64 = "AQID" } },
+                new WorkflowAction { Name = "Second", Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }
+            ]
+        };
+        var workflow2 = new Workflow
+        {
+            Name = "ThirdStep",
+            Actions = [new WorkflowAction { Name = "Third", Type = ActionType.Command, Command = new() { BytesBase64 = "BwgJ" } }]
+        };
+        var journey = new Journey { Name = "Main" };
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = workflow1.Id });
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 2, Enabled = true, WorkflowId = workflow2.Id });
+        var project = new Project { Workflows = [workflow1, workflow2], Journeys = [journey] };
+
+        var scenario = new AutomationScenario { Name = "StepScenario" };
+        scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
+        scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
+        scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = TimeSpan.FromMilliseconds(250).Ticks, Order = 0, InPort = 1, IsActive = true });
+
+        var service = new AutomationTestbenchService();
+        var request = new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        };
+
+        // Step 1: processes t=0 (input 1 + First action) and pauses before t=100ms.
+        var step1 = await service.SingleStepAsync(request).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(step1.Accepted, Is.True);
+            Assert.That(step1.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(service.CurrentVirtualTicks, Is.Zero);
+            Assert.That(service.SnapshotCurrentTrace().RecordedEffects.Select(e => e.ActionName), Is.EqualTo(ExpectedFirstAction));
+        }
+
+        // Step 2: advances to t=100ms (Second action) and pauses before t=250ms.
+        var step2 = await service.SingleStepAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(step2.Accepted, Is.True);
+            Assert.That(step2.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(service.CurrentVirtualTicks, Is.EqualTo(TimeSpan.FromMilliseconds(100).Ticks));
+            Assert.That(service.SnapshotCurrentTrace().RecordedEffects.Select(e => e.ActionName), Is.EqualTo(ExpectedTwoActions));
+        }
+
+        // Step 3: advances to t=250ms (input 2 + Third action) and finishes terminally.
+        var step3 = await service.SingleStepAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(step3.Accepted, Is.True);
+            Assert.That(step3.State, Is.EqualTo(AutomationRunnerState.CompletedWithoutExpectations));
+            Assert.That(step3.RunResult, Is.Not.Null);
+            Assert.That(step3.RunResult!.Trace.IsSealed, Is.True);
+            Assert.That(step3.RunResult.Trace.RecordedEffects.Select(e => e.ActionName), Is.EqualTo(ExpectedThreeActions));
+        }
+    }
+
+    [Test]
+    public static async Task Cancel_DuringValidatingAndRunning_RepeatedCancelJoinsOneDrain()
+    {
+        // Cancel during Validating via StateChanged handler.
+        var (validProject, validScenario) = CreateTimedScenario(delayAfterMs: 0, secondInputDelayMs: 5000);
+        var service = new AutomationTestbenchService();
+        Task<AutomationControlResult>? cancelDuringValidating = null;
+        var transitions = new List<AutomationRunnerState>();
+        service.StateChanged += (_, e) =>
+        {
+            transitions.Add(e.CurrentState);
+            if (e.CurrentState == AutomationRunnerState.Validating && cancelDuringValidating is null)
+            {
+                cancelDuringValidating = service.CancelAsync();
+            }
+        };
+
+        var playOutcome = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = validProject,
+            Scenario = validScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        }).ConfigureAwait(false);
+        var cancelOutcome = await cancelDuringValidating!.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(playOutcome.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+            Assert.That(cancelOutcome.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+            Assert.That(playOutcome.RunResult!.Trace.Entries, Is.Empty);
+            Assert.That(transitions, Is.EqualTo(new[]
+            {
+                AutomationRunnerState.Validating,
+                AutomationRunnerState.Cancelling,
+                AutomationRunnerState.Cancelled
+            }));
+        }
+
+        // Repeated concurrent Cancel while Running joins one drain.
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pacer = new AutomationPlaybackPacer(async (delay, ct) =>
+        {
+            waitEntered.TrySetResult();
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        });
+        var runningService = new AutomationTestbenchService(new AutomationScenarioValidator(), pacer);
+        var drainCount = 0;
+        runningService.RuntimeCreatedHook = rt => rt.RegisterDrainParticipant(() =>
+        {
+            Interlocked.Increment(ref drainCount);
+            return Task.CompletedTask;
+        });
+
+        var runningPlayTask = runningService.PlayAsync(new AutomationRunRequest
+        {
+            Project = validProject,
+            Scenario = validScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        });
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var cancel1 = runningService.CancelAsync();
+        var cancel2 = runningService.CancelAsync();
+        var results = await Task.WhenAll(cancel1, cancel2, runningPlayTask).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(drainCount, Is.EqualTo(1));
+            Assert.That(results.All(r => r.State == AutomationRunnerState.Cancelled), Is.True);
+            Assert.That(results[0].RunResult!.Trace.IsSealed, Is.True);
+        }
+    }
+
+    [Test]
+    public static async Task TerminalCategoriesAndRestart_DistinguishFailuresAndResetState()
+    {
+        // ExecutionFailed (missing command bytes in shared action execution).
+        var failingWorkflow = new Workflow
+        {
+            Name = "Failing",
+            Actions = [new WorkflowAction { Name = "BadCmd", Type = ActionType.Command, Command = null }]
+        };
+        var journey = new Journey { Name = "Main" };
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = failingWorkflow.Id });
+        var failProject = new Project { Workflows = [failingWorkflow], Journeys = [journey] };
+        var failScenario = new AutomationScenario { Name = "FailRun" };
+        failScenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
+        failScenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
+
+        var service = new AutomationTestbenchService();
+        var failControl = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = failProject,
+            Scenario = failScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(failControl.State, Is.EqualTo(AutomationRunnerState.ExecutionFailed));
+            Assert.That(failControl.RunResult!.Status, Is.EqualTo(AutomationRunStatus.ExecutionFailed));
+            Assert.That(failControl.RunResult.FailedWorkflowId, Is.EqualTo(failingWorkflow.Id));
+            Assert.That(failControl.RunResult.ErrorCode, Is.EqualTo("execution.workflow_validation_failed"));
+        }
+
+        // TestbenchError (trace capacity overflow).
+        var (goodProject, goodScenario) = CreateTimedScenario(delayAfterMs: 0, secondInputDelayMs: 0);
+        var overflowControl = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = goodProject,
+            Scenario = goodScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings(),
+            MaxTraceEntries = 1
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(overflowControl.State, Is.EqualTo(AutomationRunnerState.TestbenchError));
+            Assert.That(overflowControl.RunResult!.Status, Is.EqualTo(AutomationRunStatus.TestbenchError));
+            Assert.That(overflowControl.RunResult.Trace.Entries, Has.Count.EqualTo(1));
+        }
+
+        // Restart from terminal state with updated definitions and fresh seed.
+        goodScenario.InitialState.CounterSeeds.Add(new AutomationCounterSeed { InPort = 1, Count = 5 });
+        goodProject.Journeys[0].EventPlan.Events[0].Count = 6;
+
+        var restarted = await service.RestartAsync(new AutomationRunRequest
+        {
+            Project = goodProject,
+            Scenario = goodScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(restarted.Accepted, Is.True);
+            Assert.That(restarted.State, Is.EqualTo(AutomationRunnerState.CompletedWithoutExpectations));
+            Assert.That(restarted.RunResult!.InitialState.Counters.Single(c => c.InPort == 1).Count, Is.EqualTo(5UL));
+            Assert.That(restarted.RunResult.FinalState.Counters.Single(c => c.InPort == 1).Count, Is.EqualTo(7UL));
+            Assert.That(restarted.RunResult.Trace.RecordedEffects, Has.Count.EqualTo(1));
+        }
+    }
+
+    private static AppSettings NoFilterSettings() =>
+        new() { Counter = { UseTimerFilter = false } };
+
+    private static (Project Project, AutomationScenario Scenario) CreateTimedScenario(int delayAfterMs, int secondInputDelayMs)
+    {
+        var wf1 = new Workflow
+        {
+            Name = "Wf1",
+            Actions = [new WorkflowAction { Name = "Act1", Type = ActionType.Command, DelayAfterMs = delayAfterMs, Command = new() { BytesBase64 = "AQID" } }]
+        };
+        var wf2 = new Workflow
+        {
+            Name = "Wf2",
+            Actions = [new WorkflowAction { Name = "Act2", Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }]
+        };
+
+        var journey = new Journey { Name = "Loop" };
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = wf1.Id });
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 2, Enabled = true, WorkflowId = wf2.Id });
+
+        var project = new Project
+        {
+            Name = "RunnerProject",
+            Workflows = [wf1, wf2],
+            Journeys = [journey]
+        };
+
+        var scenario = new AutomationScenario { Name = "RunnerScenario" };
+        scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
+        scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
+        scenario.Inputs.Add(new FeedbackSyntheticInput
+        {
+            AtTicks = TimeSpan.FromMilliseconds(secondInputDelayMs).Ticks,
+            Order = secondInputDelayMs == 0 ? 1 : 0,
+            InPort = 1,
+            IsActive = true
+        });
+        return (project, scenario);
+    }
+}
