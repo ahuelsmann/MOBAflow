@@ -70,12 +70,19 @@ public sealed partial class SignalBoxPageViewModel : ObservableObject, IDisposab
         _isSignalBoxToolboxExpanded = layout.Layout.SignalBoxPage.IsToolboxExpanded;
         _isSignalBoxPropertiesExpanded = layout.Layout.SignalBoxPage.IsPropertiesExpanded;
         _session.PropertyChanged += OnSessionPropertyChanged;
+        _session.History.StepApplied += OnHistoryStepApplied;
         _runtimeSnapshotSubscription = eventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
         ApplyRuntimeSnapshot(runtimeSnapshots.Current);
     }
 
     /// <summary>Raised when runtime signal-box state was projected onto the selected project's plan.</summary>
     public event EventHandler? SignalBoxRuntimeStateChanged;
+
+    /// <summary>Raised after an undo, redo, or rollback step modified the model.</summary>
+    public event EventHandler? SignalBoxPlanHistoryApplied;
+
+    /// <summary>Gets the shared solution session used to record and synchronize plan edits.</summary>
+    public ISolutionSession Session => _session;
 
     /// <summary>Raised after the session loaded a solution.</summary>
     public event EventHandler? SolutionLoaded
@@ -201,12 +208,24 @@ public sealed partial class SignalBoxPageViewModel : ObservableObject, IDisposab
         }
     }
 
+    private void OnHistoryStepApplied(object? sender, HistoryAppliedEventArgs e)
+    {
+        _ = sender;
+        if (_disposed) return;
+        var project = SelectedProject?.Model;
+        if (project is null || e.Owners.Count == 0 || e.Owners.Contains(project))
+        {
+            SignalBoxPlanHistoryApplied?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     /// <summary>Stops following the session and the runtime once shutdown is confirmed.</summary>
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _session.PropertyChanged -= OnSessionPropertyChanged;
+        _session.History.StepApplied -= OnHistoryStepApplied;
         _eventBus.Unsubscribe(_runtimeSnapshotSubscription);
     }
 }

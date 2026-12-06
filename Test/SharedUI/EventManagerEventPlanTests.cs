@@ -6,6 +6,7 @@ using Moba.Domain;
 using Moba.SharedUI.ViewModel;
 using Moba.SharedUI.Desktop.ViewModel;
 using System.ComponentModel;
+using System.Reflection;
 
 [TestFixture]
 public sealed class EventManagerEventPlanTests
@@ -268,7 +269,135 @@ public sealed class EventManagerEventPlanTests
         fixture.Context.SelectedJourney = new JourneyViewModel(new Journey(), fixture.Project.Model);
         Assert.That(fixture.Journey.EventPlan.Events[0].Count, Is.EqualTo(25));
         Assert.That(fixture.ChangeNotifications, Is.EqualTo(1));
-        Assert.That(fixture.Editor.CanUndo, Is.False);
+        Assert.That(fixture.Editor.CanUndo, Is.True, "Shared history stays intact when switching journeys.");
+        fixture.Editor.UndoCommand.Execute(null);
+        Assert.That(fixture.Journey.EventPlan.Events[0].Count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void EventManagerHasNoPrivateUndoRedoStacksAndDelegatesToSharedHistory()
+    {
+        using var fixture = new EditorFixture(new Journey
+        {
+            EventPlan = new JourneyEventPlan { Events = [new() { Count = 2 }] }
+        });
+
+        var privateStackFields = typeof(EventManagerViewModel)
+            .GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+            .Where(field => field.FieldType.IsGenericType
+                && field.FieldType.GetGenericTypeDefinition() == typeof(Stack<>))
+            .ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(privateStackFields, Is.Empty, "Private _undo/_redo stacks must be removed.");
+            Assert.That((fixture.Editor.UndoTooltip, fixture.Editor.RedoTooltip), Is.EqualTo(("Undo", "Redo")));
+        }
+
+        fixture.Editor.AddEventCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(fixture.Context.History.CanUndo, Is.True);
+            Assert.That(fixture.Editor.CanUndo, Is.True);
+            Assert.That(fixture.Editor.UndoTooltip, Does.StartWith("Undo: "));
+        }
+
+        fixture.Editor.UndoCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(fixture.Context.History.CanUndo, Is.False);
+            Assert.That(fixture.Context.History.CanRedo, Is.True);
+            Assert.That(fixture.Editor.CanRedo, Is.True);
+            Assert.That(fixture.Editor.RedoTooltip, Does.StartWith("Redo: "));
+        }
+    }
+
+    [Test]
+    public void SwitchJourneyRetainsSharedHistoryAndUndoesInReverseChronologicalOrder()
+    {
+        var journeyA = new Journey { Name = "Alpha", EventPlan = new JourneyEventPlan { Events = [new() { InPort = 1, Count = 2 }] } };
+        var journeyB = new Journey { Name = "Beta", EventPlan = new JourneyEventPlan() };
+        var project = new ProjectViewModel(new Project { Journeys = [journeyA, journeyB] }, TestViewModelServices.Default);
+        var context = new TestLibrarySession(project, project.Journeys[0]);
+        using var library = TestWorkflowLibraries.Create(context);
+        using var editor = new EventManagerViewModel(context, library);
+
+        editor.AddEventCommand.Execute(null);
+        var addedInA = journeyA.EventPlan.Events[1];
+        context.SelectedJourney = project.Journeys[1];
+        editor.AddEventCommand.Execute(null);
+        var addedInB = journeyB.EventPlan.Events[0];
+
+        Assert.That(context.History.UndoCount, Is.EqualTo(2));
+
+        editor.UndoCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(journeyB.EventPlan.Events, Is.Empty);
+            Assert.That(journeyA.EventPlan.Events, Does.Contain(addedInA));
+        }
+
+        // Undo the edit on Journey A while Journey B is still selected.
+        editor.UndoCommand.Execute(null);
+        Assert.That(journeyA.EventPlan.Events, Has.Count.EqualTo(1));
+
+        // Switching back to Journey A shows the undone plan and Redo restores the exact instance.
+        context.SelectedJourney = project.Journeys[0];
+        editor.RedoCommand.Execute(null);
+        editor.RedoCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(journeyA.EventPlan.Events, Has.Count.EqualTo(2));
+            Assert.That(journeyA.EventPlan.Events[1], Is.SameAs(addedInA));
+            Assert.That(journeyB.EventPlan.Events.Single(), Is.SameAs(addedInB));
+        }
+    }
+
+    [Test]
+    public void UndoAndRedoCoverAllJourneyEventPropertiesAndMissingTargetSkip()
+    {
+        var workflow = new Workflow { Name = "Signal" };
+        using var fixture = new EditorFixture(new Journey
+        {
+            EventPlan = new JourneyEventPlan { Events = [new() { InPort = 1, Count = 2, Enabled = true }] }
+        }, workflow);
+
+        var row = fixture.Editor.Events.Single();
+        row.InPort = 5;
+        fixture.Context.History.CommitCoalescing();
+        row.Enabled = false;
+        row.AssignWorkflowCommand.Execute(fixture.Project.Workflows.Single());
+        row.RemoveWorkflowCommand.Execute(null);
+
+        Assert.That(fixture.Context.History.UndoCount, Is.EqualTo(4));
+
+        fixture.Editor.UndoCommand.Execute(null);
+        Assert.That(fixture.Editor.Events.Single().WorkflowId, Is.EqualTo(workflow.Id));
+        fixture.Editor.UndoCommand.Execute(null);
+        Assert.That(fixture.Editor.Events.Single().WorkflowId, Is.Null);
+        fixture.Editor.UndoCommand.Execute(null);
+        Assert.That(fixture.Editor.Events.Single().Enabled, Is.True);
+        fixture.Editor.UndoCommand.Execute(null);
+        Assert.That(fixture.Editor.Events.Single().InPort, Is.EqualTo(1));
+
+        // Remove the journey outside history and verify stale Redo skips safely with status message.
+        fixture.Project.Model.Journeys.Remove(fixture.Journey);
+        var redone = fixture.Context.History.Redo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(redone, Is.False);
+            Assert.That(fixture.Context.History.StatusMessage, Is.Not.Null.And.Not.Empty);
+        }
+    }
+
+    [Test]
+    public void UndoCommandWhenStepThrowsAggregateExceptionCatchesViaCommandRunner()
+    {
+        using var fixture = new EditorFixture(new Journey { EventPlan = new JourneyEventPlan() });
+        fixture.Context.History.Record("Broken event edit", () => throw new InvalidOperationException("boom"), () => { });
+
+        Assert.That(() => fixture.Editor.UndoCommand.Execute(null), Throws.Nothing);
+        Assert.That(fixture.Context.History.StatusMessage, Does.Contain("Broken event edit"));
     }
 
     [Test]

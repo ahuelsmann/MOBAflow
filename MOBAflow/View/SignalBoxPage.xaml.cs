@@ -19,7 +19,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 
-sealed partial class SignalBoxPage
+sealed partial class SignalBoxPage : IDisposable
 {
     private static readonly Action<ILogger, Exception?> LogSignalBoxChangeFailure =
         LoggerMessage.Define(
@@ -162,6 +162,8 @@ sealed partial class SignalBoxPage
         ViewModel.SolutionLoaded += OnSolutionLoaded;
         ViewModel.SignalBoxRuntimeStateChanged -= OnSignalBoxRuntimeStateChanged;
         ViewModel.SignalBoxRuntimeStateChanged += OnSignalBoxRuntimeStateChanged;
+        ViewModel.SignalBoxPlanHistoryApplied -= OnSignalBoxPlanHistoryApplied;
+        ViewModel.SignalBoxPlanHistoryApplied += OnSignalBoxPlanHistoryApplied;
         _propertiesViewModel.ElementChanged -= OnPropertyEditorElementChanged;
         _propertiesViewModel.ElementChanged += OnPropertyEditorElementChanged;
         _propertiesViewModel.DeletionRequested -= OnPropertyEditorDeletionRequested;
@@ -178,6 +180,7 @@ sealed partial class SignalBoxPage
         HandlePageUnloadedAsync().Observe(ex => _logger.LogWarning(ex, "Persist layout on unload failed"));
         ViewModel.SolutionLoaded -= OnSolutionLoaded;
         ViewModel.SignalBoxRuntimeStateChanged -= OnSignalBoxRuntimeStateChanged;
+        ViewModel.SignalBoxPlanHistoryApplied -= OnSignalBoxPlanHistoryApplied;
         _propertiesViewModel.ElementChanged -= OnPropertyEditorElementChanged;
         _propertiesViewModel.DeletionRequested -= OnPropertyEditorDeletionRequested;
         InterlockingViewModel.StopObserving();
@@ -292,9 +295,14 @@ sealed partial class SignalBoxPage
 
         if (_planViewModel == null)
         {
-            _planViewModel = new SignalBoxPlanViewModel(project.SignalBoxPlan);
+            _planViewModel = new SignalBoxPlanViewModel(project.SignalBoxPlan, ViewModel.Session, project);
+            _planViewModel.PropertyChanging += OnPlanViewModelPropertyChanging;
             _planViewModel.PropertyChanged += OnPlanViewModelPropertyChanged;
             _planViewModel.Elements.CollectionChanged += OnElementsCollectionChanged;
+        }
+        else
+        {
+            _planViewModel.Refresh();
         }
 
         if (CanvasControl != null)
@@ -328,6 +336,15 @@ sealed partial class SignalBoxPage
         UpdateElementCount();
     }
 
+    private void OnPlanViewModelPropertyChanging(object? sender, PropertyChangingEventArgs args)
+    {
+        _ = sender;
+        if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement))
+        {
+            PropertiesControl?.CommitPendingEdits();
+        }
+    }
+
     private void OnPlanViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(SignalBoxPlanViewModel.SelectedElement))
@@ -349,9 +366,40 @@ sealed partial class SignalBoxPage
             return;
         }
 
+        _planViewModel.PropertyChanging -= OnPlanViewModelPropertyChanging;
         _planViewModel.PropertyChanged -= OnPlanViewModelPropertyChanged;
         _planViewModel.Elements.CollectionChanged -= OnElementsCollectionChanged;
+        _planViewModel.Dispose();
+        _planViewModel = null;
         _propertiesViewModel.SelectedElement = null;
+    }
+
+    public void Dispose()
+    {
+        DetachPlanViewModel();
+    }
+
+    private void OnSignalBoxPlanHistoryApplied(object? sender, EventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_planViewModel is null)
+            {
+                return;
+            }
+
+            _planViewModel.Refresh();
+            foreach (var element in _planViewModel.Elements.ToList())
+            {
+                _planViewModel.RefreshElementVisual(element);
+            }
+
+            _propertiesViewModel.SelectedElement = _planViewModel.SelectedElement;
+            _propertiesViewModel.RefreshSelectedElement();
+            UpdateElementCount();
+        });
     }
 
     private void OnDeleteButtonClick(object sender, RoutedEventArgs e)

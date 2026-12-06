@@ -23,16 +23,24 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     private readonly ISignalArticleCatalog _articleCatalog;
     private readonly IMultiplexerProvider _multiplexerProvider;
+    private readonly ISolutionSession? _session;
 
     public SignalBoxPropertiesViewModel(
         ISignalArticleCatalog articleCatalog,
-        IMultiplexerProvider multiplexerProvider)
+        IMultiplexerProvider multiplexerProvider,
+        ISolutionSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(articleCatalog);
         ArgumentNullException.ThrowIfNull(multiplexerProvider);
 
         _articleCatalog = articleCatalog;
         _multiplexerProvider = multiplexerProvider;
+        _session = session;
+        if (_session is not null)
+        {
+            WeakStepAppliedSubscriber.Attach(_session.History, this);
+        }
+
         MultiplexerOptions = _multiplexerProvider
             .GetAllDefinitions()
             .Select(definition => new SignalBoxMultiplexerOption(
@@ -127,7 +135,14 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldName = element.Name;
         element.Name = value;
+        RecordElementStep(
+            element,
+            "Rename signal box element",
+            undo: () => ApplyElementName(element, oldName),
+            redo: () => ApplyElementName(element, value),
+            coalesceKey: $"SbElement:{element.Id}:Name");
         PublishChange(element, requiresVisualRefresh: true, requiresPersistence: true);
     }
 
@@ -141,13 +156,31 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
         switch (SelectedElement)
         {
             case SbSwitch sw when sw.Address != value:
-                sw.Address = value;
-                PublishChange(sw, requiresVisualRefresh: false, requiresPersistence: true);
-                break;
+                {
+                    var oldAddress = sw.Address;
+                    sw.Address = value;
+                    RecordElementStep(
+                        sw,
+                        "Edit switch address",
+                        undo: () => ApplySwitchAddress(sw, oldAddress),
+                        redo: () => ApplySwitchAddress(sw, value),
+                        coalesceKey: $"SbElement:{sw.Id}:Address");
+                    PublishChange(sw, requiresVisualRefresh: false, requiresPersistence: true);
+                    break;
+                }
             case SbDetector detector when detector.FeedbackAddress != value:
-                detector.FeedbackAddress = value;
-                PublishChange(detector, requiresVisualRefresh: false, requiresPersistence: true);
-                break;
+                {
+                    var oldAddress = detector.FeedbackAddress;
+                    detector.FeedbackAddress = value;
+                    RecordElementStep(
+                        detector,
+                        "Edit detector feedback address",
+                        undo: () => ApplyDetectorAddress(detector, oldAddress),
+                        redo: () => ApplyDetectorAddress(detector, value),
+                        coalesceKey: $"SbElement:{detector.Id}:Address");
+                    PublishChange(detector, requiresVisualRefresh: false, requiresPersistence: true);
+                    break;
+                }
         }
     }
 
@@ -170,6 +203,7 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldState = CaptureMultiplexerState(signal);
         signal.MultiplexerArticleNumber = definition.ArticleNumber;
         signal.IsMultiplexed = true;
         RefreshSignalOptions(signal);
@@ -182,7 +216,13 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             signal.DistantSignalArticleNumber,
             DistantSignalOptions,
             definition.DistantSignalArticleNumber);
+        var newState = CaptureMultiplexerState(signal);
 
+        RecordElementStep(
+            signal,
+            "Configure signal multiplexer",
+            undo: () => ApplyMultiplexerState(signal, oldState),
+            redo: () => ApplyMultiplexerState(signal, newState));
         RefreshSignalProjection(signal);
         PublishChange(signal, requiresVisualRefresh: true, requiresPersistence: true);
     }
@@ -208,7 +248,13 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldArticle = signal.MainSignalArticleNumber;
         signal.MainSignalArticleNumber = articleNumber;
+        RecordElementStep(
+            signal,
+            "Select main signal article",
+            undo: () => ApplyMainSignalArticle(signal, oldArticle),
+            redo: () => ApplyMainSignalArticle(signal, articleNumber));
         RefreshSignalProjection(signal);
         PublishChange(signal, requiresVisualRefresh: true, requiresPersistence: true);
     }
@@ -234,7 +280,13 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldArticle = signal.DistantSignalArticleNumber;
         signal.DistantSignalArticleNumber = articleNumber;
+        RecordElementStep(
+            signal,
+            "Select distant signal article",
+            undo: () => ApplyDistantSignalArticle(signal, oldArticle),
+            redo: () => ApplyDistantSignalArticle(signal, articleNumber));
         PublishChange(signal, requiresVisualRefresh: true, requiresPersistence: true);
     }
 
@@ -247,7 +299,14 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldAddress = signal.BaseAddress;
         signal.BaseAddress = value;
+        RecordElementStep(
+            signal,
+            "Edit signal base address",
+            undo: () => ApplyBaseAddress(signal, oldAddress),
+            redo: () => ApplyBaseAddress(signal, value),
+            coalesceKey: $"SbElement:{signal.Id}:BaseAddress");
         PublishChange(signal, requiresVisualRefresh: false, requiresPersistence: true);
     }
 
@@ -268,7 +327,13 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldRotation = element.Rotation;
         element.Rotation = rotation;
+        RecordElementStep(
+            element,
+            "Rotate signal box element",
+            undo: () => ApplyRotation(element, oldRotation),
+            redo: () => ApplyRotation(element, rotation));
         PublishChange(element, requiresVisualRefresh: true, requiresPersistence: true);
     }
 
@@ -335,10 +400,18 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             return;
         }
 
+        var oldState = CaptureMultiplexerState(signal);
         signal.MultiplexerArticleNumber = null;
         signal.IsMultiplexed = false;
         signal.MainSignalArticleNumber = null;
         signal.DistantSignalArticleNumber = null;
+        var newState = CaptureMultiplexerState(signal);
+
+        RecordElementStep(
+            signal,
+            "Clear signal multiplexer",
+            undo: () => ApplyMultiplexerState(signal, oldState),
+            redo: () => ApplyMultiplexerState(signal, newState));
         MainSignalOptions = [];
         DistantSignalOptions = [];
         SupportedAspects = Enum.GetValues<SignalAspect>();
@@ -459,7 +532,158 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             signal.BottomSpeedIndicator = serializedValue;
         }
 
+        RecordElementStep(
+            signal,
+            isTopIndicator ? "Edit top speed indicator" : "Edit bottom speed indicator",
+            undo: () => ApplySpeedIndicator(signal, isTopIndicator, currentValue),
+            redo: () => ApplySpeedIndicator(signal, isTopIndicator, serializedValue));
         PublishChange(signal, requiresVisualRefresh: true, requiresPersistence: true);
+    }
+
+    /// <summary>Refreshes editor bindings from the current <see cref="SelectedElement"/> after history replay.</summary>
+    public void RefreshSelectedElement()
+    {
+        if (SelectedElement is SbSignal signal)
+        {
+            RefreshSignalProjection(signal);
+        }
+
+        OnPropertyChanged(nameof(ElementName));
+        OnPropertyChanged(nameof(ElementAddress));
+        OnPropertyChanged(nameof(BaseAddress));
+        OnPropertyChanged(nameof(TopSpeedIndicator));
+        OnPropertyChanged(nameof(BottomSpeedIndicator));
+    }
+
+    private void RecordElementStep(SbElement element, string description, Action undo, Action redo, string? coalesceKey = null)
+    {
+        if (_session is null || _session.History.IsApplyingHistory)
+        {
+            return;
+        }
+
+        var project = _session.SelectedProject?.Model;
+        var plan = project?.SignalBoxPlan;
+        Func<bool>? canApply = project is not null && plan is not null && plan.Elements.Contains(element)
+            ? () => _session.Solution.Projects.Contains(project)
+                && ReferenceEquals(project.SignalBoxPlan, plan)
+                && plan.Elements.Contains(element)
+            : null;
+        _session.History.Record(description, undo, redo, canApply, coalesceKey, owner: project);
+    }
+
+    private void ApplyElementName(SbElement element, string value)
+    {
+        element.Name = value;
+        if (ReferenceEquals(SelectedElement, element)) RefreshSelectedElement();
+    }
+
+    private void ApplySwitchAddress(SbSwitch sw, int value)
+    {
+        sw.Address = value;
+        if (ReferenceEquals(SelectedElement, sw)) RefreshSelectedElement();
+    }
+
+    private void ApplyDetectorAddress(SbDetector detector, int value)
+    {
+        detector.FeedbackAddress = value;
+        if (ReferenceEquals(SelectedElement, detector)) RefreshSelectedElement();
+    }
+
+    private void ApplyMainSignalArticle(SbSignal signal, string? value)
+    {
+        signal.MainSignalArticleNumber = value;
+        if (ReferenceEquals(SelectedElement, signal)) RefreshSelectedElement();
+    }
+
+    private void ApplyDistantSignalArticle(SbSignal signal, string? value)
+    {
+        signal.DistantSignalArticleNumber = value;
+        if (ReferenceEquals(SelectedElement, signal)) RefreshSelectedElement();
+    }
+
+    private void ApplyBaseAddress(SbSignal signal, int value)
+    {
+        signal.BaseAddress = value;
+        if (ReferenceEquals(SelectedElement, signal)) RefreshSelectedElement();
+    }
+
+    private void ApplySpeedIndicator(SbSignal signal, bool isTopIndicator, string? value)
+    {
+        if (isTopIndicator) signal.TopSpeedIndicator = value;
+        else signal.BottomSpeedIndicator = value;
+        if (ReferenceEquals(SelectedElement, signal)) RefreshSelectedElement();
+    }
+
+    private void ApplyRotation(SbElement element, int rotation)
+    {
+        element.Rotation = rotation;
+        if (ReferenceEquals(SelectedElement, element)) RefreshSelectedElement();
+    }
+
+    private void ApplyMultiplexerState(SbSignal signal, MultiplexerState state)
+    {
+        signal.IsMultiplexed = state.IsMultiplexed;
+        signal.MultiplexerArticleNumber = state.MultiplexerArticleNumber;
+        signal.MainSignalArticleNumber = state.MainSignalArticleNumber;
+        signal.DistantSignalArticleNumber = state.DistantSignalArticleNumber;
+        if (ReferenceEquals(SelectedElement, signal))
+        {
+            if (signal.IsMultiplexed)
+            {
+                RefreshSignalProjection(signal);
+            }
+            else
+            {
+                MainSignalOptions = [];
+                DistantSignalOptions = [];
+                SupportedAspects = Enum.GetValues<SignalAspect>();
+                NotifySignalProjectionChanged();
+            }
+
+            RefreshSelectedElement();
+        }
+    }
+
+    private static MultiplexerState CaptureMultiplexerState(SbSignal signal) =>
+        new(signal.IsMultiplexed, signal.MultiplexerArticleNumber, signal.MainSignalArticleNumber, signal.DistantSignalArticleNumber);
+
+    private sealed record MultiplexerState(
+        bool IsMultiplexed,
+        string? MultiplexerArticleNumber,
+        string? MainSignalArticleNumber,
+        string? DistantSignalArticleNumber);
+
+    private sealed class WeakStepAppliedSubscriber
+    {
+        private readonly ISolutionHistoryService _history;
+        private readonly WeakReference<SignalBoxPropertiesViewModel> _target;
+
+        private WeakStepAppliedSubscriber(ISolutionHistoryService history, SignalBoxPropertiesViewModel target)
+        {
+            _history = history;
+            _target = new WeakReference<SignalBoxPropertiesViewModel>(target);
+        }
+
+        public static void Attach(ISolutionHistoryService history, SignalBoxPropertiesViewModel target)
+        {
+            var subscriber = new WeakStepAppliedSubscriber(history, target);
+            history.StepApplied += subscriber.OnStepApplied;
+        }
+
+        private void OnStepApplied(object? sender, HistoryAppliedEventArgs e)
+        {
+            _ = sender;
+            _ = e;
+            if (_target.TryGetTarget(out var viewModel))
+            {
+                viewModel.RefreshSelectedElement();
+            }
+            else
+            {
+                _history.StepApplied -= OnStepApplied;
+            }
+        }
     }
 
     private void PublishChange(

@@ -181,10 +181,11 @@ internal static class NavigationRegistration
             IsBold: false));
 
         services.AddSingleton(sp => new EventManagerViewModel(
-            sp.GetRequiredService<IProjectContext>(),
+            sp.GetRequiredService<ISolutionSession>(),
             sp.GetRequiredService<WorkflowLibraryViewModel>(),
             sp.GetRequiredService<JourneysPageViewModel>(),
-            sp.GetRequiredService<InPortCounterViewModel>().ResetCountersCommand));
+            sp.GetRequiredService<InPortCounterViewModel>().ResetCountersCommand,
+            sp.GetRequiredService<ILogger<EventManagerViewModel>>()));
         services.AddSingleton(sp => new EventManagerPage(
             sp.GetRequiredService<EventManagerViewModel>(),
             sp.GetRequiredService<LayoutPersistenceService>(),

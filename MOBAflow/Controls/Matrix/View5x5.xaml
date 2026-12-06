@@ -12,9 +12,12 @@
         </Grid.RowDefinitions>
 
         <TextBox
+            x:Name="NameTextBox"
             Grid.Row="0"
+            AutomationProperties.Name="Matrix name"
+            KeyDown="OnNameKeyDown"
             PlaceholderText="Name"
-            Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
 
         <Grid
             Grid.Row="1"

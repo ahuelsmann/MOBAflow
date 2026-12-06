@@ -3,89 +3,107 @@ namespace Moba.MOBAflow.Controls.Matrix;
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.UI;
 using Microsoft.UI.Xaml.Media;
 using Moba.SharedUI.Appearance;
+using Moba.SharedUI.Interface;
 using Moba.Domain;
 
 public partial class ViewModel5x5 : ObservableObject
 {
+    private const uint DefaultSelectedColorArgb = 0xFFFF0000;
+
+    private static readonly string[] CellPropertyNames =
+    [
+        nameof(Cell11), nameof(Cell12), nameof(Cell13), nameof(Cell14), nameof(Cell15),
+        nameof(Cell21), nameof(Cell22), nameof(Cell23), nameof(Cell24), nameof(Cell25),
+        nameof(Cell31), nameof(Cell32), nameof(Cell33), nameof(Cell34), nameof(Cell35),
+        nameof(Cell41), nameof(Cell42), nameof(Cell43), nameof(Cell44), nameof(Cell45),
+        nameof(Cell51), nameof(Cell52), nameof(Cell53), nameof(Cell54), nameof(Cell55)
+    ];
+
+    private readonly LedMatrix5x5State state = new();
+    private readonly SolidColorBrush?[] cellBrushes = new SolidColorBrush?[MatrixImage.CellCount];
+    private SolidColorBrush? selectedColorBrush;
+    private uint selectedColorArgb = DefaultSelectedColorArgb;
+
     public Guid Id { get; set; } = Guid.NewGuid();
 
     [ObservableProperty] private string name = string.Empty;
 
-    [ObservableProperty] private SolidColorBrush selectedColorBrush = new(Colors.Red);
+    public uint SelectedColorArgb
+    {
+        get => selectedColorArgb;
+        set
+        {
+            if (SetProperty(ref selectedColorArgb, value))
+            {
+                selectedColorBrush = null;
+                OnPropertyChanged(nameof(SelectedColorBrush));
+            }
+        }
+    }
+
+    public SolidColorBrush SelectedColorBrush
+    {
+        get => selectedColorBrush ??= FromArgb(selectedColorArgb);
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            selectedColorArgb = ToArgb(value.Color);
+            selectedColorBrush = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedColorArgb));
+        }
+    }
 
     public IRelayCommand<ViewModel5x5?>? DeleteCommand { get; set; }
 
-    [ObservableProperty] private SolidColorBrush cell11 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell12 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell13 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell14 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell15 = OffCellBrush();
+    public Func<string, ISolutionHistoryScope?>? EditScopeFactory { get; set; }
 
-    [ObservableProperty] private SolidColorBrush cell21 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell22 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell23 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell24 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell25 = OffCellBrush();
+    public SolidColorBrush Cell11 => GetCellBrush(0);
+    public SolidColorBrush Cell12 => GetCellBrush(1);
+    public SolidColorBrush Cell13 => GetCellBrush(2);
+    public SolidColorBrush Cell14 => GetCellBrush(3);
+    public SolidColorBrush Cell15 => GetCellBrush(4);
 
-    [ObservableProperty] private SolidColorBrush cell31 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell32 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell33 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell34 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell35 = OffCellBrush();
+    public SolidColorBrush Cell21 => GetCellBrush(5);
+    public SolidColorBrush Cell22 => GetCellBrush(6);
+    public SolidColorBrush Cell23 => GetCellBrush(7);
+    public SolidColorBrush Cell24 => GetCellBrush(8);
+    public SolidColorBrush Cell25 => GetCellBrush(9);
 
-    [ObservableProperty] private SolidColorBrush cell41 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell42 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell43 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell44 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell45 = OffCellBrush();
+    public SolidColorBrush Cell31 => GetCellBrush(10);
+    public SolidColorBrush Cell32 => GetCellBrush(11);
+    public SolidColorBrush Cell33 => GetCellBrush(12);
+    public SolidColorBrush Cell34 => GetCellBrush(13);
+    public SolidColorBrush Cell35 => GetCellBrush(14);
 
-    [ObservableProperty] private SolidColorBrush cell51 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell52 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell53 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell54 = OffCellBrush();
-    [ObservableProperty] private SolidColorBrush cell55 = OffCellBrush();
+    public SolidColorBrush Cell41 => GetCellBrush(15);
+    public SolidColorBrush Cell42 => GetCellBrush(16);
+    public SolidColorBrush Cell43 => GetCellBrush(17);
+    public SolidColorBrush Cell44 => GetCellBrush(18);
+    public SolidColorBrush Cell45 => GetCellBrush(19);
 
-    private static SolidColorBrush OffCellBrush() => FromArgb(LedMatrix5x5State.OffColorArgb);
+    public SolidColorBrush Cell51 => GetCellBrush(20);
+    public SolidColorBrush Cell52 => GetCellBrush(21);
+    public SolidColorBrush Cell53 => GetCellBrush(22);
+    public SolidColorBrush Cell54 => GetCellBrush(23);
+    public SolidColorBrush Cell55 => GetCellBrush(24);
 
-    private readonly LedMatrix5x5State state = new();
+    /// <summary>Opens a grouped history scope for pointer drag strokes when connected to a session.</summary>
+    public ISolutionHistoryScope? BeginEditScope(string description) => EditScopeFactory?.Invoke(description);
 
     /// <summary>
     /// Gets the current brush of a specific cell by index (0-24).
     /// </summary>
     public SolidColorBrush GetCellBrush(int index)
     {
-        return index switch
+        if (!LedMatrix5x5State.IsValidIndex(index))
         {
-            0 => Cell11,
-            1 => Cell12,
-            2 => Cell13,
-            3 => Cell14,
-            4 => Cell15,
-            5 => Cell21,
-            6 => Cell22,
-            7 => Cell23,
-            8 => Cell24,
-            9 => Cell25,
-            10 => Cell31,
-            11 => Cell32,
-            12 => Cell33,
-            13 => Cell34,
-            14 => Cell35,
-            15 => Cell41,
-            16 => Cell42,
-            17 => Cell43,
-            18 => Cell44,
-            19 => Cell45,
-            20 => Cell51,
-            21 => Cell52,
-            22 => Cell53,
-            23 => Cell54,
-            24 => Cell55,
-            _ => OffCellBrush()
-        };
+            return FromArgb(LedMatrix5x5State.OffColorArgb);
+        }
+
+        return cellBrushes[index] ??= FromArgb(state.GetCellColorArgb(index));
     }
 
     /// <summary>
@@ -93,47 +111,25 @@ public partial class ViewModel5x5 : ObservableObject
     /// </summary>
     public void SetCellColor(int index, SolidColorBrush brush)
     {
-        if (!state.SetCellColorArgb(index, ToArgb(brush.Color)))
+        ArgumentNullException.ThrowIfNull(brush);
+        var argb = ToArgb(brush.Color);
+        if (!LedMatrix5x5State.IsValidIndex(index) || state.GetCellColorArgb(index) == argb)
         {
             return;
         }
 
-        switch (index)
+        if (!state.SetCellColorArgb(index, argb))
         {
-            case 0: Cell11 = brush; break;
-            case 1: Cell12 = brush; break;
-            case 2: Cell13 = brush; break;
-            case 3: Cell14 = brush; break;
-            case 4: Cell15 = brush; break;
-            case 5: Cell21 = brush; break;
-            case 6: Cell22 = brush; break;
-            case 7: Cell23 = brush; break;
-            case 8: Cell24 = brush; break;
-            case 9: Cell25 = brush; break;
-            case 10: Cell31 = brush; break;
-            case 11: Cell32 = brush; break;
-            case 12: Cell33 = brush; break;
-            case 13: Cell34 = brush; break;
-            case 14: Cell35 = brush; break;
-            case 15: Cell41 = brush; break;
-            case 16: Cell42 = brush; break;
-            case 17: Cell43 = brush; break;
-            case 18: Cell44 = brush; break;
-            case 19: Cell45 = brush; break;
-            case 20: Cell51 = brush; break;
-            case 21: Cell52 = brush; break;
-            case 22: Cell53 = brush; break;
-            case 23: Cell54 = brush; break;
-            case 24: Cell55 = brush; break;
+            return;
         }
+
+        cellBrushes[index] = brush;
+        OnPropertyChanged(CellPropertyNames[index]);
     }
 
     public void ClearCellColor(int index)
     {
-        if (state.ClearCellColor(index))
-        {
-            ApplyCellBrush(index, FromArgb(LedMatrix5x5State.OffColorArgb));
-        }
+        SetCellColorArgb(index, LedMatrix5x5State.OffColorArgb);
     }
 
     [RelayCommand]
@@ -141,7 +137,7 @@ public partial class ViewModel5x5 : ObservableObject
     {
         if (cellIndex >= 0 && cellIndex < MatrixImage.CellCount)
         {
-            SetCellColor(cellIndex, SelectedColorBrush);
+            SetCellColorArgb(cellIndex, SelectedColorArgb);
         }
     }
 
@@ -189,12 +185,30 @@ public partial class ViewModel5x5 : ObservableObject
 
     public void SetCellColorArgb(int index, uint argb)
     {
+        if (!LedMatrix5x5State.IsValidIndex(index) || state.GetCellColorArgb(index) == argb)
+        {
+            return;
+        }
+
         if (!state.SetCellColorArgb(index, argb))
         {
             return;
         }
 
-        ApplyCellBrush(index, FromArgb(argb));
+        cellBrushes[index] = null;
+        OnPropertyChanged(CellPropertyNames[index]);
+    }
+
+    internal static bool TryGetCellIndex(string? propertyName, out int index)
+    {
+        if (propertyName is { Length: 6 } && propertyName.StartsWith("Cell", StringComparison.Ordinal))
+        {
+            index = Array.IndexOf(CellPropertyNames, propertyName);
+            return index >= 0;
+        }
+
+        index = -1;
+        return false;
     }
 
     private static uint ToArgb(Windows.UI.Color color)
@@ -209,37 +223,5 @@ public partial class ViewModel5x5 : ObservableObject
         var g = (byte)(argb >> 8);
         var b = (byte)argb;
         return new SolidColorBrush(Windows.UI.Color.FromArgb(a, r, g, b));
-    }
-
-    private void ApplyCellBrush(int index, SolidColorBrush brush)
-    {
-        switch (index)
-        {
-            case 0: Cell11 = brush; break;
-            case 1: Cell12 = brush; break;
-            case 2: Cell13 = brush; break;
-            case 3: Cell14 = brush; break;
-            case 4: Cell15 = brush; break;
-            case 5: Cell21 = brush; break;
-            case 6: Cell22 = brush; break;
-            case 7: Cell23 = brush; break;
-            case 8: Cell24 = brush; break;
-            case 9: Cell25 = brush; break;
-            case 10: Cell31 = brush; break;
-            case 11: Cell32 = brush; break;
-            case 12: Cell33 = brush; break;
-            case 13: Cell34 = brush; break;
-            case 14: Cell35 = brush; break;
-            case 15: Cell41 = brush; break;
-            case 16: Cell42 = brush; break;
-            case 17: Cell43 = brush; break;
-            case 18: Cell44 = brush; break;
-            case 19: Cell45 = brush; break;
-            case 20: Cell51 = brush; break;
-            case 21: Cell52 = brush; break;
-            case 22: Cell53 = brush; break;
-            case 23: Cell54 = brush; break;
-            case 24: Cell55 = brush; break;
-        }
     }
 }

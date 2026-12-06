@@ -50,8 +50,10 @@
                         Text="NAME" />
                     <TextBox
                         x:Name="ElementNameBox"
-                        PlaceholderText="Element name"
-                        TextChanged="OnElementNameChanged" />
+                        AutomationProperties.Name="Element name"
+                        KeyDown="OnElementNameKeyDown"
+                        LostFocus="OnElementNameLostFocus"
+                        PlaceholderText="Element name" />
                 </StackPanel>
 
                 <!--  Rotation Control  -->

@@ -5,7 +5,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 
+using Moba.SharedUI.Interface;
+
 using System.Windows.Input;
+
+using Windows.System;
 
 public sealed partial class View5x5 : UserControl
 {
@@ -59,6 +63,7 @@ public sealed partial class View5x5 : UserControl
 
     private readonly HashSet<int> processedDragCells = [];
     private DragMode dragMode = DragMode.None;
+    private ISolutionHistoryScope? dragScope;
 
     private void OnMatrixPointerPressed(object sender, PointerRoutedEventArgs e)
     {
@@ -83,10 +88,28 @@ public sealed partial class View5x5 : UserControl
             return;
         }
 
+        CommitPendingNameEdit();
+        dragScope?.Dispose();
+        dragScope = ViewModel?.BeginEditScope(dragMode == DragMode.Clear ? "Clear matrix cells" : "Paint matrix cells");
         matrixGrid.CapturePointer(e.Pointer);
         ExecuteCellCommand(GetCellIndex(point.Position, matrixGrid));
         e.Handled = true;
     }
+
+    private void OnNameKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        _ = sender;
+        if (e.Key != VirtualKey.Enter)
+        {
+            return;
+        }
+
+        CommitPendingNameEdit();
+        e.Handled = true;
+    }
+
+    private void CommitPendingNameEdit() =>
+        NameTextBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
 
     private void OnMatrixPointerMoved(object sender, PointerRoutedEventArgs e)
     {
@@ -164,5 +187,8 @@ public sealed partial class View5x5 : UserControl
     {
         dragMode = DragMode.None;
         processedDragCells.Clear();
+        dragScope?.Complete();
+        dragScope?.Dispose();
+        dragScope = null;
     }
 }

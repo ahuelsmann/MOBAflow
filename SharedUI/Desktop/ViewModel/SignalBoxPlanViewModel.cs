@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.SharedUI.Desktop.ViewModel;
 
+using Common.Extension;
+
 using CommunityToolkit.Mvvm.ComponentModel;
 
 using Domain;
@@ -11,20 +13,33 @@ using System.Collections.ObjectModel;
 
 /// <summary>
 /// ViewModel wrapper for SignalBoxPlan domain model.
-/// Provides observable state for the signal-box presentation.
+/// Provides observable state for the signal-box presentation and records structural edits into shared history.
 /// </summary>
-public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewModelWrapper<SignalBoxPlan>
+public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewModelWrapper<SignalBoxPlan>, IDisposable
 {
     private readonly SignalBoxPlan _model;
+    private readonly ISolutionSession? _session;
+    private readonly Project? _project;
+    private bool _suppressSave;
+    private bool _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SignalBoxPlanViewModel"/> class.
     /// </summary>
     /// <param name="model">The underlying signal box plan domain model.</param>
-    public SignalBoxPlanViewModel(SignalBoxPlan model)
+    /// <param name="session">Optional solution session for recording undoable edits.</param>
+    /// <param name="project">Optional owning project for runtime refresh and target checks.</param>
+    public SignalBoxPlanViewModel(SignalBoxPlan model, ISolutionSession? session = null, Project? project = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         _model = model;
+        _session = session;
+        _project = project;
+        if (_session is not null)
+        {
+            _session.History.StepApplied += OnHistoryStepApplied;
+        }
+
         Refresh();
     }
 
@@ -44,7 +59,20 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public string Name
     {
         get => _model.Name;
-        set => SetProperty(_model.Name, value, _model, (m, v) => m.Name = v);
+        set
+        {
+            var previous = _model.Name;
+            if (!SetProperty(_model.Name, value, _model, (m, v) => m.Name = v))
+            {
+                return;
+            }
+
+            RecordPlanChange(
+                $"Rename signal box {value}",
+                undo: () => ApplyName(previous),
+                redo: () => ApplyName(value),
+                coalesceKey: $"SignalBoxPlan:{_model.Id}:Name");
+        }
     }
 
     /// <summary>
@@ -53,7 +81,15 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public int GridWidth
     {
         get => _model.Grid.Width;
-        set => _model.Grid = _model.Grid with { Width = value };
+        set
+        {
+            var previous = _model.Grid;
+            if (previous.Width == value) return;
+            var updated = previous with { Width = value };
+            _model.Grid = updated;
+            OnPropertyChanged();
+            RecordGridChange("Resize signal box width", previous, updated);
+        }
     }
 
     /// <summary>
@@ -62,7 +98,15 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public int GridHeight
     {
         get => _model.Grid.Height;
-        set => _model.Grid = _model.Grid with { Height = value };
+        set
+        {
+            var previous = _model.Grid;
+            if (previous.Height == value) return;
+            var updated = previous with { Height = value };
+            _model.Grid = updated;
+            OnPropertyChanged();
+            RecordGridChange("Resize signal box height", previous, updated);
+        }
     }
 
     /// <summary>
@@ -71,7 +115,15 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public int CellSize
     {
         get => _model.Grid.CellSize;
-        set => _model.Grid = _model.Grid with { CellSize = value };
+        set
+        {
+            var previous = _model.Grid;
+            if (previous.CellSize == value) return;
+            var updated = previous with { CellSize = value };
+            _model.Grid = updated;
+            OnPropertyChanged();
+            RecordGridChange("Resize signal box cell size", previous, updated);
+        }
     }
 
     /// <summary>
@@ -89,9 +141,15 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     /// </summary>
     public void Refresh()
     {
+        var selectedId = SelectedElement?.Id;
         Elements.Clear();
         foreach (var element in _model.Elements)
             Elements.Add(element);
+
+        if (selectedId is Guid id)
+        {
+            SelectedElement = Elements.FirstOrDefault(e => e.Id == id);
+        }
 
         OnPropertyChanged(nameof(ElementCount));
     }
@@ -109,14 +167,106 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public bool HasSelection => SelectedElement is not null;
 
     /// <summary>
+    /// Places a new element by toolbox tag at the specified grid coordinates, replacing any existing element on that cell
+    /// as a single atomic history step.
+    /// </summary>
+    public SbElement? PlaceElement(string typeTag, int gridX, int gridY)
+    {
+        SbElement? CreateElement() => typeTag switch
+        {
+            "TrackStraight" => new SbTrackStraight { X = gridX, Y = gridY },
+            "TrackCurve" => new SbTrackCurve { X = gridX, Y = gridY },
+            "Switch" => new SbSwitch { X = gridX, Y = gridY, Address = GetNextSwitchAddress() },
+            "Signal" => new SbSignal
+            {
+                X = gridX,
+                Y = gridY,
+                SignalSystem = SignalSystemType.Ks,
+                MultiplexerArticleNumber = "5229",
+                IsMultiplexed = true
+            },
+            "Detector" => new SbDetector { X = gridX, Y = gridY, FeedbackAddress = GetNextFeedbackAddress() },
+            _ => null
+        };
+
+        var existing = HitTest(gridX, gridY);
+        var description = existing is null ? $"Add signal box {typeTag}" : $"Replace signal box element with {typeTag}";
+
+        SbElement? created;
+        _suppressSave = true;
+        try
+        {
+            using var scope = _session?.History.BeginScope(description);
+            if (existing is not null)
+            {
+                RemoveElement(existing);
+            }
+
+            created = CreateElement();
+            if (created is null)
+            {
+                return null;
+            }
+
+            AddElementWithHistory(created, description);
+            scope?.Complete();
+        }
+        finally
+        {
+            _suppressSave = false;
+        }
+
+        SelectedElement = created;
+        NotifyEdited();
+        return created;
+    }
+
+    /// <summary>
+    /// Moves an existing element to a free grid cell and records the move as a single history step.
+    /// </summary>
+    public bool MoveElement(Guid elementId, int gridX, int gridY)
+    {
+        var element = FindById(elementId);
+        var existing = HitTest(gridX, gridY);
+        if (element is null || (existing is not null && existing.Id != elementId))
+        {
+            return false;
+        }
+
+        var oldX = element.X;
+        var oldY = element.Y;
+        if (oldX == gridX && oldY == gridY)
+        {
+            SelectedElement = element;
+            return true;
+        }
+
+        void ApplyPosition(int x, int y)
+        {
+            element.X = x;
+            element.Y = y;
+            RefreshElementVisual(element);
+            SelectedElement = element;
+        }
+
+        RecordHistory(
+            "Move signal box element",
+            undo: () => ApplyPosition(oldX, oldY),
+            redo: () => ApplyPosition(gridX, gridY),
+            canApply: () => IsPlanInSolution() && _model.Elements.Contains(element));
+
+        ApplyPosition(gridX, gridY);
+        NotifyEdited();
+        return true;
+    }
+
+    /// <summary>
     /// Adds a straight track element.
     /// </summary>
     public SbTrackStraight AddTrackStraight(int x, int y, int rotation = 0)
     {
         var element = new SbTrackStraight { X = x, Y = y, Rotation = rotation };
-        _model.AddElement(element);
-        Elements.Add(element);
-        OnPropertyChanged(nameof(ElementCount));
+        AddElementWithHistory(element, "Add signal box straight track");
         return element;
     }
 
@@ -126,9 +276,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public SbTrackCurve AddTrackCurve(int x, int y, int rotation = 0)
     {
         var element = new SbTrackCurve { X = x, Y = y, Rotation = rotation };
-        _model.AddElement(element);
-        Elements.Add(element);
-        OnPropertyChanged(nameof(ElementCount));
+        AddElementWithHistory(element, "Add signal box curved track");
         return element;
     }
 
@@ -138,9 +286,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public SbSwitch AddSwitch(int x, int y, int rotation = 0)
     {
         var element = new SbSwitch { X = x, Y = y, Rotation = rotation, Address = GetNextSwitchAddress() };
-        _model.AddElement(element);
-        Elements.Add(element);
-        OnPropertyChanged(nameof(ElementCount));
+        AddElementWithHistory(element, "Add signal box switch");
         return element;
     }
 
@@ -150,9 +296,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public SbSignal AddSignal(int x, int y, int rotation = 0, SignalSystemType system = SignalSystemType.Ks)
     {
         var element = new SbSignal { X = x, Y = y, Rotation = rotation, SignalSystem = system };
-        _model.AddElement(element);
-        Elements.Add(element);
-        OnPropertyChanged(nameof(ElementCount));
+        AddElementWithHistory(element, "Add signal box signal");
         return element;
     }
 
@@ -162,9 +306,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public SbDetector AddDetector(int x, int y, int rotation = 0)
     {
         var element = new SbDetector { X = x, Y = y, Rotation = rotation, FeedbackAddress = GetNextFeedbackAddress() };
-        _model.AddElement(element);
-        Elements.Add(element);
-        OnPropertyChanged(nameof(ElementCount));
+        AddElementWithHistory(element, "Add signal box detector");
         return element;
     }
 
@@ -235,13 +377,53 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     /// </summary>
     public void RemoveElement(SbElement element)
     {
-        if (SelectedElement?.Id == element.Id)
-            SelectedElement = null;
+        ArgumentNullException.ThrowIfNull(element);
+        var modelIndex = _model.Elements.IndexOf(element);
+        var viewIndex = Elements.IndexOf(element);
+        var removedConnections = _model.Connections
+            .Where(c => c.FromElementId == element.Id || c.ToElementId == element.Id)
+            .ToList();
 
-        _model.RemoveElement(element.Id);
-        Elements.Remove(element);
-        OnPropertyChanged(nameof(ElementCount));
+        void Delete()
+        {
+            if (SelectedElement?.Id == element.Id)
+                SelectedElement = null;
 
+            _model.RemoveElement(element.Id);
+            Elements.Remove(element);
+            OnPropertyChanged(nameof(ElementCount));
+        }
+
+        void Restore()
+        {
+            if (!_model.Elements.Contains(element))
+            {
+                _model.Elements.Insert(Math.Clamp(modelIndex, 0, _model.Elements.Count), element);
+            }
+
+            foreach (var connection in removedConnections)
+            {
+                if (!_model.Connections.Contains(connection))
+                {
+                    _model.Connections.Add(connection);
+                }
+            }
+
+            if (!Elements.Contains(element))
+            {
+                Elements.Insert(Math.Clamp(viewIndex, 0, Elements.Count), element);
+            }
+
+            OnPropertyChanged(nameof(ElementCount));
+        }
+
+        if (modelIndex >= 0)
+        {
+            RecordHistory("Delete signal box element", Restore, Delete, IsPlanInSolution);
+        }
+
+        Delete();
+        NotifyEdited();
     }
 
     /// <summary>
@@ -253,4 +435,124 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
             RemoveElement(SelectedElement);
     }
 
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_session is not null)
+        {
+            _session.History.StepApplied -= OnHistoryStepApplied;
+        }
+    }
+
+    private void AddElementWithHistory(SbElement element, string description)
+    {
+        var modelIndex = _model.Elements.Count;
+        var viewIndex = Elements.Count;
+
+        void Insert()
+        {
+            if (!_model.Elements.Contains(element))
+            {
+                if (modelIndex >= 0 && modelIndex <= _model.Elements.Count)
+                {
+                    _model.Elements.Insert(modelIndex, element);
+                }
+                else
+                {
+                    _model.AddElement(element);
+                }
+            }
+
+            if (!Elements.Contains(element))
+            {
+                Elements.Insert(Math.Min(viewIndex, Elements.Count), element);
+            }
+
+            OnPropertyChanged(nameof(ElementCount));
+        }
+
+        void Delete()
+        {
+            if (SelectedElement?.Id == element.Id)
+                SelectedElement = null;
+
+            _model.RemoveElement(element.Id);
+            Elements.Remove(element);
+            OnPropertyChanged(nameof(ElementCount));
+        }
+
+        using var scope = _session?.History.BeginScope(description);
+        _model.AddElement(element);
+        Elements.Add(element);
+        OnPropertyChanged(nameof(ElementCount));
+        _session?.History.Record(description, Delete, Insert, IsPlanInSolution, owner: _project);
+        scope?.Complete();
+        NotifyEdited();
+    }
+
+    private void RecordGridChange(string description, GridConfig previous, GridConfig updated)
+    {
+        void ApplyGrid(GridConfig grid)
+        {
+            _model.Grid = grid;
+            OnPropertyChanged(nameof(GridWidth));
+            OnPropertyChanged(nameof(GridHeight));
+            OnPropertyChanged(nameof(CellSize));
+        }
+
+        RecordPlanChange(description, () => ApplyGrid(previous), () => ApplyGrid(updated), coalesceKey: null);
+    }
+
+    private void ApplyName(string value)
+    {
+        _model.Name = value;
+        OnPropertyChanged(nameof(Name));
+    }
+
+    private void RecordPlanChange(string description, Action undo, Action redo, string? coalesceKey)
+    {
+        RecordHistory(description, undo, redo, IsPlanInSolution, coalesceKey);
+        NotifyEdited();
+    }
+
+    private void RecordHistory(string description, Action undo, Action redo, Func<bool> canApply, string? coalesceKey = null)
+    {
+        if (_session is null || _session.History.IsApplyingHistory)
+        {
+            return;
+        }
+
+        _session.History.Record(description, undo, redo, canApply, coalesceKey, owner: _project);
+    }
+
+    private void NotifyEdited()
+    {
+        if (_suppressSave || _session is null || _project is null || _session.IsAutoSaveSuppressed || _session.History.IsApplyingHistory)
+        {
+            return;
+        }
+
+        _session.NotifyProjectEdited(_project);
+        _session.SaveSolutionInternalAsync().Observe();
+    }
+
+    private bool IsPlanInSolution() =>
+        _session is null || _project is null
+        || (_session.Solution.Projects.Contains(_project) && ReferenceEquals(_project.SignalBoxPlan, _model));
+
+    private void OnHistoryStepApplied(object? sender, HistoryAppliedEventArgs e)
+    {
+        _ = sender;
+        if (_disposed) return;
+        if (_project is null || e.Owners.Count == 0 || e.Owners.Contains(_project))
+        {
+            Refresh();
+            OnPropertyChanged(nameof(Name));
+            OnPropertyChanged(nameof(GridWidth));
+            OnPropertyChanged(nameof(GridHeight));
+            OnPropertyChanged(nameof(CellSize));
+        }
+    }
 }

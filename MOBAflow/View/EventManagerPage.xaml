@@ -64,8 +64,14 @@
                     <AppBarButton Icon="Add" Label="Add event" ToolTipService.ToolTip="Add event" Command="{x:Bind ViewModel.AddEventCommand}" />
                     <AppBarButton Icon="Remove" Label="Delete event" ToolTipService.ToolTip="Delete selected event" Command="{x:Bind ViewModel.DeleteSelectedEventCommand}" />
                     <AppBarSeparator />
-                    <AppBarButton Icon="Undo" Label="Undo" ToolTipService.ToolTip="Undo" Command="{x:Bind ViewModel.UndoCommand}" />
-                    <AppBarButton Icon="Redo" Label="Redo" ToolTipService.ToolTip="Redo" Command="{x:Bind ViewModel.RedoCommand}" />
+                    <AppBarButton Icon="Undo" Label="Undo"
+                                  ToolTipService.ToolTip="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}"
+                                  AutomationProperties.HelpText="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}"
+                                  Command="{x:Bind ViewModel.UndoCommand}" />
+                    <AppBarButton Icon="Redo" Label="Redo"
+                                  ToolTipService.ToolTip="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}"
+                                  AutomationProperties.HelpText="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}"
+                                  Command="{x:Bind ViewModel.RedoCommand}" />
                     <CommandBar.SecondaryCommands>
                         <AppBarButton Icon="Copy" Label="Duplicate event" Command="{x:Bind ViewModel.DuplicateSelectedEventCommand}" />
                         <AppBarButton Icon="Up" Label="Move up" Command="{x:Bind ViewModel.MoveSelectedEventUpCommand}" />

@@ -13,7 +13,7 @@ public sealed partial class JourneyEventViewModel : ObservableObject
 {
     private readonly Project _project;
     private readonly Func<bool> _canEdit;
-    private readonly System.Action _beforeChange;
+    private readonly Action<JourneyEvent, string, System.Action, System.Action, string?> _recordPropertyStep;
     private readonly System.Action _afterChange;
     private string _countText;
 
@@ -21,17 +21,18 @@ public sealed partial class JourneyEventViewModel : ObservableObject
     public partial bool IsSelected { get; set; }
 
     public JourneyEventViewModel(JourneyEvent model, Project project, Func<bool> canEdit,
-        System.Action beforeChange, System.Action afterChange)
+        Action<JourneyEvent, string, System.Action, System.Action, string?> recordPropertyStep,
+        System.Action afterChange)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(canEdit);
-        ArgumentNullException.ThrowIfNull(beforeChange);
+        ArgumentNullException.ThrowIfNull(recordPropertyStep);
         ArgumentNullException.ThrowIfNull(afterChange);
         Model = model;
         _project = project;
         _canEdit = canEdit;
-        _beforeChange = beforeChange;
+        _recordPropertyStep = recordPropertyStep;
         _afterChange = afterChange;
         _countText = model.Count.ToString(CultureInfo.InvariantCulture);
     }
@@ -138,9 +139,16 @@ public sealed partial class JourneyEventViewModel : ObservableObject
         [CallerMemberName] string? propertyName = null)
     {
         if (!CanEdit || EqualityComparer<T>.Default.Equals(oldValue, newValue)) return false;
-        _beforeChange();
+        var name = propertyName ?? nameof(JourneyEvent);
+        var coalesceKey = name == nameof(InPort) ? $"JourneyEvent:{Model.Id}:{name}" : null;
         SetProperty(oldValue, newValue, Model, setter, propertyName);
         OnPropertyChanged(nameof(AutomationName));
+        _recordPropertyStep(
+            Model,
+            name,
+            () => setter(Model, oldValue),
+            () => setter(Model, newValue),
+            coalesceKey);
         _afterChange();
         return true;
     }

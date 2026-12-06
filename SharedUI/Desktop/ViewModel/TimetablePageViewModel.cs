@@ -8,6 +8,7 @@ using System.ComponentModel;
 using Backend.Interface;
 
 using Common.Events;
+using Common.Extension;
 using Contracts.Runtime;
 
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -61,8 +62,47 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
         _solutionSession.PropertyChanged += OnMainWindowPropertyChanged;
+        _solutionSession.History.StepApplied += OnHistoryStepApplied;
         _runtimeSubscription = _eventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
         _stationReachedSubscription = _eventBus.Subscribe<JourneyStationReachedEvent>(OnJourneyStationReached);
+    }
+
+    /// <summary>Gets or sets the project's minimum turnaround time in minutes (persisted policy).</summary>
+    public double MinimumTurnaroundMinutes
+    {
+        get => CurrentProject?.TimetablePolicy.MinimumTurnaround.TotalMinutes ?? 5;
+        set
+        {
+            if (CurrentProject is null || !double.IsFinite(value)) return;
+            SetMinimumTurnaround(TimeSpan.FromMinutes(Math.Max(0, value)));
+        }
+    }
+
+    /// <summary>Updates the project's minimum turnaround policy as one shared history step.</summary>
+    public void SetMinimumTurnaround(TimeSpan minimumTurnaround)
+    {
+        var project = CurrentProject;
+        if (project is null) return;
+        var normalized = minimumTurnaround < TimeSpan.Zero ? TimeSpan.Zero : minimumTurnaround;
+        var previous = project.TimetablePolicy.MinimumTurnaround;
+        if (previous == normalized) return;
+
+        project.TimetablePolicy.MinimumTurnaround = normalized;
+        OnPropertyChanged(nameof(MinimumTurnaroundMinutes));
+        if (_solutionSession.History.IsApplyingHistory) return;
+
+        _solutionSession.History.Record(
+            "Update timetable turnaround policy",
+            undo: () => ApplyMinimumTurnaround(project, previous),
+            redo: () => ApplyMinimumTurnaround(project, normalized),
+            canApply: () => _solutionSession.Solution.Projects.Contains(project),
+            coalesceKey: $"TimetablePolicy:{project.Id}:MinimumTurnaround",
+            owner: project);
+        if (!_solutionSession.IsAutoSaveSuppressed)
+        {
+            _solutionSession.NotifyProjectEdited(project);
+            _solutionSession.SaveSolutionInternalAsync().Observe(ex => LogPolicyAutoSaveFailed(_logger, ex));
+        }
     }
 
     public ObservableCollection<TimetableServiceRowViewModel> Services { get; } = [];
@@ -181,7 +221,13 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
         _allRows = project.TimetableServices
             .OrderBy(service => service.ServiceDate)
             .ThenBy(service => service.ServiceNumber, StringComparer.OrdinalIgnoreCase)
-            .Select(definition => new TimetableServiceRowViewModel(definition, stateByService.GetValueOrDefault(definition.Id), _timing, _latestSnapshot, project))
+            .Select(definition => new TimetableServiceRowViewModel(
+                definition,
+                stateByService.GetValueOrDefault(definition.Id),
+                _timing,
+                _latestSnapshot,
+                project,
+                (service, prop, undo, redo, key) => RecordServicePropertyEdit(project, service, prop, undo, redo, key)))
             .ToList();
         ApplyFilter();
 
@@ -243,7 +289,31 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
                 }
             ]
         };
-        project.TimetableServices.Add(definition);
+        var index = project.TimetableServices.Count;
+
+        void InsertService()
+        {
+            if (!project.TimetableServices.Contains(definition))
+            {
+                project.TimetableServices.Insert(Math.Min(index, project.TimetableServices.Count), definition);
+            }
+        }
+
+        void DeleteService() => project.TimetableServices.Remove(definition);
+
+        using (var scope = _solutionSession.History.BeginScope($"Add timetable service {definition.ServiceNumber}"))
+        {
+            _solutionSession.History.Record(
+                $"Add timetable service {definition.ServiceNumber}",
+                DeleteService,
+                InsertService,
+                canApply: () => _solutionSession.Solution.Projects.Contains(project),
+                owner: project);
+            InsertService();
+            scope.Complete();
+        }
+
+        _solutionSession.NotifyProjectEdited(project);
         await _solutionSession.SaveSolutionInternalAsync();
         ResetFilters();
         await RefreshAsync();
@@ -256,7 +326,33 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
     {
         var project = CurrentProject;
         if (project is null || SelectedService is null) return;
-        project.TimetableServices.Remove(SelectedService.Model);
+        var definition = SelectedService.Model;
+        var index = project.TimetableServices.IndexOf(definition);
+        if (index < 0) return;
+
+        void InsertService()
+        {
+            if (!project.TimetableServices.Contains(definition))
+            {
+                project.TimetableServices.Insert(Math.Min(index, project.TimetableServices.Count), definition);
+            }
+        }
+
+        void DeleteService() => project.TimetableServices.Remove(definition);
+
+        using (var scope = _solutionSession.History.BeginScope($"Delete timetable service {definition.ServiceNumber}"))
+        {
+            _solutionSession.History.Record(
+                $"Delete timetable service {definition.ServiceNumber}",
+                InsertService,
+                DeleteService,
+                canApply: () => _solutionSession.Solution.Projects.Contains(project),
+                owner: project);
+            DeleteService();
+            scope.Complete();
+        }
+
+        _solutionSession.NotifyProjectEdited(project);
         await _solutionSession.SaveSolutionInternalAsync();
         await RefreshAsync();
         StatusText = "Service deleted";
@@ -350,11 +446,41 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
 
     private async Task ShiftSelectedCallAsync(int minutes)
     {
-        if (SelectedCall is null) return;
-        SelectedCall.Model.ScheduledArrival = SelectedCall.Model.ScheduledArrival.AddMinutes(minutes);
-        SelectedCall.Model.ScheduledDeparture = SelectedCall.Model.ScheduledDeparture.AddMinutes(minutes);
+        var project = CurrentProject;
+        if (project is null || SelectedService is null || SelectedCall is null) return;
+        var service = SelectedService.Model;
+        var call = SelectedCall.Model;
+        var oldArrival = call.ScheduledArrival;
+        var oldDeparture = call.ScheduledDeparture;
+        var newArrival = oldArrival.AddMinutes(minutes);
+        var newDeparture = oldDeparture.AddMinutes(minutes);
+
+        using (var scope = _solutionSession.History.BeginScope($"Shift call of {service.ServiceNumber} by {minutes} min"))
+        {
+            _solutionSession.History.Record(
+                $"Shift call of {service.ServiceNumber} by {minutes} min",
+                undo: () =>
+                {
+                    call.ScheduledArrival = oldArrival;
+                    call.ScheduledDeparture = oldDeparture;
+                },
+                redo: () =>
+                {
+                    call.ScheduledArrival = newArrival;
+                    call.ScheduledDeparture = newDeparture;
+                },
+                canApply: () => _solutionSession.Solution.Projects.Contains(project)
+                    && project.TimetableServices.Contains(service)
+                    && service.Calls.Contains(call),
+                owner: project);
+            call.ScheduledArrival = newArrival;
+            call.ScheduledDeparture = newDeparture;
+            scope.Complete();
+        }
+
+        _solutionSession.NotifyProjectEdited(project);
         await _solutionSession.SaveSolutionInternalAsync();
-        await RefreshAndReselectAsync(SelectedService!.Id, SelectedCall.Id);
+        await RefreshAndReselectAsync(SelectedService.Id, SelectedCall.Id);
         StatusText = $"Scheduled call shifted by {minutes} minutes";
     }
 
@@ -423,8 +549,65 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
         if (_disposed) return;
         _disposed = true;
         _solutionSession.PropertyChanged -= OnMainWindowPropertyChanged;
+        _solutionSession.History.StepApplied -= OnHistoryStepApplied;
         _eventBus.Unsubscribe(_runtimeSubscription);
         _eventBus.Unsubscribe(_stationReachedSubscription);
+    }
+
+    private void ApplyMinimumTurnaround(Project project, TimeSpan value)
+    {
+        project.TimetablePolicy.MinimumTurnaround = value;
+        if (ReferenceEquals(CurrentProject, project))
+        {
+            OnPropertyChanged(nameof(MinimumTurnaroundMinutes));
+        }
+    }
+
+    private void RecordServicePropertyEdit(Project project, TimetableService service, string propertyName,
+        Action undo, Action redo, string coalesceKey)
+    {
+        if (_solutionSession.History.IsApplyingHistory)
+        {
+            return;
+        }
+
+        _solutionSession.History.Record(
+            $"Edit timetable service {propertyName}",
+            undo,
+            redo,
+            canApply: () => _solutionSession.Solution.Projects.Contains(project) && project.TimetableServices.Contains(service),
+            coalesceKey: coalesceKey,
+            owner: project);
+        if (!_solutionSession.IsAutoSaveSuppressed)
+        {
+            _solutionSession.NotifyProjectEdited(project);
+            _solutionSession.SaveSolutionInternalAsync().Observe(ex => LogServiceAutoSaveFailed(_logger, ex));
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Auto-save timetable policy failed")]
+    private static partial void LogPolicyAutoSaveFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Auto-save timetable service failed")]
+    private static partial void LogServiceAutoSaveFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to refresh timetable after history replay")]
+    private static partial void LogHistoryRefreshFailed(ILogger logger, Exception exception);
+
+    private void OnHistoryStepApplied(object? sender, HistoryAppliedEventArgs e)
+    {
+        _ = sender;
+        if (_disposed) return;
+        var project = CurrentProject;
+        if (project is null || e.Owners.Count == 0 || e.Owners.Contains(project))
+        {
+            OnPropertyChanged(nameof(MinimumTurnaroundMinutes));
+            if (project is not null)
+            {
+                RefreshAndReselectAsync(SelectedService?.Id, SelectedCall?.Id)
+                    .Observe(ex => LogHistoryRefreshFailed(_logger, ex));
+            }
+        }
     }
 
     private Project? CurrentProject => _solutionSession.SelectedProject?.Model;
@@ -566,6 +749,7 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
         _ = sender;
         if (e.PropertyName != nameof(ISolutionSession.SelectedProject)) return;
         OnPropertyChanged(nameof(HasProject));
+        OnPropertyChanged(nameof(MinimumTurnaroundMinutes));
         AddServiceCommand.NotifyCanExecuteChanged();
         StatusText = "Ready";
         try
@@ -582,10 +766,21 @@ public sealed partial class TimetablePageViewModel : ObservableObject, IDisposab
 /// <summary>Adapts one timetable service and its operating overlay for dispatch-board binding.</summary>
 public sealed partial class TimetableServiceRowViewModel : ObservableObject
 {
-    public TimetableServiceRowViewModel(TimetableService model, TimetableServiceState? state, ITimetableTimingService timing, MobaRuntimeSnapshot snapshot, Project project)
+    private readonly Action<TimetableService, string, Action, Action, string>? _recordPropertyEdit;
+    private string _committedServiceNumber;
+    private string _committedName;
+
+    public TimetableServiceRowViewModel(
+        TimetableService model,
+        TimetableServiceState? state,
+        ITimetableTimingService timing,
+        MobaRuntimeSnapshot snapshot,
+        Project project,
+        Action<TimetableService, string, Action, Action, string>? recordPropertyEdit = null)
     {
         Model = model;
         State = state;
+        _recordPropertyEdit = recordPropertyEdit;
         var delays = model.Calls.Select(call => timing.CalculateDelay(call, state?.Calls.FirstOrDefault(candidate => candidate.CallId == call.Id))).ToArray();
         Delay = delays.Length == 0 ? TimeSpan.Zero : delays.Max();
         var journeyId = state?.AssignedJourneyId ?? model.JourneyId;
@@ -598,6 +793,8 @@ public sealed partial class TimetableServiceRowViewModel : ObservableObject
         _progressText = FormatProgress(snapshot, journeyId);
         _serviceNumber = model.ServiceNumber;
         _name = model.Name;
+        _committedServiceNumber = model.ServiceNumber;
+        _committedName = model.Name;
     }
 
     public TimetableService Model { get; }
@@ -654,9 +851,37 @@ public sealed partial class TimetableServiceRowViewModel : ObservableObject
             ? journeyState.CurrentStationName
             : "No live progress";
 
-    partial void OnServiceNumberChanged(string value) => Model.ServiceNumber = value;
+    partial void OnServiceNumberChanged(string value)
+    {
+        var previous = _committedServiceNumber;
+        _committedServiceNumber = value;
+        Model.ServiceNumber = value;
+        if (!string.Equals(previous, value, StringComparison.Ordinal))
+        {
+            _recordPropertyEdit?.Invoke(
+                Model,
+                nameof(ServiceNumber),
+                () => Model.ServiceNumber = previous,
+                () => Model.ServiceNumber = value,
+                $"TimetableService:{Model.Id}:{nameof(ServiceNumber)}");
+        }
+    }
 
-    partial void OnNameChanged(string value) => Model.Name = value;
+    partial void OnNameChanged(string value)
+    {
+        var previous = _committedName;
+        _committedName = value;
+        Model.Name = value;
+        if (!string.Equals(previous, value, StringComparison.Ordinal))
+        {
+            _recordPropertyEdit?.Invoke(
+                Model,
+                nameof(Name),
+                () => Model.Name = previous,
+                () => Model.Name = value,
+                $"TimetableService:{Model.Id}:{nameof(Name)}");
+        }
+    }
 }
 
 /// <summary>Formats a timetable finding with navigation-ready service references.</summary>
