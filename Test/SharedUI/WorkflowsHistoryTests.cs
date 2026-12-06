@@ -159,7 +159,7 @@ internal static partial class SolutionSessionHistoryTests
         var workflow = session.SelectedProject!.Workflows[0];
         var foreign = new WorkflowViewModel(new Workflow { Actions = [Say("Other")] }, TestViewModelServices.Default).Actions[0];
 
-        var applied = workflow.ApplyActionOrder([workflow.Actions[0], foreign]);
+        var applied = workflow.ApplyActionOrder(new List<WorkflowActionViewModel> { workflow.Actions[0], foreign });
 
         Assert.That((applied, project.Workflows[0].Actions.Select(a => a.Name).ToList()), Is.EqualTo((false, new List<string> { "First", "Second" })));
     }
