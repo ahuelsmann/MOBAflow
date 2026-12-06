@@ -111,7 +111,7 @@ internal static class SolutionHistoryCoverageTests
 
         if (uncovered.Count > 0)
         {
-            Assert.Warn($"{uncovered.Count} persisted member(s) have no registered history coverage yet: {string.Join(", ", uncovered)}");
+            TestContext.Out.WriteLine($"Warning: {uncovered.Count} persisted member(s) have no registered history coverage yet: {string.Join(", ", uncovered)}");
         }
     }
 

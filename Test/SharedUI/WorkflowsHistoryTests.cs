@@ -21,7 +21,9 @@ internal static partial class SolutionSessionHistoryTests
 
     private static WorkflowAction Say(string name) => new()
     {
-        Name = name, Type = ActionType.Announcement, Announcement = new AnnouncementActionPayload { Message = name },
+        Name = name,
+        Type = ActionType.Announcement,
+        Announcement = new AnnouncementActionPayload { Message = name },
     };
 
     private static WorkflowLibraryViewModel WorkflowLibrary(ISolutionSession session) =>
@@ -193,7 +195,9 @@ internal static partial class SolutionSessionHistoryTests
     {
         var action = new WorkflowAction
         {
-            Name = "Drive", Type = ActionType.Command, Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
+            Name = "Drive",
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
         };
         var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
         var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
@@ -296,7 +300,9 @@ internal static partial class SolutionSessionHistoryTests
     {
         var action = new WorkflowAction
         {
-            Name = "Drive", Type = ActionType.Command, Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
+            Name = "Drive",
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
         };
         var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
         var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
