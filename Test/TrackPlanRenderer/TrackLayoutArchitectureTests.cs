@@ -8,6 +8,7 @@ using global::Moba.Domain;
 using global::Moba.SharedUI.Interface;
 using global::Moba.SharedUI.Desktop.Service;
 using global::Moba.SharedUI.Desktop.ViewModel;
+using global::Moba.SharedUI.Service;
 using global::Moba.TrackLibrary.PikoA;
 using global::Moba.TrackPlan.Editor;
 using global::Moba.Test.Helpers;
@@ -46,21 +47,6 @@ internal sealed partial class TrackLayoutArchitectureTests
     }
 
     [Test]
-    public void UndoRedoService_KeepsHistoryOutOfUi()
-    {
-        var history = new UndoRedoService<string>();
-        history.Record("before");
-
-        bool undone = history.TryUndo("after", out var previous);
-        bool redone = history.TryRedo(previous, out var next);
-
-        Assert.That(undone, Is.True);
-        Assert.That(previous, Is.EqualTo("before"));
-        Assert.That(redone, Is.True);
-        Assert.That(next, Is.EqualTo("after"));
-    }
-
-    [Test]
     public void TrackPlanViewModel_MutatesSelectedPlanThroughCommands()
     {
         var plan = new EditableTrackPlan();
@@ -71,8 +57,8 @@ internal sealed partial class TrackLayoutArchitectureTests
             new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA),
             TrackPlanTestGeometry.PikoA,
             new SelectionService(),
-            new UndoRedoService<TrackPlanEditorDocument>());
-        var viewModel = new TrackPlanViewModel(
+            new SolutionHistoryService());
+        using var viewModel = new TrackPlanViewModel(
             editorService,
             Mock.Of<IDialogService>(),
             TestLayouts.Create(new UiSettings()));
@@ -422,14 +408,17 @@ internal sealed partial class TrackLayoutArchitectureTests
     }
 
     [Test]
-    public void EditorSelectionAndHistory_AreOwnedByEditorAssembly()
+    public void EditorSelection_IsOwnedByEditorAssembly_AndUndoRedoServiceIsRetired()
     {
         var editorAssembly = typeof(EditableTrackPlan).Assembly;
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(typeof(SelectionService).Assembly, Is.EqualTo(editorAssembly));
-            Assert.That(typeof(UndoRedoService<>).Assembly, Is.EqualTo(editorAssembly));
+            Assert.That(
+                editorAssembly.GetTypes().Any(type => type.Name.StartsWith("UndoRedoService", StringComparison.Ordinal)),
+                Is.False,
+                "TrackPlan.Editor/UndoRedoService<T> must be retired in favor of ISolutionHistoryService.");
         }
     }
 

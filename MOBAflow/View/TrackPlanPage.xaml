@@ -18,6 +18,10 @@
             Invoked="OnRedoAccelerator"
             Modifiers="Control" />
         <KeyboardAccelerator
+            Key="Z"
+            Invoked="OnRedoAccelerator"
+            Modifiers="Control,Shift" />
+        <KeyboardAccelerator
             Key="Add"
             Invoked="OnZoomInAccelerator"
             Modifiers="Control" />
@@ -49,14 +53,22 @@
             OverflowButtonVisibility="Auto">
             <AppBarButton
                 x:Name="UndoButton"
+                AutomationProperties.HelpText="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}"
+                AutomationProperties.Name="Undo"
                 Command="{x:Bind ViewModel.UndoCommand}"
                 Icon="Undo"
-                Label="Undo" />
+                KeyboardAcceleratorTextOverride="Ctrl+Z"
+                Label="Undo"
+                ToolTipService.ToolTip="{x:Bind ViewModel.UndoTooltip, Mode=OneWay}" />
             <AppBarButton
                 x:Name="RedoButton"
+                AutomationProperties.HelpText="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}"
+                AutomationProperties.Name="Redo"
                 Command="{x:Bind ViewModel.RedoCommand}"
                 Icon="Redo"
-                Label="Redo" />
+                KeyboardAcceleratorTextOverride="Ctrl+Y"
+                Label="Redo"
+                ToolTipService.ToolTip="{x:Bind ViewModel.RedoTooltip, Mode=OneWay}" />
             <AppBarElementContainer VerticalAlignment="Center">
                 <DropDownButton
                     x:Name="ExportDropDownButton"
@@ -624,6 +636,7 @@
                 <TextBlock
                     x:Name="StatusText"
                     Grid.Column="0"
+                    AutomationProperties.LiveSetting="Polite"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
                 <TextBlock

@@ -4,6 +4,8 @@ namespace Moba.SharedUI.Desktop.Service;
 
 using Domain;
 
+using Interface;
+
 using System.Text.Json;
 
 using TrackLibrary.Base;
@@ -19,8 +21,16 @@ public sealed class TrackPlanEditorService : IDisposable
     private readonly TrackPlanInteractionService _interactionService;
     private readonly SegmentPlacementGeometry _geometry;
     private readonly SelectionService _selectionService;
-    private readonly UndoRedoService<TrackPlanEditorDocument> _undoRedoService;
+    private readonly ISolutionHistoryService _historyService;
+    private readonly ISolutionSession? _solutionSession;
     private TrackPlanEditorDocument? _pendingGestureSnapshot;
+    private bool _pendingGestureHadDomainTrackPlan;
+    private bool _pendingGestureWasDirty;
+    private readonly HashSet<Guid> _pendingGestureMovedIds = [];
+    private long _pendingGestureStartVersion;
+    private WeakReference<Project>? _syncedProjectRef;
+    private string? _syncedDomainJson;
+    private string? _pendingGestureDescription;
     private bool _isApplyingDocument;
     private bool _disposed;
 
@@ -29,25 +39,34 @@ public sealed class TrackPlanEditorService : IDisposable
         TrackPlanInteractionService interactionService,
         SegmentPlacementGeometry geometry,
         SelectionService selectionService,
-        UndoRedoService<TrackPlanEditorDocument> undoRedoService)
+        ISolutionHistoryService historyService,
+        ISolutionSession? solutionSession = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(interactionService);
         ArgumentNullException.ThrowIfNull(geometry);
         ArgumentNullException.ThrowIfNull(selectionService);
-        ArgumentNullException.ThrowIfNull(undoRedoService);
+        ArgumentNullException.ThrowIfNull(historyService);
 
         _plan = plan;
         _interactionService = interactionService;
         _geometry = geometry;
         _selectionService = selectionService;
-        _undoRedoService = undoRedoService;
+        _historyService = historyService;
+        _solutionSession = solutionSession;
         _plan.PlanChanged += OnPlanChanged;
         _selectionService.SelectionChanged += OnSelectionChanged;
+        _historyService.HistoryChanged += OnHistoryChanged;
     }
 
     /// <summary>Raised when selection, history, dirty state, or editor content changes.</summary>
     public event EventHandler? StateChanged;
+
+    /// <summary>Raised when an active drag or rotation gesture completes with a document change.</summary>
+    public event EventHandler? GestureCompleted;
+
+    /// <summary>Gets whether a drag or rotation gesture is currently in progress.</summary>
+    public bool IsGestureActive => _pendingGestureSnapshot is not null;
 
     /// <summary>Catalogue that supplies track codes, names and geometry.</summary>
     public ITrackCatalog Catalog => _geometry.Catalog;
@@ -66,9 +85,13 @@ public sealed class TrackPlanEditorService : IDisposable
 
     public long ChangeVersion { get; private set; }
 
-    public bool CanUndo => _undoRedoService.CanUndo;
+    public long CommittedVersion { get; private set; }
 
-    public bool CanRedo => _undoRedoService.CanRedo;
+    public ISolutionHistoryService History => _historyService;
+
+    public bool CanUndo => _historyService.CanUndo;
+
+    public bool CanRedo => _historyService.CanRedo;
 
     public bool CanDeleteSelectedTrack => SelectedTrack != null;
 
@@ -118,13 +141,30 @@ public sealed class TrackPlanEditorService : IDisposable
     /// <summary>Captures one history boundary before a multi-event pointer gesture.</summary>
     public void BeginGesture()
     {
-        _pendingGestureSnapshot ??= CaptureDocument();
+        if (!HasActiveEditablePlan() || _pendingGestureSnapshot is not null)
+        {
+            return;
+        }
+
+        _pendingGestureSnapshot = CaptureDocument();
+        _pendingGestureHadDomainTrackPlan = _solutionSession?.SelectedProject?.Model.TrackPlan is not null;
+        _pendingGestureWasDirty = IsDirty;
+        _pendingGestureMovedIds.Clear();
+        _pendingGestureStartVersion = CommittedVersion;
+        _pendingGestureDescription = null;
     }
 
     /// <summary>Moves a connected group during a pointer gesture.</summary>
     public void MoveGroup(IReadOnlySet<Guid> movingGroup, double deltaX, double deltaY)
     {
         ArgumentNullException.ThrowIfNull(movingGroup);
+        if (!HasActiveEditablePlan() || _pendingGestureSnapshot is null)
+        {
+            return;
+        }
+
+        _pendingGestureMovedIds.UnionWith(movingGroup);
+        _pendingGestureDescription ??= FormatMoveDescription(SelectedTrackId, movingGroup);
         _interactionService.MoveGroup(movingGroup, deltaX, deltaY);
     }
 
@@ -132,36 +172,95 @@ public sealed class TrackPlanEditorService : IDisposable
     public void CompleteMove(Guid movedSegmentId, IReadOnlySet<Guid> movingGroup, bool snapEnabled)
     {
         ArgumentNullException.ThrowIfNull(movingGroup);
-        var placed = _plan.Segments.FirstOrDefault(segment => segment.Segment.No == movedSegmentId);
-        if (placed != null && snapEnabled)
+        if (!HasActiveEditablePlan() || _pendingGestureSnapshot is null)
         {
-            var snap = _interactionService.FindBestSnap(placed, movedSegmentId, movingGroup);
-            if (snap != null)
-            {
-                _interactionService.MoveWithSnap(movedSegmentId, placed, snap, movingGroup);
-            }
+            _pendingGestureSnapshot = null;
+            _pendingGestureHadDomainTrackPlan = false;
+            _pendingGestureWasDirty = false;
+            _pendingGestureMovedIds.Clear();
+            _pendingGestureStartVersion = 0;
+            _pendingGestureDescription = null;
+            return;
         }
 
-        _plan.HealImplicitConnections(_geometry);
-        CompleteGesture();
+        if (!TryReconcileZeroNetGesture(_pendingGestureSnapshot))
+        {
+            var placed = _plan.Segments.FirstOrDefault(segment => segment.Segment.No == movedSegmentId);
+            if (placed != null && snapEnabled)
+            {
+                var snap = _interactionService.FindBestSnap(placed, movedSegmentId, movingGroup);
+                if (snap != null)
+                {
+                    _interactionService.MoveWithSnap(movedSegmentId, placed, snap, movingGroup);
+                }
+            }
+
+            var movedIds = _pendingGestureMovedIds.Count > 0
+                ? (IReadOnlySet<Guid>)_pendingGestureMovedIds
+                : movingGroup;
+            HealImplicitConnectionsForSegments(movedIds);
+        }
+
+        _pendingGestureMovedIds.Clear();
+        CompleteGesture(FormatMoveDescription(movedSegmentId, movingGroup));
     }
 
     /// <summary>Records the final state of the active pointer gesture when it changed the document.</summary>
-    public void CompleteGesture()
+    public void CompleteGesture() => CompleteGesture(null);
+
+    private void CompleteGesture(string? description)
     {
         if (_pendingGestureSnapshot == null)
         {
             return;
         }
 
-        RecordSnapshotIfChanged(_pendingGestureSnapshot);
-        _pendingGestureSnapshot = null;
+        var before = _pendingGestureSnapshot;
+        var hadDomainTrackPlan = _pendingGestureHadDomainTrackPlan;
+        var resolvedDescription = description ?? _pendingGestureDescription ?? "Edit track plan";
+        var documentUnchangedBeforeHeal = TryReconcileZeroNetGesture(before);
+        try
+        {
+            if (_pendingGestureMovedIds.Count > 0 && !documentUnchangedBeforeHeal)
+            {
+                HealImplicitConnectionsForSegments(_pendingGestureMovedIds);
+            }
+        }
+        finally
+        {
+            _pendingGestureSnapshot = null;
+            _pendingGestureHadDomainTrackPlan = false;
+            _pendingGestureMovedIds.Clear();
+            _pendingGestureStartVersion = 0;
+            _pendingGestureDescription = null;
+        }
+
+        var wasDirty = _pendingGestureWasDirty;
+        _pendingGestureWasDirty = false;
+
+        var outcome = RecordSnapshotIfChanged(before, hadDomainTrackPlan, resolvedDescription);
+        if (outcome == SnapshotRecordOutcome.Recorded)
+        {
+            CommittedVersion++;
+            GestureCompleted?.Invoke(this, EventArgs.Empty);
+        }
+        else if (outcome == SnapshotRecordOutcome.Unchanged && !wasDirty && IsDirty)
+        {
+            IsDirty = false;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void PlaceSegment(PlacedSegment placed, bool snapEnabled)
     {
         ArgumentNullException.ThrowIfNull(placed);
-        var before = CaptureDocument();
+        if (!HasActiveEditablePlan())
+        {
+            return;
+        }
+
+        CompleteGesture();
+        var (before, hadDomainTrackPlan) = CaptureBeforeState();
         var snap = snapEnabled ? _interactionService.FindBestSnap(placed) : null;
         if (snap == null)
         {
@@ -172,61 +271,87 @@ public sealed class TrackPlanEditorService : IDisposable
             _interactionService.AddWithSnap(snap);
         }
 
-        _plan.HealImplicitConnections(_geometry);
-        RecordSnapshotIfChanged(before);
+        HealImplicitConnectionsForSegments(new HashSet<Guid> { placed.Segment.No });
+        RecordSnapshotIfChanged(before, hadDomainTrackPlan, $"Place track {_geometry.Catalog.GetCode(placed.Segment)}");
     }
 
     public void DeleteSelectedTrack()
     {
+        if (!HasActiveEditablePlan() || SelectedTrackId is null)
+        {
+            return;
+        }
+
+        CompleteGesture();
         if (SelectedTrackId is not Guid trackId)
         {
             return;
         }
 
-        var before = CaptureDocument();
+        var selectedCode = SelectedTrack is { } selected ? _geometry.Catalog.GetCode(selected.Segment) : null;
+        var (before, hadDomainTrackPlan) = CaptureBeforeState();
         _plan.RemoveSegment(trackId);
         _selectionService.Select(null);
-        RecordSnapshotIfChanged(before);
+        RecordSnapshotIfChanged(before, hadDomainTrackPlan, selectedCode is null ? "Delete track" : $"Delete track {selectedCode}");
     }
 
     public void DisconnectSelectedTrack()
     {
+        if (!HasActiveEditablePlan() || SelectedTrackId is null || !CanDisconnectSelectedTrack)
+        {
+            return;
+        }
+
+        CompleteGesture();
         if (SelectedTrackId is not Guid trackId || !CanDisconnectSelectedTrack)
         {
             return;
         }
 
-        var before = CaptureDocument();
+        var selectedCode = SelectedTrack is { } selected ? _geometry.Catalog.GetCode(selected.Segment) : null;
+        var (before, hadDomainTrackPlan) = CaptureBeforeState();
         _plan.DisconnectSegmentFromGroup(trackId);
-        RecordSnapshotIfChanged(before);
+        RecordSnapshotIfChanged(before, hadDomainTrackPlan, selectedCode is null ? "Disconnect track" : $"Disconnect track {selectedCode}");
     }
 
     public void RotateSelectedTrack(double deltaDegrees)
     {
+        if (!HasActiveEditablePlan())
+        {
+            return;
+        }
+
+        CompleteGesture();
         var selected = SelectedTrack;
         if (selected == null || !CanRotateSelectedTrack)
         {
             return;
         }
 
-        var before = CaptureDocument();
+        var (before, hadDomainTrackPlan) = CaptureBeforeState();
         _plan.UpdateSegmentPosition(
             selected.Segment.No,
             selected.X,
             selected.Y,
             NormalizeAngle(selected.RotationDegrees + deltaDegrees));
-        RecordSnapshotIfChanged(before);
+        RecordSnapshotIfChanged(before, hadDomainTrackPlan, $"Rotate track {_geometry.Catalog.GetCode(selected.Segment)}");
     }
 
     /// <summary>Updates rotation during a pointer gesture; call <see cref="BeginGesture"/> first.</summary>
     public void SetSelectedTrackRotation(double rotationDegrees)
     {
+        if (!HasActiveEditablePlan() || _pendingGestureSnapshot is null)
+        {
+            return;
+        }
+
         var selected = SelectedTrack;
         if (selected == null || !CanRotateSelectedTrack)
         {
             return;
         }
 
+        _pendingGestureDescription = $"Rotate track {_geometry.Catalog.GetCode(selected.Segment)}";
         _plan.UpdateSegmentPosition(
             selected.Segment.No,
             selected.X,
@@ -236,40 +361,29 @@ public sealed class TrackPlanEditorService : IDisposable
 
     public void AssignSelectedTrackFeedback(int? inPort)
     {
+        if (!HasActiveEditablePlan())
+        {
+            return;
+        }
+
+        CompleteGesture();
         var selected = SelectedTrack;
         if (selected == null || selected.InPort == inPort)
         {
             return;
         }
 
-        var before = CaptureDocument();
+        var (before, hadDomainTrackPlan) = CaptureBeforeState();
         _plan.UpdateSegmentInPort(selected.Segment.No, inPort);
-        RecordSnapshotIfChanged(before);
+        var description = inPort.HasValue
+            ? $"Assign track feedback InPort {inPort.Value}"
+            : "Clear track feedback InPort";
+        RecordSnapshotIfChanged(before, hadDomainTrackPlan, description);
     }
 
-    public bool Undo()
-    {
-        var current = CaptureDocument();
-        if (!_undoRedoService.TryUndo(current, out var previous))
-        {
-            return false;
-        }
+    public bool Undo() => _historyService.Undo();
 
-        ApplyDocument(previous, clearHistory: false, markClean: false);
-        return true;
-    }
-
-    public bool Redo()
-    {
-        var current = CaptureDocument();
-        if (!_undoRedoService.TryRedo(current, out var next))
-        {
-            return false;
-        }
-
-        ApplyDocument(next, clearHistory: false, markClean: false);
-        return true;
-    }
+    public bool Redo() => _historyService.Redo();
 
     public TrackPlanEditorDocument CaptureDocument()
     {
@@ -285,16 +399,22 @@ public sealed class TrackPlanEditorService : IDisposable
         try
         {
             _pendingGestureSnapshot = null;
+            _pendingGestureHadDomainTrackPlan = false;
+            _pendingGestureWasDirty = false;
+            _pendingGestureMovedIds.Clear();
+            _pendingGestureStartVersion = 0;
+            _pendingGestureDescription = null;
             _selectionService.Select(null);
+            ChangeVersion++;
+            CommittedVersion++;
+            IsDirty = !markClean;
             _plan.LoadFromPlacements(placements, connections);
-            _plan.HealImplicitConnections(_geometry);
             if (clearHistory)
             {
-                _undoRedoService.Clear();
+                _syncedProjectRef = null;
+                _syncedDomainJson = null;
+                _historyService.Clear();
             }
-
-            ChangeVersion++;
-            IsDirty = !markClean;
         }
         finally
         {
@@ -362,11 +482,60 @@ public sealed class TrackPlanEditorService : IDisposable
         return new TrackPlanEditorValidationResult(messages);
     }
 
-    public void MarkClean() => MarkClean(ChangeVersion);
+    public void NotifyDomainPlanLoaded(Project? project)
+    {
+        var canonicalJson = project?.TrackPlan is { } document && TryCaptureCanonicalJson(document, out var json)
+            ? json
+            : null;
+        SetSyncedProject(project, canonicalJson);
+    }
+
+    public bool CanSnapshotCommittedProjectPlan(Project project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        return _syncedProjectRef is not null
+            && _syncedProjectRef.TryGetTarget(out var synced)
+            && ReferenceEquals(synced, project)
+            && MatchesExpectedTrackPlan(project.TrackPlan, _syncedDomainJson is null, _syncedDomainJson ?? string.Empty);
+    }
+
+    public bool TryPrepareProjectSync(Project project) => CanSnapshotCommittedProjectPlan(project);
+
+    public void NotifyDomainPlanSynced(Project project, TrackPlanDocument? document)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var canonicalJson = document is not null && TryCaptureCanonicalJson(document, out var json)
+            ? json
+            : null;
+        SetSyncedProject(project, canonicalJson);
+    }
+
+    private void SetSyncedProject(Project? project, string? canonicalJson)
+    {
+        _syncedProjectRef = project is null ? null : new WeakReference<Project>(project);
+        _syncedDomainJson = canonicalJson;
+    }
+
+    public void MarkClean() => MarkClean(CommittedVersion);
 
     public void MarkClean(long expectedVersion)
     {
-        if (!IsDirty || expectedVersion != ChangeVersion)
+        if (!IsDirty)
+        {
+            return;
+        }
+
+        if (IsGestureActive)
+        {
+            if (expectedVersion == _pendingGestureStartVersion)
+            {
+                _pendingGestureWasDirty = false;
+            }
+
+            return;
+        }
+
+        if (expectedVersion != CommittedVersion)
         {
             return;
         }
@@ -385,19 +554,144 @@ public sealed class TrackPlanEditorService : IDisposable
         _disposed = true;
         _plan.PlanChanged -= OnPlanChanged;
         _selectionService.SelectionChanged -= OnSelectionChanged;
+        _historyService.HistoryChanged -= OnHistoryChanged;
     }
 
-    private void RecordSnapshotIfChanged(TrackPlanEditorDocument before)
+    private string FormatMoveDescription(Guid? segmentId, IReadOnlySet<Guid> movingGroup)
     {
-        var beforeJson = JsonSerializer.Serialize(before, JsonOptions.Default);
-        var afterJson = JsonSerializer.Serialize(CaptureDocument(), JsonOptions.Default);
-        if (string.Equals(beforeJson, afterJson, StringComparison.Ordinal))
+        if (movingGroup.Count > 1)
         {
-            return;
+            return "Move track group";
         }
 
-        _undoRedoService.Record(before);
+        var targetId = segmentId ?? (movingGroup.Count == 1 ? movingGroup.First() : null);
+        var target = targetId is Guid id
+            ? _plan.Segments.FirstOrDefault(segment => segment.Segment.No == id)
+            : null;
+        return target is not null
+            ? $"Move track {_geometry.Catalog.GetCode(target.Segment)}"
+            : "Move track";
+    }
+
+    private bool HasActiveEditablePlan()
+    {
+        if (_solutionSession is null)
+        {
+            return true;
+        }
+
+        if (_solutionSession.SelectedProject?.Model is not { } project)
+        {
+            return false;
+        }
+
+        return !IsExternallyReplaced(project);
+    }
+
+    private bool IsExternallyReplaced(Project project) =>
+        _syncedProjectRef is not null
+        && _syncedProjectRef.TryGetTarget(out var synced)
+        && ReferenceEquals(synced, project)
+        && !MatchesExpectedTrackPlan(project.TrackPlan, _syncedDomainJson is null, _syncedDomainJson ?? string.Empty);
+
+    private (TrackPlanEditorDocument Document, bool HadDomainTrackPlan) CaptureBeforeState() =>
+        (CaptureDocument(), _solutionSession?.SelectedProject?.Model.TrackPlan is not null);
+
+    private enum SnapshotRecordOutcome
+    {
+        Recorded,
+        Unchanged,
+        Rejected
+    }
+
+    private SnapshotRecordOutcome RecordSnapshotIfChanged(TrackPlanEditorDocument before, bool hadDomainTrackPlan, string description)
+    {
+        if (_isApplyingDocument
+            || _historyService.IsApplyingHistory
+            || _solutionSession?.IsAutoSaveSuppressed == true
+            || (_solutionSession is not null && _solutionSession.SelectedProject is null))
+        {
+            return SnapshotRecordOutcome.Rejected;
+        }
+
+        var project = _solutionSession?.SelectedProject?.Model;
+        if (project is not null && IsExternallyReplaced(project))
+        {
+            return SnapshotRecordOutcome.Rejected;
+        }
+
+        var after = CaptureDocument();
+        var beforeJson = JsonSerializer.Serialize(before, JsonOptions.Default);
+        var afterJson = JsonSerializer.Serialize(after, JsonOptions.Default);
+        if (string.Equals(beforeJson, afterJson, StringComparison.Ordinal))
+        {
+            return SnapshotRecordOutcome.Unchanged;
+        }
+
+        if (project is not null)
+        {
+            project.TrackPlan = after.ToDomainDocument();
+            SetSyncedProject(project, afterJson);
+        }
+
+        var restoreNullOnUndo = !hadDomainTrackPlan && before.Segments.Count == 0 && before.Connections.Count == 0;
+        var expectRedoState = false;
+        Func<bool>? canApply = project is null
+            ? null
+            : () => _solutionSession!.Solution.Projects.Contains(project)
+                && (!expectRedoState
+                    ? MatchesExpectedTrackPlan(project.TrackPlan, expectNull: false, expectedJson: afterJson)
+                    : MatchesExpectedTrackPlan(project.TrackPlan, expectNull: restoreNullOnUndo, expectedJson: beforeJson));
+
+        void ApplyHistoryDocument(TrackPlanEditorDocument snapshot, bool restoreNullDomainDocument, bool nextExpectRedoState)
+        {
+            var expectedJson = ReferenceEquals(snapshot, before) ? beforeJson : afterJson;
+            expectRedoState = nextExpectRedoState;
+            if (project is not null && !ReferenceEquals(_solutionSession!.SelectedProject?.Model, project))
+            {
+                // Preserve the active project's canvas and sync marker when undoing/redoing an edit owned by another project.
+                project.TrackPlan = restoreNullDomainDocument ? null : snapshot.ToDomainDocument();
+                return;
+            }
+
+            if (project is not null)
+            {
+                project.TrackPlan = restoreNullDomainDocument ? null : snapshot.ToDomainDocument();
+                SetSyncedProject(project, restoreNullDomainDocument ? null : expectedJson);
+            }
+
+            ApplyDocument(snapshot, clearHistory: false, markClean: false);
+            if (project is not null)
+            {
+                project.TrackPlan = restoreNullDomainDocument ? null : CaptureDocument().ToDomainDocument();
+                SetSyncedProject(project, restoreNullDomainDocument ? null : expectedJson);
+            }
+        }
+
+        _historyService.Record(
+            description,
+            undo: () => ApplyHistoryDocument(before, restoreNullOnUndo, nextExpectRedoState: true),
+            redo: () => ApplyHistoryDocument(after, restoreNullDomainDocument: false, nextExpectRedoState: false),
+            canApply: canApply,
+            owner: project);
+
+        if (project is not null)
+        {
+            _solutionSession!.NotifyProjectEdited(project);
+        }
+
         StateChanged?.Invoke(this, EventArgs.Empty);
+        return SnapshotRecordOutcome.Recorded;
+    }
+
+    private void OnHistoryChanged(object? sender, EventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_disposed && !_isApplyingDocument)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void OnPlanChanged(object? sender, EventArgs e)
@@ -407,6 +701,11 @@ public sealed class TrackPlanEditorService : IDisposable
         if (!_isApplyingDocument)
         {
             ChangeVersion++;
+            if (!IsGestureActive)
+            {
+                CommittedVersion++;
+            }
+
             IsDirty = true;
         }
 
@@ -418,12 +717,140 @@ public sealed class TrackPlanEditorService : IDisposable
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    private bool MatchesExpectedTrackPlan(TrackPlanDocument? current, bool expectNull, string expectedJson)
+    {
+        if (expectNull)
+        {
+            return current is null;
+        }
+
+        return current is not null
+            && TryCaptureCanonicalJson(current, out var currentJson)
+            && string.Equals(currentJson, expectedJson, StringComparison.Ordinal);
+    }
+
+    private bool TryCaptureCanonicalJson(TrackPlanDocument current, out string canonicalJson)
+    {
+        try
+        {
+            var editorDoc = TrackPlanEditorDocument.FromDomainDocument(current);
+            var (placements, connections) = editorDoc.ToEditableTrackPlanData(_geometry.Catalog);
+            var canonical = TrackPlanEditorDocument.FromData(
+                _geometry.Catalog,
+                placements,
+                connections,
+                editorDoc.OffsetX,
+                editorDoc.OffsetY,
+                editorDoc.ZoomFactor);
+            canonicalJson = JsonSerializer.Serialize(canonical, JsonOptions.Default);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            canonicalJson = string.Empty;
+            return false;
+        }
+    }
+
     private void OnSelectionChanged(object? sender, EventArgs e)
     {
         _ = sender;
         _ = e;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    private bool TryReconcileZeroNetGesture(TrackPlanEditorDocument before)
+    {
+        var current = CaptureDocument();
+        if (DocumentsEqual(before, current))
+        {
+            return true;
+        }
+
+        if (!AreEquivalentWithinFloatingTolerance(before, current))
+        {
+            return false;
+        }
+
+        var (placements, connections) = before.ToEditableTrackPlanData(_geometry.Catalog);
+        _isApplyingDocument = true;
+        try
+        {
+            _plan.LoadFromPlacements(placements, connections);
+        }
+        finally
+        {
+            _isApplyingDocument = false;
+        }
+
+        return true;
+    }
+
+    private static bool AreEquivalentWithinFloatingTolerance(TrackPlanEditorDocument before, TrackPlanEditorDocument current)
+    {
+        const double tolerance = 1e-6;
+        if (before.Version != current.Version
+            || !string.Equals(before.LibraryId, current.LibraryId, StringComparison.Ordinal)
+            || before.OffsetX != current.OffsetX
+            || before.OffsetY != current.OffsetY
+            || before.ZoomFactor != current.ZoomFactor
+            || before.Segments.Count != current.Segments.Count
+            || before.Connections.Count != current.Connections.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < before.Connections.Count; i++)
+        {
+            if (!EqualityComparer<PortConnection>.Default.Equals(before.Connections[i], current.Connections[i]))
+            {
+                return false;
+            }
+        }
+
+        for (var i = 0; i < before.Segments.Count; i++)
+        {
+            var left = before.Segments[i];
+            var right = current.Segments[i];
+            if (left.Id != right.Id
+                || !string.Equals(left.Code, right.Code, StringComparison.Ordinal)
+                || !string.Equals(left.LibraryId, right.LibraryId, StringComparison.Ordinal)
+                || left.InPort != right.InPort
+                || Math.Abs(left.X - right.X) > tolerance
+                || Math.Abs(left.Y - right.Y) > tolerance
+                || Math.Abs(left.RotationDegrees - right.RotationDegrees) > tolerance)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void HealImplicitConnectionsForSegments(IReadOnlySet<Guid> movedIds)
+    {
+        var implicitConnections = TrackPlanValidationHelper.FindImplicitConnections(
+            _geometry,
+            _plan.Segments,
+            _plan.Connections);
+        foreach (var connection in implicitConnections)
+        {
+            if (movedIds.Contains(connection.SourceSegment) != movedIds.Contains(connection.TargetSegment))
+            {
+                _plan.AddConnection(
+                    connection.SourceSegment,
+                    connection.SourcePort,
+                    connection.TargetSegment,
+                    connection.TargetPort);
+            }
+        }
+    }
+
+    private static bool DocumentsEqual(TrackPlanEditorDocument left, TrackPlanEditorDocument right) =>
+        string.Equals(
+            JsonSerializer.Serialize(left, JsonOptions.Default),
+            JsonSerializer.Serialize(right, JsonOptions.Default),
+            StringComparison.Ordinal);
 
     private static void IncrementPortUsage(
         Dictionary<(Guid SegmentId, string PortName), int> usage,

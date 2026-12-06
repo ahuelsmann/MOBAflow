@@ -314,7 +314,7 @@ public sealed partial class TrackPlanPage
     {
         _ = sender;
         // Don't eat Delete/Backspace while the user is editing a text field.
-        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+        if (IsFocusedInTextInput())
             return;
 
         if (!ViewModel.CanDeleteSelectedTrack)
@@ -327,16 +327,20 @@ public sealed partial class TrackPlanPage
     private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        ViewModel.UndoCommand.Execute(null);
-        args.Handled = true;
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement());
     }
 
     private void OnRedoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        ViewModel.RedoCommand.Execute(null);
-        args.Handled = true;
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo, GetFocusedElement());
     }
+
+    private object? GetFocusedElement() =>
+        XamlRoot is { } root ? FocusManager.GetFocusedElement(root) : null;
+
+    private bool IsFocusedInTextInput() =>
+        SolutionShortcutGuard.ShouldYield(GetFocusedElement());
 
     private void OnSelectedTrackInPortChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
@@ -356,22 +360,21 @@ public sealed partial class TrackPlanPage
     {
         try
         {
-            if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+            if (e.Handled || IsFocusedInTextInput())
                 return;
 
             if (IsCtrlPressed())
             {
-                if (e.Key == VirtualKey.Z)
+                var handled = e.Handled;
+                if (ViewModel.TryHandleHistoryKeyDown(
+                        isCtrlPressed: true,
+                        IsShiftPressed(),
+                        e.Key == VirtualKey.Z,
+                        e.Key == VirtualKey.Y,
+                        GetFocusedElement(),
+                        ref handled))
                 {
-                    ViewModel.UndoCommand.Execute(null);
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == VirtualKey.Y)
-                {
-                    ViewModel.RedoCommand.Execute(null);
-                    e.Handled = true;
+                    e.Handled = handled;
                     return;
                 }
 

@@ -322,7 +322,6 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<RailroadState>();
         services.AddSingleton<TrackPlanRailroadStateProjector>();
         services.AddSingleton<SelectionService>();
-        services.AddSingleton<UndoRedoService<TrackPlanEditorDocument>>();
         services.AddSingleton<TrackPlanEditorService>();
         services.AddSingleton<TrackPlanSolutionBinder>();
         services.AddSingleton<TrackPlanFeedbackHighlighter>();
@@ -330,7 +329,8 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton(sp => new TrackPlanViewModel(
             sp.GetRequiredService<TrackPlanEditorService>(),
             sp.GetRequiredService<IDialogService>(),
-            sp.GetRequiredService<LayoutPersistenceService>()));
+            sp.GetRequiredService<LayoutPersistenceService>(),
+            sp.GetRequiredService<ILogger<TrackPlanViewModel>>()));
 
         return services;
     }
