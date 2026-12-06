@@ -61,6 +61,32 @@ internal static class SolutionHistoryCoverageTests
         ["Z21Endpoint.IpAddress"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
         ["Z21Endpoint.Port"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
         ["Z21Endpoint.SerialNumber"] = nameof(SolutionSessionHistoryTests.Z21Removal_IsOneStepAndUndoRestoresAddressPortAndSerialNumber),
+
+        // Slice 3B1: workflows and actions (add, duplicate, delete, reorder, multi-property command edit, payloads).
+        ["Project.Workflows"] = nameof(SolutionSessionHistoryTests.WorkflowAddDuplicateAndDelete_AreOneStepEach_AndRestoreTheSameInstances),
+        ["Workflow.Id"] = nameof(SolutionSessionHistoryTests.WorkflowAddDuplicateAndDelete_AreOneStepEach_AndRestoreTheSameInstances),
+        ["Workflow.Actions"] = nameof(SolutionSessionHistoryTests.ActionReorder_IsOneStep_AndUndoMovesTheExistingWrappers),
+        ["WorkflowAction.Id"] = nameof(SolutionSessionHistoryTests.ActionAddAndDelete_AreOneStepEach_AndTheNumbersFollowEveryStep),
+        ["WorkflowAction.Number"] = nameof(SolutionSessionHistoryTests.ActionAddAndDelete_AreOneStepEach_AndTheNumbersFollowEveryStep),
+        ["WorkflowAction.DelayAfterMs"] = nameof(SolutionSessionHistoryTests.ActionEdit_IsOneUndoStepAndOneSaveRequest_AndAReplayAfterItsRemovalIsSkipped),
+        ["WorkflowAction.Command"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
+        ["CommandActionPayload.Address"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
+        ["CommandActionPayload.Speed"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
+        ["CommandActionPayload.Direction"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
+        ["CommandActionPayload.BytesBase64"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
+        ["Workflow.Description"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["AnnouncementActionPayload.Message"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["WorkflowAction.Announcement"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["AudioActionPayload.FilePath"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["WorkflowAction.Audio"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["PowerShellActionPayload.ScriptPath"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["WorkflowAction.PowerShell"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["SelectSignalAspectActionPayload.BaseAddress"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["WorkflowAction.SelectSignalAspect"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["ChangeJourneyStopActionPayload.MoveToNextStop"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["WorkflowAction.ChangeJourneyStop"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["TrainDestinationDisplayActionPayload.ClearBeforeRender"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
+        ["WorkflowAction.TrainDestinationDisplay"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>

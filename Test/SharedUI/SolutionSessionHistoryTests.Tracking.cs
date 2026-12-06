@@ -62,7 +62,7 @@ internal static partial class SolutionSessionHistoryTests
         var session = CreateSession(new Solution { Projects = [new Project { Name = "P" }] }, out _, out _);
         var workflow = new Workflow { Name = "New Flow" };
         var workflowVm = session.SelectedProject!.AddWorkflow(workflow);
-        Assert.That(session.History.UndoCount, Is.Zero, "adding the row itself is recorded from slice 3B1");
+        Assert.That(session.History.UndoCount, Is.Zero, "adding the row without the library records nothing (the library records the step)");
 
         workflowVm.Name = "Arrival";
         session.History.Undo();

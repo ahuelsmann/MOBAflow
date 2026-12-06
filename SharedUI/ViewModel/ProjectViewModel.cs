@@ -265,15 +265,6 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         return viewModel;
     }
 
-    /// <summary>Removes a workflow model and its authoritative wrapper from this project.</summary>
-    public bool RemoveWorkflow(WorkflowViewModel workflow)
-    {
-        ArgumentNullException.ThrowIfNull(workflow);
-        var modelRemoved = Model.Workflows.Remove(workflow.Model);
-        var viewModelRemoved = Workflows.Remove(workflow);
-        return modelRemoved && viewModelRemoved;
-    }
-
     private void RefreshWorkflows()
     {
         var existing = Workflows.ToList();
@@ -310,6 +301,10 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         }
     }
 
-    private WorkflowViewModel CreateWorkflowViewModel(Workflow workflow) =>
+    /// <summary>
+    /// Creates the authoritative wrapper of <paramref name="workflow"/> without adding it to this project, so a history
+    /// step can insert model and wrapper together.
+    /// </summary>
+    public WorkflowViewModel CreateWorkflowViewModel(Workflow workflow) =>
         new(workflow, _services);
 }

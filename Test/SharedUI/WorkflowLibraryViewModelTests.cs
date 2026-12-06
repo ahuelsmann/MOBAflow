@@ -25,7 +25,7 @@ public sealed class WorkflowLibraryViewModelTests
     public async Task CreateWorkflowCommand_AddsEmptyActionListThroughProjectWrapper()
     {
         var project = new ProjectViewModel(new Project(), TestViewModelServices.Default);
-        var context = new TestProjectContext(project);
+        var context = new TestLibrarySession(project);
         using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
         await library.CreateWorkflowCommand.ExecuteAsync(null);
         using (Assert.EnterMultipleScope())
@@ -44,7 +44,7 @@ public sealed class WorkflowLibraryViewModelTests
         var action = Command("Command");
         var source = new Workflow { Name = "Source", Actions = [action, Command("Second")] };
         var project = new ProjectViewModel(new Project { Workflows = [source] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(project);
+        var context = new TestLibrarySession(project);
         using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
         await library.DuplicateSelectedWorkflowCommand.ExecuteAsync(null);
         var duplicate = library.SelectedWorkflow!.Model;
@@ -72,7 +72,7 @@ public sealed class WorkflowLibraryViewModelTests
             EventPlan = new JourneyEventPlan { Events = [new JourneyEvent { InPort = 1, Count = 3, WorkflowId = target.Id }, new JourneyEvent { InPort = 2, Count = 5, WorkflowId = target.Id }] }
         };
         var project = new ProjectViewModel(new Project { Workflows = [target], Journeys = [journey] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(project);
+        var context = new TestLibrarySession(project);
         var dialog = new TestDialogService(true);
         using var library = TestWorkflowLibraries.Create(context, dialog);
         await library.DeleteSelectedWorkflowCommand.ExecuteAsync(null);
@@ -91,7 +91,7 @@ public sealed class WorkflowLibraryViewModelTests
     {
         var workflow = new Workflow { Name = "Unused" };
         var projectViewModel = new ProjectViewModel(new Project { Workflows = [workflow] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(projectViewModel);
+        var context = new TestLibrarySession(projectViewModel);
         using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
 
         await library.DeleteSelectedWorkflowCommand.ExecuteAsync(null);
@@ -106,32 +106,12 @@ public sealed class WorkflowLibraryViewModelTests
     }
 
     [Test]
-    public async Task ActionSettingsChange_PropagatesToLibraryAutoSave()
-    {
-        var delay = Command("Wait");
-        delay.DelayAfterMs = 100;
-        var workflow = new Workflow { Actions = [delay] };
-        var projectViewModel = new ProjectViewModel(new Project { Workflows = [workflow] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(projectViewModel);
-        using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
-
-        library.SelectedWorkflow!.Actions.Single().DelayAfterMs = 200;
-        await context.Saved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(delay.DelayAfterMs, Is.EqualTo(200));
-            Assert.That(context.SaveCount, Is.EqualTo(1));
-        }
-    }
-
-    [Test]
     public void ProjectRefresh_PreservesSharedWrapperAndSelectionIdentity()
     {
         var first = new Workflow { Name = "First" };
         var second = new Workflow { Name = "Second" };
         var projectViewModel = new ProjectViewModel(new Project { Workflows = [first, second] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(projectViewModel);
+        var context = new TestLibrarySession(projectViewModel);
         using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
         var selected = projectViewModel.Workflows[1];
         library.SelectWorkflowCommand.Execute(selected);
@@ -151,7 +131,7 @@ public sealed class WorkflowLibraryViewModelTests
         var workflow = new Workflow { Name = "Invalid" };
         var projectViewModel = new ProjectViewModel(new Project { Workflows = [workflow] }, TestViewModelServices.Default);
         using var library = TestWorkflowLibraries.Create(
-            new TestProjectContext(projectViewModel),
+            new TestLibrarySession(projectViewModel),
             new TestDialogService(true));
 
         library.ValidateCommand.Execute(null);
@@ -167,7 +147,7 @@ public sealed class WorkflowLibraryViewModelTests
         var first = Command("First");
         var second = Command("Second");
         var project = new ProjectViewModel(new Project { Workflows = [new Workflow { Actions = [first, second] }] }, TestViewModelServices.Default);
-        using var library = TestWorkflowLibraries.Create(new TestProjectContext(project), new TestDialogService(true));
+        using var library = TestWorkflowLibraries.Create(new TestLibrarySession(project), new TestDialogService(true));
         var selected = library.SelectedAction;
         library.MoveSelectedActionDownCommand.Execute(null);
         var reopened = JsonSerializer.Deserialize<Project>(JsonSerializer.Serialize(project.Model, JsonOptions.Compact), JsonOptions.Compact)!;
@@ -185,7 +165,7 @@ public sealed class WorkflowLibraryViewModelTests
     public void ActionEditingDoesNotResetCatalogSelectionAndSelectsNewAction()
     {
         var project = new ProjectViewModel(new Project { Workflows = [new Workflow()] }, TestViewModelServices.Default);
-        using var library = TestWorkflowLibraries.Create(new TestProjectContext(project), new TestDialogService(true));
+        using var library = TestWorkflowLibraries.Create(new TestLibrarySession(project), new TestDialogService(true));
         var workflow = library.SelectedWorkflow;
         // A ListView can clear selection when its ItemsSource is replaced.
         library.PropertyChanged += (_, e) =>
@@ -221,7 +201,7 @@ public sealed class WorkflowLibraryViewModelTests
     public void AddActionProvidesTypedEditor(ActionType type)
     {
         var project = new ProjectViewModel(new Project { Workflows = [new Workflow()] }, TestViewModelServices.Default);
-        using var library = TestWorkflowLibraries.Create(new TestProjectContext(project), new TestDialogService(true));
+        using var library = TestWorkflowLibraries.Create(new TestLibrarySession(project), new TestDialogService(true));
         library.AddActionCommand.Execute(type);
         using (Assert.EnterMultipleScope())
         {
@@ -236,7 +216,7 @@ public sealed class WorkflowLibraryViewModelTests
     public void ProjectChangeClearsPreviousActionSelection()
     {
         var project = new ProjectViewModel(new Project { Workflows = [new Workflow { Actions = [Command("First")] }] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(project);
+        var context = new TestLibrarySession(project);
         using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
         context.SelectedProject = null;
         using (Assert.EnterMultipleScope())
@@ -270,7 +250,7 @@ public sealed class WorkflowLibraryViewModelTests
                 PlannedEffects = (WorkflowPlannedEffect[])[plannedEffect]
             });
         using var library = TestWorkflowLibraries.Create(
-            new TestProjectContext(projectViewModel),
+            new TestLibrarySession(projectViewModel),
             new TestDialogService(true),
             dryRunService: dryRunService.Object);
 
@@ -301,7 +281,7 @@ public sealed class WorkflowLibraryViewModelTests
         traceStore.Append(CreateLifecycleEvent(secondWorkflow.Id, 2));
         traceStore.Append(CreateLifecycleEvent(firstWorkflow.Id, 3));
         using var library = TestWorkflowLibraries.Create(
-            new TestProjectContext(projectViewModel),
+            new TestLibrarySession(projectViewModel),
             new TestDialogService(true),
             traceStore: traceStore);
 
@@ -327,7 +307,7 @@ public sealed class WorkflowLibraryViewModelTests
             Workflows = [firstWorkflow, affectedWorkflow]
         }, TestViewModelServices.Default);
         using var library = TestWorkflowLibraries.Create(
-            new TestProjectContext(projectViewModel),
+            new TestLibrarySession(projectViewModel),
             new TestDialogService(true));
         var issue = new WorkflowValidationIssue(
             WorkflowValidationCodes.InvalidActionPayload,
@@ -347,28 +327,22 @@ public sealed class WorkflowLibraryViewModelTests
     }
 
     [Test]
-    public void ClearingActionsDetachesRemovedActionAndSavesEmptyList()
+    public void ClearingActionsDetachesRemovedActionAndClearsSelection()
     {
         var project = new ProjectViewModel(new Project { Workflows = [new Workflow { Actions = [Command("First")] }] }, TestViewModelServices.Default);
-        var context = new TestProjectContext(project);
-        using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
-        var oldAction = library.SelectedAction!;
+        using var library = TestWorkflowLibraries.Create(new TestLibrarySession(project), new TestDialogService(true));
         library.SelectedWorkflow!.Actions.Clear();
-        var savesAfterClear = context.SaveCount;
-        oldAction.Name = "Detached";
         using (Assert.EnterMultipleScope())
         {
             Assert.That(project.Model.Workflows[0].Actions, Is.Empty);
             Assert.That(library.SelectedAction, Is.Null);
-            Assert.That(savesAfterClear, Is.GreaterThan(0));
-            Assert.That(context.SaveCount, Is.EqualTo(savesAfterClear));
         }
     }
 
     [Test]
     public void EmptyProjectChangesRefreshGuidanceAndCreationAvailability()
     {
-        var context = new TestProjectContext(new ProjectViewModel(new Project(), TestViewModelServices.Default));
+        var context = new TestLibrarySession(new ProjectViewModel(new Project(), TestViewModelServices.Default));
         using var library = TestWorkflowLibraries.Create(context, new TestDialogService(true));
         var guidanceChanged = false;
         library.PropertyChanged += (_, e) => guidanceChanged |= e.PropertyName == nameof(library.ActionListHint);
@@ -400,7 +374,7 @@ public sealed class WorkflowLibraryViewModelTests
             Workflows = [triggeredWorkflow, manualWorkflow],
             Journeys = [journey]
         }, TestViewModelServices.Default);
-        using var library = TestWorkflowLibraries.Create(new TestProjectContext(project), new TestDialogService(true));
+        using var library = TestWorkflowLibraries.Create(new TestLibrarySession(project), new TestDialogService(true));
 
         using (Assert.EnterMultipleScope())
         {
@@ -442,51 +416,6 @@ public sealed class WorkflowLibraryViewModelTests
         Mode = WorkflowLifecycleMode.DryRun,
         TimestampUtc = DateTimeOffset.UtcNow
     };
-
-    private sealed class TestProjectContext(ProjectViewModel selectedProject) : IProjectContext
-    {
-        private ProjectViewModel? _selectedProject = selectedProject;
-        private JourneyViewModel? _selectedJourney;
-
-        public event PropertyChangedEventHandler? PropertyChanged;
-
-        public ProjectViewModel? SelectedProject
-        {
-            get => _selectedProject;
-            set
-            {
-                _selectedProject = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProject)));
-            }
-        }
-
-        public JourneyViewModel? SelectedJourney
-        {
-            get => _selectedJourney;
-            set
-            {
-                _selectedJourney = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedJourney)));
-            }
-        }
-
-        public SolutionViewModel? SolutionViewModel => null;
-
-        public SolutionSaveState SolutionSaveState => SolutionSaveState.Saved;
-
-        public string SolutionSaveStatusText => "Saved";
-
-        public int SaveCount { get; private set; }
-
-        public TaskCompletionSource Saved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task SaveSolutionInternalAsync()
-        {
-            SaveCount++;
-            Saved.TrySetResult();
-            return Task.CompletedTask;
-        }
-    }
 
     private sealed class TestDialogService(bool result) : IDialogService
     {

@@ -313,7 +313,7 @@ public sealed class EventManagerEventPlanTests
             Journey = journey;
             Project = new ProjectViewModel(new Project { Journeys = [journey], Workflows = workflow == null ? [] : [workflow] }, TestViewModelServices.Default);
             JourneyViewModel = Project.Journeys.Single();
-            Context = new TestProjectContext(Project, JourneyViewModel);
+            Context = new TestLibrarySession(Project, JourneyViewModel);
             Library = TestWorkflowLibraries.Create(Context);
             Editor = new EventManagerViewModel(Context, Library);
             JourneyViewModel.PropertyChanged += OnJourneyChanged;
@@ -322,7 +322,7 @@ public sealed class EventManagerEventPlanTests
         public Journey Journey { get; }
         public ProjectViewModel Project { get; }
         public JourneyViewModel JourneyViewModel { get; }
-        public TestProjectContext Context { get; }
+        public TestLibrarySession Context { get; }
         public WorkflowLibraryViewModel Library { get; }
         public EventManagerViewModel Editor { get; }
         public int ChangeNotifications { get; private set; }
@@ -338,25 +338,5 @@ public sealed class EventManagerEventPlanTests
             Editor.Dispose();
             Library.Dispose();
         }
-    }
-
-    private sealed class TestProjectContext(ProjectViewModel project, JourneyViewModel journey) : IProjectContext
-    {
-        private JourneyViewModel? _journey = journey;
-        public event PropertyChangedEventHandler? PropertyChanged;
-        public ProjectViewModel? SelectedProject { get; set; } = project;
-        public JourneyViewModel? SelectedJourney
-        {
-            get => _journey;
-            set
-            {
-                _journey = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedJourney)));
-            }
-        }
-        public SolutionViewModel? SolutionViewModel => null;
-        public SolutionSaveState SolutionSaveState => SolutionSaveState.Saved;
-        public string SolutionSaveStatusText => "Saved";
-        public Task SaveSolutionInternalAsync() => Task.CompletedTask;
     }
 }

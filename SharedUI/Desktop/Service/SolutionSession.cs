@@ -626,10 +626,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private sealed record RuntimeOwner(ProjectViewModel Project, bool ReplaceRuntime);
 
     // Workflow actions are renumbered whenever the list changes; the ordinal follows the order. A platform number is data.
+    // The workflow raises Actions/ActionSummary for every list change and for every edit of one of its actions; the list
+    // changes are steps of their own and an action edit is saved through the action, so neither is a change to record.
     private static bool IsDerivedMember(object? owner, string? name) =>
-        name == nameof(WorkflowActionViewModel.Number)
-        && (owner as Type ?? owner?.GetType()) is { } type
-        && typeof(WorkflowActionViewModel).IsAssignableFrom(type);
+        (owner as Type ?? owner?.GetType()) is { } type
+        && ((typeof(WorkflowActionViewModel).IsAssignableFrom(type) && WorkflowActionViewModel.IsDerivedOrPresentationOnly(name))
+            || (typeof(WorkflowViewModel).IsAssignableFrom(type) && name is nameof(WorkflowViewModel.Actions) or nameof(WorkflowViewModel.ActionSummary)));
 
     private static bool IsNonPersistentProperty(string? name) =>
         name is not null
@@ -697,6 +699,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         LocomotiveViewModel vm => Solution.Projects.Any(p => p.Locomotives.Contains(vm.Model)),
         TrainViewModel vm => Solution.Projects.Any(p => p.Trains.Contains(vm.Model)),
         WorkflowViewModel vm => Solution.Projects.Any(p => p.Workflows.Contains(vm.Model)),
+        WorkflowActionViewModel vm => Solution.Projects.Any(p => p.Workflows.Any(w => w.Actions.Contains(vm.ToWorkflowAction()))),
         JourneyViewModel vm => Solution.Projects.Any(p => p.Journeys.Contains(vm.Model)),
         StationViewModel vm => Solution.Projects.Any(p => p.Stations.Contains(vm.Model) || p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
         PlatformViewModel vm => Solution.Projects.Any(p => p.Stations.Concat(p.Journeys.SelectMany(j => j.Stations)).Any(s => s.Platforms.Contains(vm.Model))),

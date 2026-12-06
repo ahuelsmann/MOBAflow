@@ -242,7 +242,7 @@ internal sealed partial class WorkflowsPage
     {
         if (ViewModel.WorkflowLibrary.SelectedWorkflow == null) return;
 
-        ViewModel.WorkflowLibrary.SelectedWorkflow.UpdateActionNumbers();
+        ViewModel.WorkflowLibrary.SelectedWorkflow.CommitActionOrder();
     }
 
     private void ActionListView_KeyDown(object sender, KeyRoutedEventArgs e)

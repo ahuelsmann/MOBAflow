@@ -61,11 +61,14 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             if (currentValue == value)
                 return;
 
+            // Encoding changes the stored value and the raw bytes: one step restores both.
+            using var scope = BeginEditScope("Edit address");
             Cmd.Address = value;
-            OnPropertyChanged(nameof(Address));
             UpdateBytesFromProperties();
+            OnPropertyChanged(nameof(Address));
             OnPropertyChanged(nameof(BytesHex));
             OnPropertyChanged(nameof(ParameterSummary));
+            scope?.Complete();
         }
     }
 
@@ -90,11 +93,14 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             if (currentValue == value)
                 return;
 
+            // Encoding changes the stored value and the raw bytes: one step restores both.
+            using var scope = BeginEditScope("Edit speed");
             Cmd.Speed = value;
-            OnPropertyChanged(nameof(Speed));
             UpdateBytesFromProperties();
+            OnPropertyChanged(nameof(Speed));
             OnPropertyChanged(nameof(BytesHex));
             OnPropertyChanged(nameof(ParameterSummary));
+            scope?.Complete();
         }
     }
 
@@ -119,11 +125,14 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             if (currentValue == value)
                 return;
 
+            // Encoding changes the stored value and the raw bytes: one step restores both.
+            using var scope = BeginEditScope("Edit direction");
             Cmd.Direction = value;
-            OnPropertyChanged(nameof(Direction));
             UpdateBytesFromProperties();
+            OnPropertyChanged(nameof(Direction));
             OnPropertyChanged(nameof(BytesHex));
             OnPropertyChanged(nameof(ParameterSummary));
+            scope?.Complete();
         }
     }
 
@@ -152,6 +161,7 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             if (Cmd.BytesBase64 == newB64)
                 return;
 
+            using var scope = BeginEditScope("Edit command bytes");
             Cmd.BytesBase64 = newB64;
             _decodedCommand = DecodeBytes();
             OnPropertyChanged(nameof(Bytes));
@@ -161,6 +171,7 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             OnPropertyChanged(nameof(Direction));
             OnPropertyChanged(nameof(BytesHex));
             OnPropertyChanged(nameof(ParameterSummary));
+            scope?.Complete();
         }
     }
 

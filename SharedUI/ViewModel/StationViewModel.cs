@@ -2,7 +2,6 @@
 namespace Moba.SharedUI.ViewModel;
 
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 
 using Domain;
 
@@ -131,39 +130,6 @@ public sealed partial class StationViewModel : ObservableObject, IViewModelWrapp
         }
 
         OnPropertyChanged(nameof(Platforms));
-    }
-
-    /// <summary>
-    /// Adds a new platform to this station.
-    /// </summary>
-    [RelayCommand]
-    private void AddPlatform()
-    {
-        var platform = new Platform
-        {
-            Number = (uint)(_station.Platforms.Count + 1),
-            Name = $"Platform {_station.Platforms.Count + 1}"
-        };
-
-        _station.Platforms.Add(platform);
-        RefreshPlatforms();
-    }
-
-    /// <summary>
-    /// Removes a platform from this station.
-    /// </summary>
-    [RelayCommand]
-    private void DeletePlatform(PlatformViewModel? platform)
-    {
-        if (platform == null) return;
-
-        _station.Platforms.Remove(platform.Model);
-        if (_station.PlatformId == platform.Model.Id)
-        {
-            PlatformId = null;
-        }
-
-        RefreshPlatforms();
     }
 
     /// <summary>

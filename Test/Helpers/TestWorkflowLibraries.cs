@@ -20,13 +20,13 @@ using Moba.SharedUI.Desktop.ViewModel;
 internal static class TestWorkflowLibraries
 {
     public static WorkflowLibraryViewModel Create(
-        IProjectContext projectContext,
+        ISolutionSession session,
         IDialogService? dialogService = null,
         IWorkflowDryRunService? dryRunService = null,
         IWorkflowTraceStore? traceStore = null,
         IEventBus? eventBus = null) =>
         new(
-            projectContext,
+            session,
             dialogService ?? new NullDialogService(),
             new WorkflowValidator(),
             dryRunService ?? new UnavailableWorkflowDryRunService(),

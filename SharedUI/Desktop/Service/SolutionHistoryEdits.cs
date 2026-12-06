@@ -75,6 +75,24 @@ public static class SolutionHistoryEdits
         return true;
     }
 
+    /// <summary>
+    /// Appends a wrapper whose persisted list is derived from the wrapper list itself (the actions of a workflow are
+    /// written back from their editors), as one step.
+    /// </summary>
+    public static void AddWrapper<TView>(
+        ISolutionSession session, string description, Project project, IList<TView> views, TView view,
+        Action? changed = null, Func<string?>? removeGuard = null, Action<Exception>? onSaveFailed = null)
+        where TView : class =>
+        Add(session, description, project, views, views, view, view, changed, removeGuard, onSaveFailed);
+
+    /// <summary>Removes a wrapper whose persisted list is derived from the wrapper list as one step.</summary>
+    /// <returns><see langword="false"/> when nothing was removed (see <see cref="Remove{TModel, TView}"/>).</returns>
+    public static bool RemoveWrapper<TView>(
+        ISolutionSession session, string description, Project project, IList<TView> views, TView view,
+        Action? changed = null, Func<string?>? removeGuard = null, Action<Exception>? onSaveFailed = null)
+        where TView : class =>
+        Remove(session, description, project, views, views, view, view, changed, removeGuard, onSaveFailed);
+
     /// <summary>Gets a refresh that renews the consist rows of every train of <paramref name="project"/> that uses the vehicle.</summary>
     public static Action RefreshConsists(ProjectViewModel project, Guid vehicleId) => () =>
     {

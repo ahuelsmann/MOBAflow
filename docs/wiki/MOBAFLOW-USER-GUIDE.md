@@ -416,11 +416,13 @@ passenger and goods wagons, whistle rules and trains as well as adding, removing
 reordering the vehicles of a train and turning a vehicle around, and on the Stations and
 Journeys pages adding and deleting stations, platforms, journeys and journey stops, adding
 a stop from the city library and moving stops, and on the Solution page adding and
-deleting projects and removing a project's Z21. Each of these is one
+deleting projects and removing a project's Z21, and on the Workflows page adding,
+duplicating and deleting workflows, adding and deleting actions, moving actions and editing
+an action's settings. Each of these is one
 step named after the item, for example "Delete locomotive BR 110". Undo brings a deleted
 item back at its place in the list with everything that refers to it, such as the
 vehicle in a train's composition; photo files on disk are not deleted or restored.
-Workflows, the signal box, matrices, the timetable and the Track
+The signal box, matrices, the timetable and the Track
 Plan are not covered for adding, deleting and reordering yet. The Event Manager and the
 Track Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
 Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
@@ -431,7 +433,13 @@ it and shows a message under the command bar that you can close.
 An Undo or Redo that would remove a locomotive your layout is controlling right now, or a
 project whose connection to the Z21 is open, is held: nothing changes, the step stays in the
 history and the message under the command bar says what to stop first. Stop controlling the
-locomotive or disconnect the project, then press Undo or Redo again.
+locomotive or disconnect the project, then press Undo or Redo again. The same goes for a
+workflow that a journey event uses: Undo or Redo will not remove it until the event no
+longer refers to it.
+
+Undoing the deletion of a project brings the project back and starts its runtime again,
+so the project may connect to its Z21 again. Undo and Redo never send drive commands and
+never switch the track power.
 
 ## Useful Track Plan keys
 

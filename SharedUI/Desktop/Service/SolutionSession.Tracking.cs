@@ -2,6 +2,7 @@
 namespace Moba.SharedUI.Desktop.Service;
 
 using Moba.SharedUI.ViewModel;
+using Moba.SharedUI.ViewModel.Action;
 
 using System.Collections;
 using System.Collections.Specialized;
@@ -33,6 +34,11 @@ public sealed partial class SolutionSession
         if (wrapper is ProjectViewModel project)
         {
             project.HistoryScopeFactory = History.BeginScope;
+        }
+
+        if (wrapper is WorkflowActionViewModel action)
+        {
+            action.HistoryScopeFactory = History.BeginScope;
         }
 
         if (wrapper is INotifyPropertyChanged source)
