@@ -166,9 +166,10 @@ Track-plan code follows an explicit inward dependency direction:
 `TrackLibrary.PikoA` implements catalogue-specific geometry (`ITrackCatalog`) and may depend only on
 `TrackLibrary.Base`. `TrackPlan.Editor` owns the editable plan, placement geometry, snapping,
 validation and render scene and reaches the catalogue only through `ITrackCatalog`; neither the
-renderer nor the editor references Piko A. Win2D
-conversion stays in the Windows host. Runtime projection of EventBus feedback,
-timers and railroad state belongs to `Backend/Service/TrackPlan`, not `SharedUI`.
+renderer nor the editor references Piko A. `TrackPlan.Editor` keeps no private undo/redo stack
+(`UndoRedoService<T>` is retired); `SharedUI`'s `TrackPlanEditorService` records track-plan edits into
+the shared `ISolutionHistoryService`. Win2D conversion stays in the Windows host. Runtime projection of
+EventBus feedback, timers and railroad state belongs to `Backend/Service/TrackPlan`, not `SharedUI`.
 `Test/TrackPlanRenderer/TrackLayoutArchitectureTests.cs` protects these rules.
 
 ### Platform adapter rule
@@ -423,6 +424,27 @@ runtime services.
 - The [RF-23 acceptance record](../../specs/008-project-runtimes/acceptance.md)
   maps the feature criteria to tests and distinguishes automated evidence from
   app/device and live-hardware checks.
+
+**Shared solution history (`#137`):**
+
+- `ISolutionHistoryService` (`SharedUI/Interface/`) and `SolutionHistoryService` (`SharedUI/Service/`,
+  in-house zero-dependency `net10.0` journal bounded to `100` steps) own the single Undo/Redo history for
+  the loaded `Solution` and clear it when a new or opened solution replaces the session.
+- `SolutionSession` (`SolutionSession.cs` and `SolutionSession.Tracking.cs`) attaches property tracking
+  across the wrapper tree as wrappers enter collections (independent of UI selection), coalesces consecutive
+  edits on the same property until `CommitCoalescing()` (sealed on focus change or `Enter`), groups
+  multi-property/collection operations via `BeginScope` and `SolutionHistoryEdits`, refreshes only the owning
+  project's runtime snapshot once per replayed step, and triggers a single auto-save without sending Z21
+  hardware commands or mutating `InPort` counters.
+- `MainWindowViewModel.History.cs`, `SolutionHistoryCommandRunner`, and `SolutionShortcutGuard` expose the
+  shell command-bar `Undo` / `Redo` buttons, dynamic tooltips, closable `HistoryStatusInfoBar`, Narrator
+  announcements, and focus-safe `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` shortcuts (yielding inside `TextBox`,
+  `NumberBox`, `PasswordBox`, and `RichEditBox`).
+- Both `EventManagerViewModel` (private `_undo`/`_redo` stacks removed) and `TrackPlanEditorService` /
+  `TrackPlanViewModel` / `TrackPlanSolutionBinder` (`TrackPlan.Editor/UndoRedoService<T>` retired) record
+  into and replay through the same `ISolutionHistoryService` instance.
+- `Test/SharedUI/SolutionHistoryCoverageTests.cs` enforces the `FR-017` strict zero-uncovered ratchet across
+  every persisted `Domain` property reachable from `Solution`.
 
 **Locomotive presentation (RF-24 slice 2a):**
 
