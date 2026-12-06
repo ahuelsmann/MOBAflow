@@ -99,6 +99,16 @@ internal static class MultiPageUndoRedoAcceptanceTests
         await timetable.RefreshAsync().ConfigureAwait(false);
         var z21CommandsBefore = z21.Invocations.Count(i => !i.Method.IsSpecialName);
 
+        // UI-only changes must not enter shared history (FR-010)
+        eventManager.DefaultInPort = 7;
+        signalBoxPage.IsSignalBoxToolboxExpanded = false;
+        signalBoxPage.IsSignalBoxPropertiesExpanded = false;
+        timetable.FilterText = "ICE";
+        timetable.SelectedFocus = "Train";
+        timetable.TimeWindowHours = 8;
+        Assert.That(session.History.UndoCount, Is.Zero);
+        timetable.ResetFiltersCommand.Execute(null);
+
         // 1. Locomotive rename
         projectVm.Locomotives[0].Name = "BR 140";
         session.History.CommitCoalescing();
@@ -205,10 +215,22 @@ internal static class MultiPageUndoRedoAcceptanceTests
             SignalBoxPlan = new SignalBoxPlan { Name = "Old Box", Grid = new(20, 12, 60) }
         };
         var session = CreateSession(new Solution { Projects = [project] });
+        var bus = new EventBus(NullLogger<EventBus>.Instance);
+        using var signalBoxPage = new SignalBoxPageViewModel(
+            session,
+            Mock.Of<IConnectionRuntime>(),
+            Mock.Of<IRuntimeCommandGateway>(),
+            Mock.Of<IRuntimeSnapshotProvider>(p => p.Current == MobaRuntimeSnapshot.Empty),
+            bus,
+            TestLayouts.Create(new Moba.SharedUI.Configuration.UiSettings()));
+        var historyAppliedCount = 0;
+        signalBoxPage.SignalBoxPlanHistoryApplied += (_, _) => historyAppliedCount++;
+
         using var planVm = new SignalBoxPlanViewModel(project.SignalBoxPlan, session, project);
         var props = CreateSignalBoxProperties(session);
 
-        // Plan properties
+        // Plan properties + Name coalescing
+        planVm.Name = "Station";
         planVm.Name = "Station West";
         session.History.CommitCoalescing();
         planVm.GridWidth = 32;
@@ -221,37 +243,101 @@ internal static class MultiPageUndoRedoAcceptanceTests
         var sw = planVm.AddSwitch(2, 0);
         var detector = planVm.AddDetector(3, 0);
         var signal = (SbSignal)planVm.PlaceElement("Signal", 4, 0)!;
-        project.SignalBoxPlan.AddConnection(new SignalBoxConnection
+        var connection = new SignalBoxConnection
         {
             FromElementId = straight.Id,
             FromDirection = ConnectionPointDirection.East,
             ToElementId = curve.Id,
             ToDirection = ConnectionPointDirection.West
-        });
+        };
+        project.SignalBoxPlan.AddConnection(connection);
+
+        // Unknown tag on occupied cell leaves plan untouched; MoveElement onto same cell selects without recording history; occupied cell is no-op
+        var countBeforeInvalid = project.SignalBoxPlan.Elements.Count;
+        var undoBeforeNoOpMove = session.History.UndoCount;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(planVm.PlaceElement("UnknownTag", 0, 0), Is.Null);
+            Assert.That(project.SignalBoxPlan.Elements, Does.Contain(straight));
+            Assert.That(planVm.MoveElement(detector.Id, 3, 0), Is.True);
+            Assert.That(session.History.UndoCount, Is.EqualTo(undoBeforeNoOpMove));
+            Assert.That(planVm.MoveElement(detector.Id, 2, 0), Is.False);
+            Assert.That(project.SignalBoxPlan.Elements, Has.Count.EqualTo(countBeforeInvalid));
+        }
 
         // Replace occupied cell [0,0] -> single atomic step removes straight + its connection and adds new curve
         var replacement = planVm.PlaceElement("TrackCurve", 0, 0)!;
-        Assert.That(project.SignalBoxPlan.Connections, Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.SignalBoxPlan.Connections, Is.Empty);
 
-        // Move detector
-        planVm.MoveElement(detector.Id, 5, 1);
-        Assert.That((detector.X, detector.Y), Is.EqualTo((5, 1)));
+            // Move detector
+            Assert.That(planVm.MoveElement(detector.Id, 5, 1), Is.True);
+            Assert.That((detector.X, detector.Y), Is.EqualTo((5, 1)));
+        }
 
-        // Property edits
+        // Standalone RemoveSelectedElement with connection cascade + Undo + Redo
+        var cascadeTarget = planVm.AddTrackStraight(6, 0);
+        var cascadeConn = new SignalBoxConnection
+        {
+            FromElementId = curve.Id,
+            FromDirection = ConnectionPointDirection.East,
+            ToElementId = cascadeTarget.Id,
+            ToDirection = ConnectionPointDirection.West
+        };
+        project.SignalBoxPlan.AddConnection(cascadeConn);
+        planVm.SelectedElement = cascadeTarget;
+        planVm.RemoveSelectedElement();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.SignalBoxPlan.Elements, Does.Not.Contain(cascadeTarget));
+            Assert.That(project.SignalBoxPlan.Connections, Does.Not.Contain(cascadeConn));
+            Assert.That(planVm.SelectedElement, Is.Null);
+        }
+        Assert.That(session.History.Undo(), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.SignalBoxPlan.Elements, Does.Contain(cascadeTarget));
+            Assert.That(project.SignalBoxPlan.Connections, Does.Contain(cascadeConn));
+        }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(project.SignalBoxPlan.Elements, Does.Not.Contain(cascadeTarget));
+            // Clean up the removed element's undo history so remaining sequence matches
+            Assert.That(session.History.Undo(), Is.True); // undo RemoveSelectedElement
+            Assert.That(session.History.Undo(), Is.True); // undo AddTrackStraight(6,0)
+        }
+
+        // Property edits (with coalesced pairs before CommitCoalescing)
         props.SelectedElement = signal;
+        props.SetElementName("N");
         props.SetElementName("N1");
         session.History.CommitCoalescing();
         props.RotateCommand.Execute(90);
         props.SelectMultiplexer("5229");
-        props.SelectMainSignalArticle("4046");
-        props.SelectDistantSignalArticle("4040");
+        props.SelectMainSignalArticle("4042");
+        props.SelectDistantSignalArticle("4041");
+        props.SetBaseAddress(200);
         props.SetBaseAddress(201);
+        session.History.CommitCoalescing();
+        props.SetTopSpeedIndicator(4);
         props.SetTopSpeedIndicator(8);
+        session.History.CommitCoalescing();
+        props.SetBottomSpeedIndicator(4);
         props.SetBottomSpeedIndicator(6);
+        session.History.CommitCoalescing();
         props.SelectMultiplexer(null);
 
+        props.SelectedElement = sw;
+        props.SetElementAddress(7);
+        props.SetElementAddress(11);
+        session.History.CommitCoalescing();
+
         props.SelectedElement = detector;
+        props.SetElementAddress(15);
         props.SetElementAddress(19);
+        session.History.CommitCoalescing();
 
         var recordedCount = session.History.UndoCount;
 
@@ -262,37 +348,100 @@ internal static class MultiPageUndoRedoAcceptanceTests
         props.SetSwitchPositionCommand.Execute(SwitchPosition.DivergingLeft);
         Assert.That(session.History.UndoCount, Is.EqualTo(recordedCount), "Runtime aspect/switch position must not record history.");
 
-        // Undo back through every persisted change
+        // Undo and assert EVERY persisted + ViewModel property backwards:
         using (Assert.EnterMultipleScope())
         {
+            // 1. Detector FeedbackAddress (19 -> 1)
+            props.SelectedElement = detector;
             Assert.That(session.History.Undo(), Is.True);
-            Assert.That(detector.FeedbackAddress, Is.EqualTo(1));
+            Assert.That((detector.FeedbackAddress, props.ElementAddress), Is.EqualTo((1, 1)));
+
+            // 2. Switch Address (11 -> 1)
+            props.SelectedElement = sw;
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((sw.Address, props.ElementAddress), Is.EqualTo((1, 1)));
+
+            // 3. Reset multiplexer (restores all 4 multiplexer fields atomically)
+            props.SelectedElement = signal;
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(signal.IsMultiplexed, Is.True);
+            Assert.That(signal.MultiplexerArticleNumber, Is.EqualTo("5229"));
+            Assert.That(signal.MainSignalArticleNumber, Is.EqualTo("4042"));
+            Assert.That(signal.DistantSignalArticleNumber, Is.EqualTo("4041"));
+
+            // 4. BottomSpeedIndicator ("6" -> null), 5. TopSpeedIndicator ("8" -> null), 6. BaseAddress (201 -> 0)
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((signal.BottomSpeedIndicator, props.BottomSpeedIndicator), Is.EqualTo(((string?)null, (int?)null)));
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((signal.TopSpeedIndicator, props.TopSpeedIndicator), Is.EqualTo(((string?)null, (int?)null)));
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((signal.BaseAddress, props.BaseAddress), Is.EqualTo((0, 0)));
+
+            // 7. Distant article ("4041" -> "4040"), 8. Main article ("4042" -> "4046"), 9. Configure multiplexer, 10. Rotate, 11. Name
+            var step7 = session.History.UndoDescription;
+            Assert.That(session.History.Undo(), Is.True, $"Step 7 ({step7})");
+            Assert.That(signal.DistantSignalArticleNumber, Is.EqualTo("4040"), $"Step 7 ({step7})");
+            var step8 = session.History.UndoDescription;
+            Assert.That(session.History.Undo(), Is.True, $"Step 8 ({step8})");
+            Assert.That(signal.MainSignalArticleNumber, Is.EqualTo("4046"), $"Step 8 ({step8})");
+            var step9 = session.History.UndoDescription;
+            Assert.That(session.History.Undo(), Is.True, $"Step 9 ({step9})");
+            Assert.That(
+                (signal.IsMultiplexed, signal.MultiplexerArticleNumber, signal.MainSignalArticleNumber, signal.DistantSignalArticleNumber),
+                Is.EqualTo((true, "5229", (string?)null, (string?)null)),
+                $"Step 9 ({step9})");
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(signal.Rotation, Is.Zero);
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((signal.Name, props.ElementName), Is.EqualTo((string.Empty, string.Empty)));
+
+            // 12. Move detector (5,1 -> 3,0)
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((detector.X, detector.Y), Is.EqualTo((3, 0)));
+
+            // Now Redo ALL 12 steps forward and assert EVERY ViewModel/Domain property after Redo!
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((detector.X, detector.Y), Is.EqualTo((5, 1)));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((signal.Name, props.ElementName), Is.EqualTo(("N1", "N1")));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(signal.Rotation, Is.EqualTo(90));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(
+                (signal.IsMultiplexed, signal.MultiplexerArticleNumber, signal.MainSignalArticleNumber, signal.DistantSignalArticleNumber),
+                Is.EqualTo((true, "5229", "4046", "4040")));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(signal.MainSignalArticleNumber, Is.EqualTo("4042"));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(signal.DistantSignalArticleNumber, Is.EqualTo("4041"));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((signal.BaseAddress, props.BaseAddress), Is.EqualTo((201, 201)));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((signal.TopSpeedIndicator, props.TopSpeedIndicator), Is.EqualTo(("8", 8)));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((signal.BottomSpeedIndicator, props.BottomSpeedIndicator), Is.EqualTo(("6", 6)));
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(signal.IsMultiplexed, Is.False);
+            props.SelectedElement = sw;
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((sw.Address, props.ElementAddress), Is.EqualTo((11, 11)));
+            props.SelectedElement = detector;
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That((detector.FeedbackAddress, props.ElementAddress), Is.EqualTo((19, 19)));
         }
 
-        // Undo reset multiplexer (restores 4 fields in one step)
+        // Undo back down past Replace [0,0], all Adds, GridHeight/Width/CellSize, and Plan Name:
+        for (var i = 0; i < 12; i++)
+        {
+            Assert.That(session.History.Undo(), Is.True);
+        }
+
+        // Undo the replace at [0,0]: straight AND its SignalBoxConnection return atomically!
         Assert.That(session.History.Undo(), Is.True);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(signal.IsMultiplexed, Is.True);
-            Assert.That(signal.MultiplexerArticleNumber, Is.EqualTo("5229"));
-            Assert.That(signal.MainSignalArticleNumber, Is.EqualTo("4046"));
-            Assert.That(signal.DistantSignalArticleNumber, Is.EqualTo("4040"));
-        }
-
-        // Undo speed indicators, base address, distant, main, multiplexer, rotate, name, and move until "Replace" is next
-        while (session.History.UndoDescription is not null
-            && !session.History.UndoDescription.StartsWith("Replace signal box", StringComparison.Ordinal))
-        {
-            Assert.That(session.History.Undo(), Is.True);
-        }
-
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That((detector.X, detector.Y), Is.EqualTo((3, 0)));
-
-            // Undo the replace at [0,0]: straight AND its SignalBoxConnection return atomically!
-            Assert.That(session.History.Undo(), Is.True);
             Assert.That(project.SignalBoxPlan.Elements, Does.Contain(straight).And.Not.Contain(replacement));
+            Assert.That(planVm.Elements, Does.Contain(straight).And.Not.Contain(replacement));
             Assert.That(project.SignalBoxPlan.Connections, Has.Count.EqualTo(1));
             var restoredConn = project.SignalBoxPlan.Connections.Single();
             Assert.That((restoredConn.FromElementId, restoredConn.FromDirection, restoredConn.ToElementId, restoredConn.ToDirection),
@@ -304,10 +453,11 @@ internal static class MultiPageUndoRedoAcceptanceTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(project.SignalBoxPlan.Elements, Does.Contain(replacement).And.Not.Contain(straight));
+            Assert.That(planVm.Elements, Does.Contain(replacement).And.Not.Contain(straight));
             Assert.That(project.SignalBoxPlan.Connections, Is.Empty);
         }
 
-        // Undo all remaining steps back to initial plan state
+        // Undo replace + 5 Adds + CellSize + GridHeight + GridWidth + Name
         while (session.History.Undo())
         {
         }
@@ -316,9 +466,48 @@ internal static class MultiPageUndoRedoAcceptanceTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(project.SignalBoxPlan.Id, Is.EqualTo(boxId));
-            Assert.That(project.SignalBoxPlan.Name, Is.EqualTo("Old Box"));
+            Assert.That((project.SignalBoxPlan.Name, planVm.Name), Is.EqualTo(("Old Box", "Old Box")));
             Assert.That(project.SignalBoxPlan.Grid, Is.EqualTo(new GridConfig(20, 12, 60)));
+            Assert.That((planVm.GridWidth, planVm.GridHeight, planVm.CellSize), Is.EqualTo((20, 12, 60)));
+            Assert.That((project.SignalBoxPlan.Elements.Count, planVm.ElementCount), Is.EqualTo((0, 0)));
+            Assert.That(historyAppliedCount, Is.GreaterThan(0), "SignalBoxPageViewModel.SignalBoxPlanHistoryApplied must fire on replay.");
+        }
+    }
+
+    [Test]
+    public static void SignalBoxPlanRemoveElement_WithSelectedElement_ClearsSelectionBeforeRecordingDeleteStep()
+    {
+        var element = new SbSwitch { Name = "W1", X = 1, Y = 1, Address = 5 };
+        var project = new Project
+        {
+            Name = "Box",
+            SignalBoxPlan = new SignalBoxPlan { Elements = [element] }
+        };
+        var session = CreateSession(new Solution { Projects = [project] });
+        using var planVm = new SignalBoxPlanViewModel(project.SignalBoxPlan, session, project);
+        var props = CreateSignalBoxProperties(session);
+
+        // Simulate SignalBoxPage.OnPlanViewModelPropertyChanging flushing an unblurred rename when selection clears.
+        planVm.SelectedElement = element;
+        props.SelectedElement = element;
+        planVm.PropertyChanging += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement)
+                && !session.History.IsApplyingHistory)
+            {
+                props.SetElementName("W99");
+            }
+        };
+
+        planVm.RemoveElement(element);
+
+        // Undo MUST restore the element in one delete undo (not fail trying to undo Rename after Delete).
+        using (Assert.EnterMultipleScope())
+        {
             Assert.That(project.SignalBoxPlan.Elements, Is.Empty);
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(project.SignalBoxPlan.Elements.Single(), Is.SameAs(element));
+            Assert.That(element.Name, Is.EqualTo("W99"));
         }
     }
 
@@ -359,23 +548,30 @@ internal static class MultiPageUndoRedoAcceptanceTests
             new FixedTimeProvider(BaseTime));
         await vm.RefreshAsync().ConfigureAwait(false);
 
-        // Persisted definition edits
+        // Persisted definition edits (coalesced edits + earlier/later shifts)
         await vm.AddServiceCommand.ExecuteAsync(null).ConfigureAwait(false);
         var service = project.TimetableServices.Single();
         vm.SelectedService = vm.Services.Single();
+        vm.SelectedService.ServiceNumber = "ICE 50";
         vm.SelectedService.ServiceNumber = "ICE 501";
         session.History.CommitCoalescing();
+        vm.SelectedService.Name = "Inter";
         vm.SelectedService.Name = "InterCity";
         session.History.CommitCoalescing();
         vm.SelectedCall = vm.Calls.Single();
         var originalArrival = vm.SelectedCall.Model.ScheduledArrival;
         var originalDeparture = vm.SelectedCall.Model.ScheduledDeparture;
         await vm.ShiftSelectedCallLaterCommand.ExecuteAsync(null).ConfigureAwait(false);
+        await vm.ShiftSelectedCallEarlierCommand.ExecuteAsync(null).ConfigureAwait(false);
+        Assert.That((service.Calls.Single().ScheduledArrival, service.Calls.Single().ScheduledDeparture),
+            Is.EqualTo((originalArrival, originalDeparture)), "Shift later +5 then earlier -5 returns to original time.");
+
+        vm.MinimumTurnaroundMinutes = -5; // clamps to MinimumValidTurnaround (1)
         vm.MinimumTurnaroundMinutes = 10;
         session.History.CommitCoalescing();
 
         var persistedSteps = session.History.UndoCount;
-        Assert.That(persistedSteps, Is.EqualTo(5));
+        Assert.That(persistedSteps, Is.EqualTo(6));
 
         // Runtime operations + arrival projection MUST NOT record history
         await vm.HoldSelectedServiceCommand.ExecuteAsync(null).ConfigureAwait(false);
@@ -413,24 +609,63 @@ internal static class MultiPageUndoRedoAcceptanceTests
                 Is.EqualTo(expectedCallIds));
         }
 
-        // Undo policy + call shift + name + service number + add
+        // Undo policy + both call shifts + name + service number + add, checking ViewModel & Domain resync!
+        var undoPolicy = session.History.Undo();
+        await WaitUntilAsync(() => Math.Abs(vm.MinimumTurnaroundMinutes - 5) < 0.01).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undoPolicy, Is.True);
+            Assert.That((project.TimetablePolicy.MinimumTurnaround, vm.MinimumTurnaroundMinutes),
+                Is.EqualTo((TimeSpan.FromMinutes(5), 5d)));
+        }
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(session.History.Undo(), Is.True);
-            Assert.That(project.TimetablePolicy.MinimumTurnaround, Is.EqualTo(TimeSpan.FromMinutes(5)));
+            Assert.That((service.Calls.Single().ScheduledArrival, service.Calls.Single().ScheduledDeparture),
+                Is.EqualTo((originalArrival.AddMinutes(5), originalDeparture.AddMinutes(5))));
 
             Assert.That(session.History.Undo(), Is.True);
             Assert.That((service.Calls.Single().ScheduledArrival, service.Calls.Single().ScheduledDeparture),
                 Is.EqualTo((originalArrival, originalDeparture)));
+        }
 
-            Assert.That(session.History.Undo(), Is.True);
-            Assert.That(service.Name, Is.EqualTo("New service"));
+        var undoName = session.History.Undo();
+        await WaitUntilAsync(() => vm.Services.Single().Name == "New service").ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undoName, Is.True);
+            Assert.That((service.Name, vm.Services.Single().Name), Is.EqualTo(("New service", "New service")));
+        }
 
-            Assert.That(session.History.Undo(), Is.True);
-            Assert.That(service.ServiceNumber, Is.EqualTo("S001"));
+        var undoNumber = session.History.Undo();
+        await WaitUntilAsync(() => vm.Services.Single().ServiceNumber == "S001").ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undoNumber, Is.True);
+            Assert.That((service.ServiceNumber, vm.Services.Single().ServiceNumber), Is.EqualTo(("S001", "S001")));
+        }
 
-            Assert.That(session.History.Undo(), Is.True);
-            Assert.That(project.TimetableServices, Is.Empty);
+        var undoAdd = session.History.Undo();
+        await WaitUntilAsync(() => vm.Services.Count == 0).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(undoAdd, Is.True);
+            Assert.That((project.TimetableServices.Count, vm.Services.Count), Is.EqualTo((0, 0)));
+        }
+
+        // Redo all 6 steps and delete/redo delete to prove forward Replay & ViewModel sync work end-to-end
+        for (var i = 0; i < 6; i++)
+        {
+            Assert.That(session.History.Redo(), Is.True);
+        }
+
+        await WaitUntilAsync(() => vm.Services.Count == 1 && Math.Abs(vm.MinimumTurnaroundMinutes - 10) < 0.01).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((service.ServiceNumber, vm.Services.Single().ServiceNumber), Is.EqualTo(("ICE 501", "ICE 501")));
+            Assert.That((service.Name, vm.Services.Single().Name), Is.EqualTo(("InterCity", "InterCity")));
+            Assert.That((service.Calls.Single().ScheduledArrival, vm.MinimumTurnaroundMinutes), Is.EqualTo((originalArrival, 10d)));
         }
     }
 
@@ -498,16 +733,18 @@ internal static class MultiPageUndoRedoAcceptanceTests
     }
 
     [Test]
-    public static void SignalBoxAndTimetable_WhenTargetRemovedOutsideHistory_SkipStepWithStatusMessage()
+    public static async Task SignalBoxAndTimetable_WhenTargetRemovedOutsideHistory_SkipStepWithStatusMessage()
     {
         var element = new SbSwitch { X = 1, Y = 1, Address = 5 };
-        var call = new TimetableCall { ScheduledArrival = BaseTime, ScheduledDeparture = BaseTime.AddMinutes(2) };
-        var service = new TimetableService { ServiceNumber = "R1", Calls = [call] };
+        var stop = new Station { Id = Guid.NewGuid(), Name = "Stop 1" };
+        var journey = new Journey { Id = Guid.NewGuid(), Name = "Line A", Stations = [stop] };
+        var station = new Station { Id = Guid.NewGuid(), Name = "Central", Platforms = [new Platform { Id = Guid.NewGuid(), Name = "1", Number = 1 }] };
         var project = new Project
         {
             Name = "P",
             SignalBoxPlan = new SignalBoxPlan { Elements = [element] },
-            TimetableServices = [service]
+            Stations = [station],
+            Journeys = [journey]
         };
         var session = CreateSession(new Solution { Projects = [project] });
         var props = CreateSignalBoxProperties(session);
@@ -515,6 +752,39 @@ internal static class MultiPageUndoRedoAcceptanceTests
         props.SetElementAddress(9);
         project.SignalBoxPlan.Elements.Remove(element);
 
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Undo(), Is.False);
+            Assert.That(session.History.StatusMessage, Is.Not.Null.And.Not.Empty);
+        }
+
+        session.History.Clear();
+        using var timetable = new TimetablePageViewModel(
+            session,
+            new TimetableEvaluationService(),
+            new StubTimetableOperations(),
+            new TimetableTimingService(new FixedTimeProvider(BaseTime)),
+            Mock.Of<ITimetableRuntimeProjectionService>(),
+            new EventBus(NullLogger<EventBus>.Instance),
+            NullLogger<TimetablePageViewModel>.Instance,
+            new FixedTimeProvider(BaseTime));
+        await timetable.RefreshAsync().ConfigureAwait(false);
+        await timetable.AddServiceCommand.ExecuteAsync(null).ConfigureAwait(false);
+        timetable.SelectedService = timetable.Services.Single();
+        timetable.SelectedService.Name = "Renamed";
+        session.History.CommitCoalescing();
+
+        // Remove the TimetableService outside history -> Undo rename skips safely with StatusMessage
+        var svc = project.TimetableServices.Single();
+        project.TimetableServices.Remove(svc);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Undo(), Is.False);
+            Assert.That(session.History.StatusMessage, Is.Not.Null.And.Not.Empty);
+        }
+
+        // Remove the Project outside history -> stale Redo/Undo of Add/Shift skips cleanly
+        session.Solution.Projects.Remove(project);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(session.History.Undo(), Is.False);
@@ -532,9 +802,12 @@ internal static class MultiPageUndoRedoAcceptanceTests
             Journeys = [new Journey { Name = "J", EventPlan = new JourneyEventPlan() }]
         };
         var session = CreateSession(new Solution { Projects = [project] });
+        session.SelectedJourney = session.SelectedProject!.Journeys[0];
         using var planVm = new SignalBoxPlanViewModel(project.SignalBoxPlan, session, project);
+        using var library = TestWorkflowLibraries.Create(session, Mock.Of<IDialogService>());
+        using var eventManager = new EventManagerViewModel(session, library);
 
-        var weakRef = CreateAndEvictSignalBoxElement(planVm, session);
+        var (signalBoxRef, eventRef, weakPropsRef) = CreateAndEvictTargets(planVm, eventManager, session);
         for (var i = 0; i < 110; i++)
         {
             planVm.Name = $"Box {i}";
@@ -545,16 +818,55 @@ internal static class MultiPageUndoRedoAcceptanceTests
         GC.WaitForPendingFinalizers();
         GC.Collect();
 
-        Assert.That(weakRef.IsAlive, Is.False, "Evicted SignalBox element should be eligible for GC.");
+        // Keep session.History alive to prove WeakStepAppliedSubscriber does not pin SignalBoxPropertiesViewModel.
+        Assert.That(session.History.UndoCount, Is.GreaterThan(0));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(signalBoxRef.IsAlive, Is.False, "Evicted SignalBox element should be eligible for GC.");
+            Assert.That(eventRef.IsAlive, Is.False, "Evicted JourneyEvent should be eligible for GC.");
+            Assert.That(weakPropsRef.IsAlive, Is.False, "WeakStepAppliedSubscriber must allow SignalBoxPropertiesViewModel GC.");
+        }
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static WeakReference CreateAndEvictSignalBoxElement(SignalBoxPlanViewModel planVm, SolutionSession session)
+    private static (WeakReference SignalBoxRef, WeakReference EventRef, WeakReference PropsRef) CreateAndEvictTargets(
+        SignalBoxPlanViewModel planVm,
+        EventManagerViewModel eventManager,
+        SolutionSession session)
     {
         var added = planVm.AddSwitch(1, 1);
         planVm.RemoveElement(added);
-        _ = session.History.UndoCount;
-        return new WeakReference(added);
+        eventManager.AddEventCommand.Execute(null);
+        var addedEvent = session.SelectedJourney!.Model.EventPlan.Events[0];
+        eventManager.SelectedEvent = eventManager.Events[0];
+        eventManager.DeleteSelectedEventCommand.Execute(null);
+        var transientProps = CreateSignalBoxProperties(session);
+        _ = transientProps.ElementName;
+        return (new WeakReference(added), new WeakReference(addedEvent), new WeakReference(transientProps));
+    }
+
+    [Test]
+    public static void EventManagerAndSignalBoxTextInputs_CommitOnLostFocusAndEnterWithoutTextChanged()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Moba.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        Assert.That(directory, Is.Not.Null, "Could not locate repository root.");
+        var eventManagerXaml = File.ReadAllText(Path.Combine(directory!.FullName, "MOBAflow", "View", "EventManagerPage.xaml"));
+        var signalBoxPropsXaml = File.ReadAllText(Path.Combine(directory.FullName, "MOBAflow", "Controls", "SignalBox", "SignalBoxPropertiesControl.xaml"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(eventManagerXaml, Does.Contain("LostFocus=\"OnCountLostFocus\""));
+            Assert.That(eventManagerXaml, Does.Contain("KeyDown=\"OnCountKeyDown\""));
+            Assert.That(signalBoxPropsXaml, Does.Contain("ElementNameBox"));
+            Assert.That(signalBoxPropsXaml, Does.Contain("LostFocus=\"OnElementNameLostFocus\""));
+            Assert.That(signalBoxPropsXaml, Does.Contain("KeyDown=\"OnElementNameKeyDown\""));
+            Assert.That(signalBoxPropsXaml, Does.Not.Contain("TextChanged=\"OnElementNameTextChanged\""));
+        }
     }
 
     private static SignalBoxPropertiesViewModel CreateSignalBoxProperties(ISolutionSession session)

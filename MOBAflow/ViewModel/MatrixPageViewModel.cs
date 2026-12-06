@@ -32,6 +32,8 @@ public sealed partial class MatrixPageViewModel : ObservableObject, IDisposable
     private uint selectedColorArgb = ToArgb(Colors.Red);
     private bool isLoading;
     private bool isDisposed;
+    private int activeEditScopeCount;
+    private Project? pendingModifiedProject;
 
     [ObservableProperty]
     private Color selectedColor = Colors.Red;
@@ -324,7 +326,9 @@ public sealed partial class MatrixPageViewModel : ObservableObject, IDisposable
     private void AttachMatrix(ViewModel5x5 matrix)
     {
         matrix.DeleteCommand = DeleteMatrixCommand;
-        matrix.EditScopeFactory = description => solutionSession.History.BeginScope(description);
+        matrix.EditScopeFactory = description => new DeferredNotificationScope(
+            this,
+            solutionSession.History.BeginScope(description));
         matrix.PropertyChanged += OnMatrixPropertyChanged;
     }
 
@@ -417,8 +421,77 @@ public sealed partial class MatrixPageViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (activeEditScopeCount > 0)
+        {
+            pendingModifiedProject = project;
+            return;
+        }
+
         solutionSession.NotifyProjectEdited(project);
         QueueSaveSolution();
+    }
+
+    private void EndEditScope(bool completed)
+    {
+        if (activeEditScopeCount <= 0)
+        {
+            return;
+        }
+
+        activeEditScopeCount--;
+        if (activeEditScopeCount == 0 && pendingModifiedProject is { } project)
+        {
+            pendingModifiedProject = null;
+            if (completed)
+            {
+                NotifyProjectModified(project);
+            }
+        }
+    }
+
+    private sealed partial class DeferredNotificationScope : ISolutionHistoryScope
+    {
+        private readonly MatrixPageViewModel _owner;
+        private readonly ISolutionHistoryScope _inner;
+        private bool _completed;
+        private bool _disposed;
+
+        public DeferredNotificationScope(MatrixPageViewModel owner, ISolutionHistoryScope inner)
+        {
+            _owner = owner;
+            _inner = inner;
+            _owner.activeEditScopeCount++;
+        }
+
+        public void Complete()
+        {
+            _completed = true;
+            _inner.Complete();
+        }
+
+        public void Rollback()
+        {
+            _completed = false;
+            _inner.Rollback();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            try
+            {
+                _inner.Dispose();
+            }
+            finally
+            {
+                _owner.EndEditScope(_completed);
+            }
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Auto-save matrix changes failed")]

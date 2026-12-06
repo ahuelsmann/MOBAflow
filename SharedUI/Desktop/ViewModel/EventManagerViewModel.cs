@@ -52,8 +52,9 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
         _session.History.HistoryChanged += OnHistoryChanged;
         _session.History.PropertyChanged += OnHistoryPropertyChanged;
         WorkflowLibrary.PropertyChanged += OnWorkflowLibraryPropertyChanged;
-        SelectedJourney = _session.SelectedJourney;
-        Refresh();
+        var initialJourney = _session.SelectedJourney;
+        SelectedJourney = initialJourney;
+        if (initialJourney is null) Refresh();
     }
 
     public JourneysPageViewModel? JourneysPage { get; }
@@ -392,8 +393,9 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
         if (e.PropertyName == nameof(IProjectContext.SelectedJourney)) SelectedJourney = _session.SelectedJourney;
         if (e.PropertyName == nameof(IProjectContext.SelectedProject))
         {
+            var previousJourney = SelectedJourney;
             SelectedJourney = _session.SelectedJourney;
-            Refresh();
+            if (ReferenceEquals(previousJourney, SelectedJourney)) Refresh();
         }
     }
 

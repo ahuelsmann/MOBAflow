@@ -44,15 +44,30 @@ internal static class MatrixPageViewModelHistoryTests
         var model = project.Matrices.Single();
         var vm = page.Matrices.Single();
 
-        // 2. Rename matrix
+        // 2. Rename matrix (with coalesced Name edits before CommitCoalescing + UI-only SelectedColor exclusion)
+        page.SelectedColor = Color.FromArgb(255, 0, 255, 0);
+        Assert.That(session.History.UndoCount, Is.EqualTo(1));
+        vm.Name = "Signal";
         vm.Name = "Signal Hp0";
         session.History.CommitCoalescing();
         Assert.That((session.History.UndoCount, model.Name), Is.EqualTo((2, "Signal Hp0")));
 
-        // 3. Paint a cell (and group a 3-cell stroke into one step)
-        page.SelectedColor = Color.FromArgb(255, 0, 255, 0);
+        // 3. Paint a cell, test cancelled drag stroke rollback, then complete a 3-cell stroke into one step
         vm.PaintCellCommand.Execute(0);
         Assert.That((session.History.UndoCount, model.Cells[0]), Is.EqualTo((3, 0xFF00FF00u)));
+
+        using (vm.BeginEditScope("Cancelled drag stroke"))
+        {
+            vm.PaintCellCommand.Execute(3);
+            vm.PaintCellCommand.Execute(4);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.UndoCount, Is.EqualTo(3), "Uncompleted stroke must roll back without pushing a step.");
+            Assert.That(model.Cells[3], Is.EqualTo(MatrixImage.OffColorArgb));
+            Assert.That(page.Matrices.Single().GetCellColorArgb(3), Is.EqualTo(MatrixImage.OffColorArgb));
+        }
 
         using (var stroke = vm.BeginEditScope("Paint matrix pixels"))
         {
@@ -117,13 +132,43 @@ internal static class MatrixPageViewModelHistoryTests
             Assert.That((project.Matrices.Count, page.Matrices.Count), Is.EqualTo((0, 0)));
         }
 
-        // Redo all 5 steps
-        for (var i = 0; i < 5; i++)
+        // Redo step-by-step verifying ViewModel + Domain sync at every step
+        using (Assert.EnterMultipleScope())
         {
-            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(session.History.Redo(), Is.True); // Add
+            Assert.That(project.Matrices.Single(), Is.SameAs(model));
+            Assert.That(page.Matrices.Single().Name, Is.EqualTo("New Matrix"));
+        }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Redo(), Is.True); // Rename
+            Assert.That((model.Name, page.Matrices.Single().Name), Is.EqualTo(("Signal Hp0", "Signal Hp0")));
+        }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Redo(), Is.True); // Paint cell 0
+            Assert.That((model.Cells[0], page.Matrices.Single().GetCellColorArgb(0)), Is.EqualTo((0xFF00FF00u, 0xFF00FF00u)));
+        }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Redo(), Is.True); // Grouped stroke
+            Assert.That((model.Cells[0], model.Cells[1], model.Cells[2]),
+                Is.EqualTo((MatrixImage.OffColorArgb, 0xFF00FF00u, 0xFF00FF00u)));
+            Assert.That(page.Matrices.Single().GetCellColorArgb(1), Is.EqualTo(0xFF00FF00u));
+        }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Redo(), Is.True); // Delete
+            Assert.That((project.Matrices.Count, page.Matrices.Count), Is.EqualTo((0, 0)));
         }
 
-        Assert.That((project.Matrices.Count, page.Matrices.Count), Is.EqualTo((0, 0)));
+        // Stale Undo when project removed outside history skips safely with status message
+        session.Solution.Projects.Remove(project);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.Undo(), Is.False);
+            Assert.That(session.History.StatusMessage, Is.Not.Null.And.Not.Empty);
+        }
     }
 
     [Test]

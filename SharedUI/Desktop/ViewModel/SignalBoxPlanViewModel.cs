@@ -419,6 +419,9 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
 
         if (modelIndex >= 0)
         {
+            if (SelectedElement?.Id == element.Id)
+                SelectedElement = null;
+
             RecordHistory("Delete signal box element", Restore, Delete, IsPlanInSolution);
         }
 

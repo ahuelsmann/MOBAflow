@@ -339,7 +339,8 @@ sealed partial class SignalBoxPage : IDisposable
     private void OnPlanViewModelPropertyChanging(object? sender, PropertyChangingEventArgs args)
     {
         _ = sender;
-        if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement))
+        if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement)
+            && !ViewModel.Session.History.IsApplyingHistory)
         {
             PropertiesControl?.CommitPendingEdits();
         }
@@ -390,6 +391,9 @@ sealed partial class SignalBoxPage : IDisposable
                 return;
             }
 
+            var focusTargetLayer = CanvasControl.FocusTargetLayer;
+            var focused = SignalBoxCanvasControl.GetFocusedElementTarget(CanvasControl.XamlRoot, focusTargetLayer);
+
             _planViewModel.Refresh();
             foreach (var element in _planViewModel.Elements.ToList())
             {
@@ -399,6 +403,11 @@ sealed partial class SignalBoxPage : IDisposable
             _propertiesViewModel.SelectedElement = _planViewModel.SelectedElement;
             _propertiesViewModel.RefreshSelectedElement();
             UpdateElementCount();
+
+            if (focused is { } target)
+            {
+                SignalBoxCanvasControl.RestoreElementFocus(focusTargetLayer, target.Element, target.State);
+            }
         });
     }
 
@@ -423,6 +432,7 @@ sealed partial class SignalBoxPage : IDisposable
             return false;
         }
 
+        PropertiesControl?.CommitPendingEdits();
         _planViewModel.RemoveElement(selected);
         if (StatusText != null)
         {
@@ -460,6 +470,7 @@ sealed partial class SignalBoxPage : IDisposable
         SignalBoxElementEventArgs args)
     {
         _ = sender;
+        PropertiesControl?.CommitPendingEdits();
         _planViewModel?.RemoveElement(args.Element);
     }
 }

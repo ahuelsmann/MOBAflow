@@ -128,6 +128,11 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     public void SetElementName(string value)
     {
+        if (!CanMutateElement)
+        {
+            return;
+        }
+
         var element = SelectedElement;
         if (element is null ||
             string.Equals(element.Name, value, StringComparison.Ordinal))
@@ -148,7 +153,7 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     public void SetElementAddress(int value)
     {
-        if (value is < 1 or > MaximumElementAddress)
+        if (!CanMutateElement || value is < 1 or > MaximumElementAddress)
         {
             return;
         }
@@ -186,7 +191,7 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     public void SelectMultiplexer(string? articleNumber)
     {
-        if (SelectedElement is not SbSignal signal)
+        if (!CanMutateElement || SelectedElement is not SbSignal signal)
         {
             return;
         }
@@ -241,7 +246,8 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     public void SelectMainSignalArticle(string articleNumber)
     {
-        if (SelectedElement is not SbSignal signal ||
+        if (!CanMutateElement ||
+            SelectedElement is not SbSignal signal ||
             !ContainsArticle(MainSignalOptions, articleNumber) ||
             string.Equals(signal.MainSignalArticleNumber, articleNumber, StringComparison.Ordinal))
         {
@@ -261,7 +267,7 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     public void SelectDistantSignalArticle(string? articleNumber)
     {
-        if (SelectedElement is not SbSignal signal)
+        if (!CanMutateElement || SelectedElement is not SbSignal signal)
         {
             return;
         }
@@ -292,7 +298,8 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
     public void SetBaseAddress(int value)
     {
-        if (SelectedElement is not SbSignal signal ||
+        if (!CanMutateElement ||
+            SelectedElement is not SbSignal signal ||
             value is < 1 or > MaximumMultiplexerAddress ||
             signal.BaseAddress == value)
         {
@@ -320,7 +327,8 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
     private void Rotate(int rotation)
     {
         var element = SelectedElement;
-        if (element is null ||
+        if (!CanMutateElement ||
+            element is null ||
             rotation is not (0 or 90 or 180 or 270) ||
             element.Rotation == rotation)
         {
@@ -506,9 +514,12 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
         }
     }
 
+    private bool CanMutateElement => _session is null || !_session.History.IsApplyingHistory;
+
     private void SetSpeedIndicator(int? value, bool isTopIndicator)
     {
-        if (SelectedElement is not SbSignal signal ||
+        if (!CanMutateElement ||
+            SelectedElement is not SbSignal signal ||
             value is < 0 or > 999)
         {
             return;
@@ -536,7 +547,8 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
             signal,
             isTopIndicator ? "Edit top speed indicator" : "Edit bottom speed indicator",
             undo: () => ApplySpeedIndicator(signal, isTopIndicator, currentValue),
-            redo: () => ApplySpeedIndicator(signal, isTopIndicator, serializedValue));
+            redo: () => ApplySpeedIndicator(signal, isTopIndicator, serializedValue),
+            coalesceKey: $"SbElement:{signal.Id}:{(isTopIndicator ? "TopSpeedIndicator" : "BottomSpeedIndicator")}");
         PublishChange(signal, requiresVisualRefresh: true, requiresPersistence: true);
     }
 
@@ -564,11 +576,13 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
 
         var project = _session.SelectedProject?.Model;
         var plan = project?.SignalBoxPlan;
-        Func<bool>? canApply = project is not null && plan is not null && plan.Elements.Contains(element)
-            ? () => _session.Solution.Projects.Contains(project)
-                && ReferenceEquals(project.SignalBoxPlan, plan)
-                && plan.Elements.Contains(element)
-            : null;
+        Func<bool>? canApply = project is null
+            ? null
+            : plan is not null && plan.Elements.Contains(element)
+                ? () => _session.Solution.Projects.Contains(project)
+                    && ReferenceEquals(project.SignalBoxPlan, plan)
+                    && plan.Elements.Contains(element)
+                : () => _session.Solution.Projects.Contains(project);
         _session.History.Record(description, undo, redo, canApply, coalesceKey, owner: project);
     }
 
@@ -629,11 +643,7 @@ public sealed partial class SignalBoxPropertiesViewModel : ObservableObject
         signal.DistantSignalArticleNumber = state.DistantSignalArticleNumber;
         if (ReferenceEquals(SelectedElement, signal))
         {
-            if (signal.IsMultiplexed)
-            {
-                RefreshSignalProjection(signal);
-            }
-            else
+            if (!signal.IsMultiplexed)
             {
                 MainSignalOptions = [];
                 DistantSignalOptions = [];
