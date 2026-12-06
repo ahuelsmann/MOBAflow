@@ -298,6 +298,7 @@ sealed partial class SignalBoxPage : IDisposable
         {
             _planViewModel = new SignalBoxPlanViewModel(project.SignalBoxPlan, ViewModel.Session, project);
             _planViewModel.PlanRefreshing += OnPlanViewModelRefreshing;
+            _planViewModel.CommitPendingEditsRequested += OnPlanViewModelCommitPendingEditsRequested;
             _planViewModel.PropertyChanging += OnPlanViewModelPropertyChanging;
             _planViewModel.PropertyChanged += OnPlanViewModelPropertyChanged;
             _planViewModel.Elements.CollectionChanged += OnElementsCollectionChanged;
@@ -370,6 +371,7 @@ sealed partial class SignalBoxPage : IDisposable
         }
 
         _planViewModel.PlanRefreshing -= OnPlanViewModelRefreshing;
+        _planViewModel.CommitPendingEditsRequested -= OnPlanViewModelCommitPendingEditsRequested;
         _planViewModel.PropertyChanging -= OnPlanViewModelPropertyChanging;
         _planViewModel.PropertyChanged -= OnPlanViewModelPropertyChanged;
         _planViewModel.Elements.CollectionChanged -= OnElementsCollectionChanged;
@@ -384,11 +386,24 @@ sealed partial class SignalBoxPage : IDisposable
         DetachPlanViewModel();
     }
 
+    private void OnPlanViewModelCommitPendingEditsRequested(object? sender, EventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!ViewModel.Session.History.IsApplyingHistory)
+        {
+            PropertiesControl?.CommitPendingEdits();
+        }
+    }
+
     private void OnPlanViewModelRefreshing(object? sender, EventArgs e)
     {
         _ = sender;
         _ = e;
-        if (_pendingRestoreFocus is null && DispatcherQueue.HasThreadAccess && CanvasControl != null)
+        if (_pendingRestoreFocus is null
+            && ViewModel.Session.History.IsApplyingHistory
+            && DispatcherQueue.HasThreadAccess
+            && CanvasControl != null)
         {
             _pendingRestoreFocus = SignalBoxCanvasControl.GetFocusedElementTarget(
                 CanvasControl.XamlRoot,

@@ -535,29 +535,36 @@ internal static class MultiPageUndoRedoAcceptanceTests
         using var planVm = new SignalBoxPlanViewModel(project.SignalBoxPlan, session, project);
         var props = CreateSignalBoxProperties(session);
         var pendingRename = "A2";
-        var refreshingSawNonEmpty = false;
+        var firstRefreshCoords = new List<(int X, int Y)>();
         planVm.PlanRefreshing += (_, _) =>
         {
-            if (planVm.Elements.Count > 0)
+            if (session.History.IsApplyingHistory && firstRefreshCoords.Count == 0 && planVm.Elements.Contains(elemB))
             {
-                refreshingSawNonEmpty = true;
+                firstRefreshCoords.Add((elemB.X, elemB.Y));
             }
         };
 
-        planVm.SelectedElement = elemA;
-        props.SelectedElement = elemA;
-        planVm.PropertyChanging += (_, args) =>
+        void FlushPendingRename()
         {
-            if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement)
-                && !session.History.IsApplyingHistory
-                && pendingRename is not null)
+            if (!session.History.IsApplyingHistory && pendingRename is not null)
             {
                 props.SetElementName(pendingRename);
                 pendingRename = null;
             }
+        }
+
+        planVm.SelectedElement = elemA;
+        props.SelectedElement = elemA;
+        planVm.CommitPendingEditsRequested += (_, _) => FlushPendingRename();
+        planVm.PropertyChanging += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SignalBoxPlanViewModel.SelectedElement))
+            {
+                FlushPendingRename();
+            }
         };
 
-        // Move a DIFFERENT element while A has an uncommitted name edit -> Rename A must commit BEFORE Move B.
+        // 1. Move a DIFFERENT element while A has an uncommitted name edit -> Rename A must commit BEFORE Move B.
         Assert.That(planVm.MoveElement(elemB.Id, 4, 4), Is.True);
         using (Assert.EnterMultipleScope())
         {
@@ -567,18 +574,35 @@ internal static class MultiPageUndoRedoAcceptanceTests
             Assert.That(session.History.UndoDescription, Is.EqualTo("Move signal box element"));
         }
 
-        // First Undo reverses Move B (while keeping A2) AND PlanRefreshing fires synchronously before Elements clears.
+        // First Undo reverses Move B AND PlanRefreshing fires BEFORE RefreshElementVisual resets elemB coordinates.
         Assert.That(session.History.Undo(), Is.True);
         using (Assert.EnterMultipleScope())
         {
+            Assert.That(firstRefreshCoords, Has.Count.EqualTo(1));
+            Assert.That(firstRefreshCoords[0], Is.EqualTo((4, 4)));
             Assert.That((elemB.X, elemB.Y), Is.EqualTo((2, 2)));
             Assert.That(elemA.Name, Is.EqualTo("A2"));
-            Assert.That(refreshingSawNonEmpty, Is.True);
             Assert.That(session.History.Undo(), Is.True);
             Assert.That(elemA.Name, Is.EqualTo("A1"));
         }
 
-        // Placing a new element while B has an uncommitted name edit commits Rename B BEFORE Add.
+        // 2. Move the ALREADY-SELECTED element A while it has an uncommitted name edit -> Rename commits separately BEFORE Move.
+        pendingRename = "A3";
+        Assert.That(planVm.MoveElement(elemA.Id, 1, 0), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(elemA.Name, Is.EqualTo("A3"));
+            Assert.That((elemA.X, elemA.Y), Is.EqualTo((1, 0)));
+            Assert.That(session.History.UndoCount, Is.EqualTo(2));
+            Assert.That(session.History.UndoDescription, Is.EqualTo("Move signal box element"));
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That((elemA.X, elemA.Y), Is.EqualTo((0, 0)));
+            Assert.That(elemA.Name, Is.EqualTo("A3"));
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(elemA.Name, Is.EqualTo("A1"));
+        }
+
+        // 3. Placing a new element while B has an uncommitted name edit commits Rename B BEFORE Add as two distinct steps.
         pendingRename = "B2";
         planVm.SelectedElement = elemB;
         props.SelectedElement = elemB;
@@ -587,7 +611,13 @@ internal static class MultiPageUndoRedoAcceptanceTests
         {
             Assert.That(added, Is.Not.Null);
             Assert.That(elemB.Name, Is.EqualTo("B2"));
+            Assert.That(session.History.UndoCount, Is.EqualTo(2));
             Assert.That(session.History.UndoDescription, Does.StartWith("Add signal box"));
+            Assert.That(session.History.Undo(), Is.True); // Undo Add only
+            Assert.That(project.SignalBoxPlan.Elements, Does.Not.Contain(added));
+            Assert.That(elemB.Name, Is.EqualTo("B2"));
+            Assert.That(session.History.Undo(), Is.True); // Undo Rename B separately
+            Assert.That(elemB.Name, Is.EqualTo("B1"));
         }
     }
 
@@ -1023,6 +1053,7 @@ internal static class MultiPageUndoRedoAcceptanceTests
         {
             Assert.That(eventManagerXaml, Does.Contain("LostFocus=\"OnCountLostFocus\""));
             Assert.That(eventManagerXaml, Does.Contain("KeyDown=\"OnCountKeyDown\""));
+            Assert.That(eventManagerXaml, Does.Not.Contain("TextChanged="));
             Assert.That(signalBoxPropsXaml, Does.Contain("ElementNameBox"));
             Assert.That(signalBoxPropsXaml, Does.Contain("LostFocus=\"OnElementNameLostFocus\""));
             Assert.That(signalBoxPropsXaml, Does.Contain("KeyDown=\"OnElementNameKeyDown\""));

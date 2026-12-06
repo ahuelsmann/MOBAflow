@@ -137,16 +137,21 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public int ElementCount => Elements.Count;
 
     /// <summary>
-    /// Raised immediately before <see cref="Refresh"/> clears and rebuilds <see cref="Elements"/>.
+    /// Raised immediately before <see cref="Refresh"/> or a history replay mutates <see cref="Elements"/>.
     /// </summary>
     public event EventHandler? PlanRefreshing;
+
+    /// <summary>
+    /// Raised before a canvas action records a history step so the host can flush any pending text edits.
+    /// </summary>
+    public event EventHandler? CommitPendingEditsRequested;
 
     /// <summary>
     /// Refreshes all collections from the underlying model.
     /// </summary>
     public void Refresh()
     {
-        PlanRefreshing?.Invoke(this, EventArgs.Empty);
+        NotifyElementsUpdating();
         var selectedId = SelectedElement?.Id;
         Elements.Clear();
         foreach (var element in _model.Elements)
@@ -202,6 +207,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
         }
 
         // Flush pending edits on any previously selected element before starting the history scope.
+        CommitPendingEditsRequested?.Invoke(this, EventArgs.Empty);
         if (SelectedElement is not null)
         {
             SelectedElement = null;
@@ -260,7 +266,8 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
             SelectedElement = element;
         }
 
-        // Commit pending edits on a previously selected element before recording the move step.
+        // Commit pending edits on the selected element (same or different) before recording the move step.
+        CommitPendingEditsRequested?.Invoke(this, EventArgs.Empty);
         if (!ReferenceEquals(SelectedElement, element))
         {
             SelectedElement = element;
@@ -385,6 +392,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
             return;
         }
 
+        NotifyElementsUpdating();
         Elements.RemoveAt(index);
         Elements.Insert(index, element);
     }
@@ -395,6 +403,11 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
     public void RemoveElement(SbElement element)
     {
         ArgumentNullException.ThrowIfNull(element);
+        if (!_suppressSave && (_session is null || !_session.History.IsApplyingHistory))
+        {
+            CommitPendingEditsRequested?.Invoke(this, EventArgs.Empty);
+        }
+
         var modelIndex = _model.Elements.IndexOf(element);
         var viewIndex = Elements.IndexOf(element);
         var removedConnections = _model.Connections
@@ -403,6 +416,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
 
         void Delete()
         {
+            NotifyElementsUpdating();
             if (SelectedElement?.Id == element.Id)
                 SelectedElement = null;
 
@@ -413,6 +427,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
 
         void Restore()
         {
+            NotifyElementsUpdating();
             if (!_model.Elements.Contains(element))
             {
                 _model.Elements.Insert(Math.Clamp(modelIndex, 0, _model.Elements.Count), element);
@@ -473,6 +488,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
 
         void Insert()
         {
+            NotifyElementsUpdating();
             if (!_model.Elements.Contains(element))
             {
                 if (modelIndex >= 0 && modelIndex <= _model.Elements.Count)
@@ -495,6 +511,7 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
 
         void Delete()
         {
+            NotifyElementsUpdating();
             if (SelectedElement?.Id == element.Id)
                 SelectedElement = null;
 
@@ -557,6 +574,9 @@ public sealed partial class SignalBoxPlanViewModel : ObservableObject, IViewMode
         _session.NotifyProjectEdited(_project);
         _session.SaveSolutionInternalAsync().Observe();
     }
+
+    private void NotifyElementsUpdating() =>
+        PlanRefreshing?.Invoke(this, EventArgs.Empty);
 
     private bool IsPlanInSolution() =>
         _session is null || _project is null
