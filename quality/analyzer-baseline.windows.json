@@ -320,13 +320,6 @@
       "project": "MOBAflow",
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA1062",
-      "path": "MOBAflow/Controls/Matrix/ViewModel5x5.cs",
-      "count": 1
-    },
-    {
-      "project": "MOBAflow",
-      "targetFramework": "net10.0-windows10.0.22621.0",
-      "ruleId": "CA1062",
       "path": "MOBAflow/Converter/FunctionSymbolImageBehavior.cs",
       "count": 4
     },
@@ -1190,13 +1183,6 @@
       "ruleId": "CA1848",
       "path": "MOBAflow/View/WorkflowsPage.xaml.cs",
       "count": 2
-    },
-    {
-      "project": "MOBAflow",
-      "targetFramework": "net10.0-windows10.0.22621.0",
-      "ruleId": "CA1848",
-      "path": "MOBAflow/ViewModel/MatrixPageViewModel.cs",
-      "count": 1
     },
     {
       "project": "MOBAflow",
@@ -2071,14 +2057,14 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "MVVMTK0045",
       "path": "MOBAflow/Controls/Matrix/ViewModel5x5.cs",
-      "count": 27
+      "count": 1
     },
     {
       "project": "MOBAflow",
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "MVVMTK0045",
       "path": "MOBAflow/ViewModel/MatrixPageViewModel.cs",
-      "count": 2
+      "count": 1
     },
     {
       "project": "MOBAflow",

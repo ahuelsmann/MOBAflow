@@ -2518,13 +2518,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
-      "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
       "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
       "count": 5
     },
@@ -3156,13 +3149,6 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE0360",
       "path": "SharedUI/ViewModel/JourneyViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE2002",
-      "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
       "count": 1
     },
     {
