@@ -125,8 +125,11 @@ public static class SolutionHistoryEdits
         }
 
         // Suppressed auto-save (loading, batch edits) stays suppressed for steps too.
+        // The runtime works on its own snapshot of the project: it must see an added or removed item right away.
+        // Undo and redo refresh it through the history (StepApplied); only the forward step is announced here.
         if (!session.IsAutoSaveSuppressed)
         {
+            session.NotifyProjectEdited(project);
             session.SaveSolutionInternalAsync().Observe(onSaveFailed);
         }
     }

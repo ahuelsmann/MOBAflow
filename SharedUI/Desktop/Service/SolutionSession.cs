@@ -437,6 +437,14 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     }
 
     /// <inheritdoc />
+    public void NotifyProjectEdited(Project project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        _projectRuntimes.UpdateAsync(project).Observe(ex => LogRuntimeUpdateFailed(_logger, ex));
+        ModelChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+    }
+
+    /// <inheritdoc />
     public IDisposable SuppressAutoSave()
     {
         Interlocked.Increment(ref _autoSaveSuppressionCount);
@@ -631,7 +639,11 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private static bool IsDerivedMember(object? owner, string? name) =>
         (owner as Type ?? owner?.GetType()) is { } type
         && ((typeof(WorkflowActionViewModel).IsAssignableFrom(type) && WorkflowActionViewModel.IsDerivedOrPresentationOnly(name))
-            || (typeof(WorkflowViewModel).IsAssignableFrom(type) && name is nameof(WorkflowViewModel.Actions) or nameof(WorkflowViewModel.ActionSummary)));
+            || (typeof(WorkflowViewModel).IsAssignableFrom(type) && name is nameof(WorkflowViewModel.Actions) or nameof(WorkflowViewModel.ActionSummary))
+            // The project statistics follow its collections; the collection steps announce themselves (NotifyProjectEdited).
+            || (typeof(ProjectViewModel).IsAssignableFrom(type) && name is nameof(ProjectViewModel.JourneyCount) or nameof(ProjectViewModel.StationCount)
+                or nameof(ProjectViewModel.WorkflowCount) or nameof(ProjectViewModel.TrainCount) or nameof(ProjectViewModel.LocomotiveCount)
+                or nameof(ProjectViewModel.WagonCount)));
 
     private static bool IsNonPersistentProperty(string? name) =>
         name is not null

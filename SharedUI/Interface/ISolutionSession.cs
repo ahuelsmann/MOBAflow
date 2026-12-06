@@ -95,6 +95,13 @@ public interface ISolutionSession : IProjectContext
     /// <summary>Stops saving on changes of <paramref name="source"/>.</summary>
     void UntrackChanges(INotifyPropertyChanged source);
 
+    /// <summary>
+    /// Tells the session that a step changed the collections of <paramref name="project"/> (not a property edit): the
+    /// project runtime gets the new snapshot, so removed items stop acting, and <see cref="ModelChanged"/> is raised.
+    /// Undo and redo do this themselves.
+    /// </summary>
+    void NotifyProjectEdited(Project project);
+
     /// <summary>Suppresses property-driven auto-save until the returned scope is disposed.</summary>
     IDisposable SuppressAutoSave();
 

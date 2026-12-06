@@ -261,6 +261,77 @@ internal static partial class SolutionSessionHistoryTests
     }
 
     [Test]
+    public static async Task ForwardWorkflowAndActionSteps_RefreshTheProjectRuntimeOnceAndRaiseModelChanged()
+    {
+        var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [Say("First"), Say("Second")] }] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out var runtime);
+        using var library = WorkflowLibrary(session);
+        var workflow = session.SelectedProject!.Workflows[0];
+        var modelChanged = 0;
+        session.ModelChanged += (_, _) => modelChanged++;
+
+        void Expect(string step, Action act)
+        {
+            runtime.Invocations.Clear();
+            modelChanged = 0;
+            act();
+            using (Assert.EnterMultipleScope())
+            {
+                runtime.Verify(x => x.UpdateAsync(project, It.IsAny<CancellationToken>()), Times.Once, step);
+                Assert.That(modelChanged, Is.EqualTo(1), step);
+            }
+        }
+
+        Expect("add action", () => library.AddActionCommand.Execute(ActionType.Announcement));
+        Expect("delete action", () => library.DeleteSelectedActionCommand.Execute(null));
+        Expect("move action", () => { library.SelectActionCommand.Execute(workflow.Actions[0]); library.MoveSelectedActionDownCommand.Execute(null); });
+        Expect("drag action", () => { workflow.Actions.Move(1, 0); workflow.CommitActionOrder(); });
+        runtime.Invocations.Clear();
+        await library.CreateWorkflowCommand.ExecuteAsync(null).ConfigureAwait(false);
+        Expect("delete workflow", () => library.DeleteSelectedWorkflowCommand.Execute(null));
+    }
+
+    [Test]
+    public static void CommandEdit_AfterUndoAndRedoOfTheAddress_EncodesTheRedoneAddress()
+    {
+        var action = new WorkflowAction
+        {
+            Name = "Drive", Type = ActionType.Command, Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
+        };
+        var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var command = (CommandViewModel)session.SelectedProject!.Workflows[0].Actions[0];
+
+        command.Address = 7;
+        session.History.Undo();
+        session.History.Redo();
+        command.Speed = 40;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(action.Command!.Address, Is.EqualTo(7));
+            Assert.That(command.Address, Is.EqualTo(7));
+            Assert.That(command.Speed, Is.EqualTo(40));
+        }
+    }
+
+    [Test]
+    public static void ReorderReplay_WhenTheActionsChangedMeanwhile_IsSkippedAndKeepsTheList()
+    {
+        var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [Say("First"), Say("Second"), Say("Third")] }] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        using var library = WorkflowLibrary(session);
+        var workflow = session.SelectedProject!.Workflows[0];
+        workflow.Actions.Move(2, 0);
+        workflow.CommitActionOrder();
+        workflow.Actions.RemoveAt(1);
+
+        var undone = session.History.Undo();
+
+        Assert.That((undone, project.Workflows[0].Actions.Count), Is.EqualTo((false, 2)));
+    }
+
+    [Test]
     public static async Task JourneyPageSaveFailure_IsShownToTheUser()
     {
         var project = new Project { Name = "P" };

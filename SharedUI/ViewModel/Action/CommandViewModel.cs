@@ -164,6 +164,14 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             using var scope = BeginEditScope("Edit command bytes");
             Cmd.BytesBase64 = newB64;
             _decodedCommand = DecodeBytes();
+            // The stored fields follow the bytes, so the next encoding starts from the replayed values.
+            if (_decodedCommand is { IsValid: true } decoded)
+            {
+                Cmd.Address = decoded.Address;
+                Cmd.Speed = decoded.Speed;
+                Cmd.Direction = decoded.Direction;
+            }
+
             OnPropertyChanged(nameof(Bytes));
             OnPropertyChanged(nameof(DecodedCommand));
             OnPropertyChanged(nameof(Address));

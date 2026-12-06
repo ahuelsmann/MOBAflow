@@ -291,15 +291,21 @@ public sealed partial class WorkflowLibraryViewModel : ObservableObject, IDispos
 
         void Apply(IReadOnlyList<WorkflowActionViewModel> order)
         {
-            workflow.ApplyActionOrder(order);
-            if (ReferenceEquals(_orderWorkflow, workflow)) _actionOrderBaseline = order;
+            if (workflow.ApplyActionOrder(order) && ReferenceEquals(_orderWorkflow, workflow)) _actionOrderBaseline = order;
         }
+
+        // The step only applies while the workflow still holds exactly these actions (else it is skipped).
+        bool SameActions() => workflow.Actions.Count == before.Count && before.All(workflow.Actions.Contains);
 
         _session.History.Record($"Reorder actions of workflow {workflow.Name}",
             undo: () => Apply(before), redo: () => Apply(after),
-            canApply: () => _session.Solution.Projects.Contains(project.Model) && project.Model.Workflows.Contains(workflow.Model),
+            canApply: () => _session.Solution.Projects.Contains(project.Model) && project.Model.Workflows.Contains(workflow.Model) && SameActions(),
             owner: project.Model);
-        if (!_session.IsAutoSaveSuppressed) _session.SaveSolutionInternalAsync().Observe(ReportSaveFailed);
+        if (!_session.IsAutoSaveSuppressed)
+        {
+            _session.NotifyProjectEdited(project.Model);
+            _session.SaveSolutionInternalAsync().Observe(ReportSaveFailed);
+        }
     }
 
     private void ReportSaveFailed(Exception exception) => _logger.LogWarning(exception, "Workflow auto-save failed");

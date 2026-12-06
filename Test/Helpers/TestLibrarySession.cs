@@ -83,6 +83,10 @@ internal sealed partial class TestLibrarySession : ISolutionSession
     public int SaveCount { get; private set; }
     public TaskCompletionSource Saved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    public int ProjectEditedCount { get; private set; }
+
+    public void NotifyProjectEdited(Project project) => ProjectEditedCount++;
+
     public Task SaveSolutionInternalAsync()
     {
         SaveCount++;
