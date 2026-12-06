@@ -535,12 +535,16 @@ internal static class MultiPageUndoRedoAcceptanceTests
         using var planVm = new SignalBoxPlanViewModel(project.SignalBoxPlan, session, project);
         var props = CreateSignalBoxProperties(session);
         var pendingRename = "A2";
-        var firstRefreshCoords = new List<(int X, int Y)>();
+        var collectionChangedCount = 0;
+        bool? firstRefreshSawElement = null;
+        int? collectionChangedAtFirstRefresh = null;
+        planVm.Elements.CollectionChanged += (_, _) => collectionChangedCount++;
         planVm.PlanRefreshing += (_, _) =>
         {
-            if (session.History.IsApplyingHistory && firstRefreshCoords.Count == 0 && planVm.Elements.Contains(elemB))
+            if (session.History.IsApplyingHistory && collectionChangedAtFirstRefresh is null)
             {
-                firstRefreshCoords.Add((elemB.X, elemB.Y));
+                collectionChangedAtFirstRefresh = collectionChangedCount;
+                firstRefreshSawElement = planVm.Elements.Contains(elemB);
             }
         };
 
@@ -574,12 +578,15 @@ internal static class MultiPageUndoRedoAcceptanceTests
             Assert.That(session.History.UndoDescription, Is.EqualTo("Move signal box element"));
         }
 
-        // First Undo reverses Move B AND PlanRefreshing fires BEFORE RefreshElementVisual resets elemB coordinates.
+        // First Undo reverses Move B AND PlanRefreshing fires BEFORE Elements.CollectionChanged mutates the focus layer.
+        collectionChangedCount = 0;
+        collectionChangedAtFirstRefresh = null;
+        firstRefreshSawElement = null;
         Assert.That(session.History.Undo(), Is.True);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(firstRefreshCoords, Has.Count.EqualTo(1));
-            Assert.That(firstRefreshCoords[0], Is.EqualTo((4, 4)));
+            Assert.That(collectionChangedAtFirstRefresh, Is.Zero);
+            Assert.That(firstRefreshSawElement, Is.True);
             Assert.That((elemB.X, elemB.Y), Is.EqualTo((2, 2)));
             Assert.That(elemA.Name, Is.EqualTo("A2"));
             Assert.That(session.History.Undo(), Is.True);
@@ -587,7 +594,10 @@ internal static class MultiPageUndoRedoAcceptanceTests
         }
 
         // 2. Move the ALREADY-SELECTED element A while it has an uncommitted name edit -> Rename commits separately BEFORE Move.
+        planVm.SelectedElement = elemA;
+        props.SelectedElement = elemA;
         pendingRename = "A3";
+        Assert.That(planVm.SelectedElement, Is.SameAs(elemA));
         Assert.That(planVm.MoveElement(elemA.Id, 1, 0), Is.True);
         using (Assert.EnterMultipleScope())
         {
@@ -603,9 +613,9 @@ internal static class MultiPageUndoRedoAcceptanceTests
         }
 
         // 3. Placing a new element while B has an uncommitted name edit commits Rename B BEFORE Add as two distinct steps.
-        pendingRename = "B2";
         planVm.SelectedElement = elemB;
         props.SelectedElement = elemB;
+        pendingRename = "B2";
         var added = planVm.PlaceElement("TrackStraight", 6, 6);
         using (Assert.EnterMultipleScope())
         {
