@@ -21,7 +21,7 @@ public partial class Z21
     /// LAN_X_SET_LOCO_DRIVE: 0xE4 0x13 Adr_MSB Adr_LSB RVVVVVVV XOR
     /// </summary>
     /// <param name="address">DCC locomotive address (1-9999)</param>
-    /// <param name="speed">Speed value (0-126, where 0=stop)</param>
+    /// <param name="speed">Speed step 0-126 (0=stop). The wire value is step + 1 (V=1 is emergency stop, never sent here).</param>
     /// <param name="forward">True = forward direction, False = backward</param>
     /// <param name="cancellationToken">Cancellation token</param>
     public async Task SetLocoDriveAsync(int address, int speed, bool forward, CancellationToken cancellationToken = default)

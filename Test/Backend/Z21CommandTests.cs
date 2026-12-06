@@ -132,8 +132,112 @@ internal sealed class Z21CommandTests
         {
             Assert.That(forward[8] & 0x80, Is.EqualTo(0x80), "Forward sets bit 7.");
             Assert.That(backward[8] & 0x80, Is.EqualTo(0x00), "Reverse clears bit 7.");
-            Assert.That(forward[8] & 0x7F, Is.EqualTo(10), "Lower 7 bits carry the speed.");
+            Assert.That(forward[8] & 0x7F, Is.EqualTo(11), "Lower 7 bits carry step + 1 (V=0 stop, V=1 emergency stop).");
         });
+    }
+
+    // Z21 LAN protocol 4.3.2 (128 steps): V = 0 stop, V = 1 emergency stop, V = step + 1 for step 1..126.
+    private static readonly object[][] SpecDriveVectors =
+    [
+        [3, 0, true, "0A 00 40 00 E4 13 00 03 80 74"],
+        [3, 0, false, "0A 00 40 00 E4 13 00 03 00 F4"],
+        [3, 1, true, "0A 00 40 00 E4 13 00 03 82 76"],
+        [3, 126, true, "0A 00 40 00 E4 13 00 03 FF 0B"],
+        [3, 50, true, "0A 00 40 00 E4 13 00 03 B3 47"],
+        [3, 50, false, "0A 00 40 00 E4 13 00 03 33 C7"],
+        [127, 0, true, "0A 00 40 00 E4 13 00 7F 80 08"],
+        [128, 0, true, "0A 00 40 00 E4 13 C0 80 80 37"],
+        [1000, 0, true, "0A 00 40 00 E4 13 C3 E8 80 5C"],
+        [9999, 0, true, "0A 00 40 00 E4 13 E7 0F 80 9F"],
+    ];
+
+    private static byte[] Hex(string text) =>
+        text.Split(' ').Select(part => Convert.ToByte(part, 16)).ToArray();
+
+    [TestCaseSource(nameof(SpecDriveVectors))]
+    public void BuildSetLocoDrive_MatchesSpecVector(int address, int step, bool forward, string expectedHex)
+    {
+        Assert.That(Z21Command.BuildSetLocoDrive(address, step, forward), Is.EqualTo(Hex(expectedHex)));
+    }
+
+    [TestCaseSource(nameof(SpecDriveVectors))]
+    public void TryParseSetLocoDrive_DecodesSpecVector(int address, int step, bool forward, string expectedHex)
+    {
+        var ok = Z21Command.TryParseSetLocoDrive(Hex(expectedHex), out var parsedAddress, out var parsedStep, out var parsedForward, out var emergency);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ok, Is.True);
+            Assert.That(parsedAddress, Is.EqualTo(address));
+            Assert.That(parsedStep, Is.EqualTo(step));
+            Assert.That(parsedForward, Is.EqualTo(forward));
+            Assert.That(emergency, Is.False);
+        }
+    }
+
+    [TestCase(0, 0)]
+    [TestCase(10000, 0)]
+    [TestCase(-1, 0)]
+    [TestCase(3, -1)]
+    [TestCase(3, 127)]
+    public void BuildSetLocoDrive_OutOfRange_Throws(int address, int step)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Z21Command.BuildSetLocoDrive(address, step, true));
+    }
+
+    [Test]
+    public void TryParseSetLocoDrive_RoundTripsGrid()
+    {
+        foreach (var address in new[] { 1, 3, 127, 128, 255, 256, 1000, 9999 })
+        foreach (var step in new[] { 0, 1, 2, 50, 125, 126 })
+        foreach (var forward in new[] { true, false })
+        {
+            var frame = Z21Command.BuildSetLocoDrive(address, step, forward);
+            var ok = Z21Command.TryParseSetLocoDrive(frame, out var a, out var s, out var f, out var e);
+            Assert.That((ok, a, s, f, e), Is.EqualTo((true, address, step, forward, false)), $"{address}/{step}/{forward}");
+        }
+    }
+
+    [Test]
+    public void TryParseSetLocoDrive_EmergencyStopValue_ReportsFlagWithStepZero()
+    {
+        var frame = Hex("0A 00 40 00 E4 13 00 03 81 75");
+
+        var ok = Z21Command.TryParseSetLocoDrive(frame, out var address, out var step, out var forward, out var emergency);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ok, Is.True);
+            Assert.That((address, step, forward, emergency), Is.EqualTo((3, 0, true, true)));
+        }
+    }
+
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 46", TestName = "TryParseSetLocoDrive_BadChecksum")]
+    [TestCase("0B 00 40 00 E4 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_BadDeclaredLength")]
+    [TestCase("0A 00 40 01 E4 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_BadHeaderHighByte")]
+    [TestCase("0A 00 41 00 E4 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_BadHeaderLowByte")]
+    [TestCase("0A 00 40 00 E3 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_WrongXHeader")]
+    [TestCase("0A 00 40 00 E4 14 00 03 B3 40", TestName = "TryParseSetLocoDrive_UnknownDb0")]
+    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "TryParseSetLocoDrive_AddressZero")]
+    [TestCase("09 00 40 00 E4 13 00 03 B3", TestName = "TryParseSetLocoDrive_TooShort")]
+    [TestCase("0B 00 40 00 E4 13 00 03 B3 47 00", TestName = "TryParseSetLocoDrive_TooLong")]
+    public void TryParseSetLocoDrive_RejectsMalformedFrames(string hex)
+    {
+        Assert.That(Z21Command.TryParseSetLocoDrive(Hex(hex), out _, out _, out _, out _), Is.False);
+    }
+
+    [Test]
+    public void TryParseSetLocoDrive_EmptyInput_ReturnsFalse()
+    {
+        Assert.That(Z21Command.TryParseSetLocoDrive(ReadOnlySpan<byte>.Empty, out _, out _, out _, out _), Is.False);
+    }
+
+    [TestCase("0A 00 40 00 E4 10 00 03 B3 44")]
+    [TestCase("0A 00 40 00 E4 12 00 03 B3 46")]
+    public void TryParseSetLocoDrive_AcceptsOtherSpeedStepModes(string hex)
+    {
+        var ok = Z21Command.TryParseSetLocoDrive(Hex(hex), out var address, out _, out _, out _);
+        Assert.That((ok, address), Is.EqualTo((true, 3)));
     }
 
     [Test]

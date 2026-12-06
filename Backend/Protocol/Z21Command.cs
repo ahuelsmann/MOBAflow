@@ -107,19 +107,25 @@ public static class Z21Command
     }
 
     /// <summary>
-    /// Builds LAN_X_SET_LOCO_DRIVE command for 128 speed steps.
+    /// Builds LAN_X_SET_LOCO_DRIVE command for 128 speed steps (Z21 LAN protocol 4.3.2).
     /// Format: 0xE4 0x13 Adr_MSB Adr_LSB RVVVVVVV XOR
     /// </summary>
     /// <param name="address">DCC locomotive address (1-9999)</param>
-    /// <param name="speed">Speed value (0=stop, 1=emergency stop, 2-127=speed 1-126)</param>
-    /// <param name="forward">True = forward direction</param>
+    /// <param name="speed">Speed step 0-126 (0 = stop). Encoded as V = step + 1 for step 1-126; V = 1 (emergency stop) is never produced.</param>
+    /// <param name="forward">True = forward direction (R = 1)</param>
+    /// <exception cref="ArgumentOutOfRangeException">Address or speed step is outside the valid range.</exception>
     public static byte[] BuildSetLocoDrive(int address, int speed, bool forward)
     {
+        if (address < 1 || address > 9999)
+            throw new ArgumentOutOfRangeException(nameof(address), "DCC address must be 1-9999");
+        if (speed < 0 || speed > 126)
+            throw new ArgumentOutOfRangeException(nameof(speed), "Speed step must be 0-126");
+
         var (adrMsb, adrLsb) = EncodeLocoAddress(address);
 
-        // Speed byte: bit 7 = direction (1=forward), bits 0-6 = speed
-        // Speed encoding for 128 steps: 0=stop, 1=emergency stop, 2-127=speed 1-126
-        byte speedByte = (byte)((forward ? 0x80 : 0x00) | (speed & 0x7F));
+        // RVVVVVVV, 128 steps: V = 0 stop, V = 1 emergency stop, V = step + 1 for step 1..126.
+        var v = speed == 0 ? 0 : speed + 1;
+        byte speedByte = (byte)((forward ? 0x80 : 0x00) | v);
 
         // DB0 = 0x13 for 128 speed steps
         byte db0 = 0x13;
@@ -137,6 +143,50 @@ public static class Z21Command
                 speedByte,                               // Direction + Speed
                 xor                                      // XOR checksum
         ];
+    }
+
+    /// <summary>
+    /// Strictly parses a complete LAN_X_SET_LOCO_DRIVE frame (length 0x0A, header 40 00, X-header 0xE4,
+    /// DB0 0x10/0x12/0x13, valid XOR). Fails closed on anything else.
+    /// </summary>
+    /// <param name="frame">Complete frame including the LAN header.</param>
+    /// <param name="address">Decoded address (14-bit mask 0x3FFF), 1-9999 when the result is true.</param>
+    /// <param name="speedStep">Decoded step: V = 0 and V = 1 give 0, V &gt;= 2 gives V - 1.</param>
+    /// <param name="forward">Direction bit R.</param>
+    /// <param name="isEmergencyStop">True when V = 1.</param>
+    /// <returns>True when the frame is a well-formed drive command.</returns>
+    public static bool TryParseSetLocoDrive(ReadOnlySpan<byte> frame, out int address, out int speedStep, out bool forward, out bool isEmergencyStop)
+    {
+        address = 0;
+        speedStep = 0;
+        forward = false;
+        isEmergencyStop = false;
+
+        if (frame.Length != 0x0A ||
+            frame[0] != 0x0A || frame[1] != 0x00 ||
+            frame[2] != Z21Protocol.Header.LAN_X_HEADER || frame[3] != 0x00 ||
+            frame[4] != Z21Protocol.XHeader.X_SET_LOCO_DRIVE ||
+            (frame[5] != 0x10 && frame[5] != 0x12 && frame[5] != 0x13))
+        {
+            return false;
+        }
+
+        var xor = (byte)0;
+        for (var i = 4; i < 9; i++)
+            xor ^= frame[i];
+        if (xor != frame[9])
+            return false;
+
+        var parsedAddress = ((frame[6] << 8) | frame[7]) & 0x3FFF;
+        if (parsedAddress < 1 || parsedAddress > 9999)
+            return false;
+
+        var v = frame[8] & 0x7F;
+        address = parsedAddress;
+        forward = (frame[8] & 0x80) != 0;
+        isEmergencyStop = v == 1;
+        speedStep = v <= 1 ? 0 : v - 1;
+        return true;
     }
 
     /// <summary>
