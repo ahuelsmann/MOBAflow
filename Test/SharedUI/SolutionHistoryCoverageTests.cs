@@ -157,7 +157,7 @@ internal static class SolutionHistoryCoverageTests
     {
         ["Solution.SchemaVersion"] = "Format marker written by the serializer, never edited by the user.",
         ["TrackPlanDocument.Version"] = "Format marker written by the track plan serializer, never edited by the user.",
-        ["TrackPlanDocument.LibraryId"] = "Catalog identifier fixed by the active track catalog, never edited directly by the user.",
+        ["TrackPlanDocument.LibraryId"] = "Default track catalog identifier for segments without an explicit library override, resolved from the active track catalog rather than edited directly by the user.",
         ["TrackPlanDocument.OffsetX"] = "Viewport scroll/pan state, deliberately outside solution undo/redo history.",
         ["TrackPlanDocument.OffsetY"] = "Viewport scroll/pan state, deliberately outside solution undo/redo history.",
         ["TrackPlanDocument.ZoomFactor"] = "Viewport zoom factor, deliberately outside solution undo/redo history.",
