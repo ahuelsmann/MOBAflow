@@ -134,12 +134,33 @@ internal static class SolutionHistoryCoverageTests
         ["TimetableCall.PlatformId"] = nameof(MultiPageUndoRedoAcceptanceTests.TimetableDefinitionsAndPolicy_AreUndoable_WhileRuntimeOperationsAndProjectionsAreExcluded),
         ["TimetableCall.ScheduledArrival"] = nameof(MultiPageUndoRedoAcceptanceTests.TimetableDefinitionsAndPolicy_AreUndoable_WhileRuntimeOperationsAndProjectionsAreExcluded),
         ["TimetableCall.ScheduledDeparture"] = nameof(MultiPageUndoRedoAcceptanceTests.TimetableDefinitionsAndPolicy_AreUndoable_WhileRuntimeOperationsAndProjectionsAreExcluded),
+
+        // Slice 4: TrackPlan editor integration (place, snap connections, grouped move, rotate, disconnect, delete, feedback InPort).
+        ["Project.TrackPlan"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanDocument.Segments"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanDocument.Connections"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.Id"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.Code"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.LibraryId"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.X"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.Y"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.RotationDegrees"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanSegment.InPort"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanConnection.SourceSegment"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanConnection.SourcePort"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanConnection.TargetSegment"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+        ["TrackPlanConnection.TargetPort"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>
     private static readonly Dictionary<string, string> Excluded = new(StringComparer.Ordinal)
     {
         ["Solution.SchemaVersion"] = "Format marker written by the serializer, never edited by the user.",
+        ["TrackPlanDocument.Version"] = "Format marker written by the track plan serializer, never edited by the user.",
+        ["TrackPlanDocument.LibraryId"] = "Catalog identifier fixed by the active track catalog, never edited directly by the user.",
+        ["TrackPlanDocument.OffsetX"] = "Viewport scroll/pan state, deliberately outside solution undo/redo history.",
+        ["TrackPlanDocument.OffsetY"] = "Viewport scroll/pan state, deliberately outside solution undo/redo history.",
+        ["TrackPlanDocument.ZoomFactor"] = "Viewport zoom factor, deliberately outside solution undo/redo history.",
     };
 
     [Test]
