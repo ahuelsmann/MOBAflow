@@ -2,7 +2,6 @@
 
 namespace Moba.Test.SharedUI;
 
-using Moba.Backend.Interface;
 using Moba.Domain;
 using Moba.Domain.Enum;
 using Moba.SharedUI.Desktop.ViewModel;
@@ -36,14 +35,14 @@ internal static partial class SolutionSessionHistoryTests
         using var library = WorkflowLibrary(session);
         var vm = session.SelectedProject!;
 
-        await library.CreateWorkflowCommand.ExecuteAsync(null);
+        await library.CreateWorkflowCommand.ExecuteAsync(null).ConfigureAwait(false);
         var created = project.Workflows.Single();
         Assert.That((session.History.UndoCount, session.History.UndoDescription), Is.EqualTo((1, "Add workflow New Workflow")));
         created.Actions.Add(Say("Hello"));
-        await library.DuplicateSelectedWorkflowCommand.ExecuteAsync(null);
+        await library.DuplicateSelectedWorkflowCommand.ExecuteAsync(null).ConfigureAwait(false);
         var duplicate = project.Workflows[1];
         Assert.That((session.History.UndoCount, session.History.UndoDescription), Is.EqualTo((2, "Duplicate workflow New Workflow Copy")));
-        await library.DeleteSelectedWorkflowCommand.ExecuteAsync(null);
+        await library.DeleteSelectedWorkflowCommand.ExecuteAsync(null).ConfigureAwait(false);
         Assert.That((project.Workflows, session.History.UndoCount), Is.EqualTo((new List<Workflow> { created }, 3)));
 
         session.History.Undo();
@@ -70,7 +69,7 @@ internal static partial class SolutionSessionHistoryTests
         var project = new Project { Name = "P", Journeys = [journey] };
         var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
         using var library = WorkflowLibrary(session);
-        await library.CreateWorkflowCommand.ExecuteAsync(null);
+        await library.CreateWorkflowCommand.ExecuteAsync(null).ConfigureAwait(false);
         var workflow = project.Workflows.Single();
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, WorkflowId = workflow.Id });
 
@@ -159,7 +158,8 @@ internal static partial class SolutionSessionHistoryTests
         var workflow = session.SelectedProject!.Workflows[0];
         var foreign = new WorkflowViewModel(new Workflow { Actions = [Say("Other")] }, TestViewModelServices.Default).Actions[0];
 
-        var applied = workflow.ApplyActionOrder(new List<WorkflowActionViewModel> { workflow.Actions[0], foreign });
+        List<WorkflowActionViewModel> order = [workflow.Actions[0], foreign];
+        var applied = workflow.ApplyActionOrder(order);
 
         Assert.That((applied, project.Workflows[0].Actions.Select(a => a.Name).ToList()), Is.EqualTo((false, new List<string> { "First", "Second" })));
     }

@@ -50,7 +50,6 @@ internal sealed class TestLibrarySession : ISolutionSession
         remove { /* never raised by this fake */ }
     }
 
-
     public ProjectViewModel? SelectedProject
     {
         get => _selectedProject;
