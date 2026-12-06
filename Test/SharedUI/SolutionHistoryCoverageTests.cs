@@ -9,9 +9,9 @@ using System.Reflection;
 using System.Text.Json.Serialization;
 
 /// <summary>
-/// <c>FR-017</c> coverage guard: every persisted member reachable from <see cref="Solution"/> is registered with the
-/// test that proves its edit is undoable, or with a documented exclusion. Warn-only until slice 5 makes it a hard
-/// failure; stale registry entries fail already.
+/// <c>FR-017</c> coverage guard: every persisted member reachable from <see cref="Solution"/> MUST be registered
+/// either in <see cref="Covered"/> with the test that proves its edit is undoable, or in <see cref="Excluded"/> with
+/// an explicit reason. Uncovered, stale, or missing-test entries fail the build.
 /// </summary>
 [TestFixture]
 internal static class SolutionHistoryCoverageTests
@@ -150,6 +150,68 @@ internal static class SolutionHistoryCoverageTests
         ["TrackPlanConnection.SourcePort"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
         ["TrackPlanConnection.TargetSegment"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
         ["TrackPlanConnection.TargetPort"] = nameof(TrackPlanUndoRedoAcceptanceTests.CrossPageEdits_LocomotiveJourneyEventManagerAndTrackPlan_UndoAndRedoInExactOrder),
+
+        // Slice 5: complete registration of tracked Domain property wrappers across rolling stock, trains, stations, journeys, platforms, and workflow action payloads.
+        ["Locomotive.Pos"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.DigitalAddress"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.Manufacturer"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.ArticleNumber"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.ColorPrimary"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.ColorSecondary"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.IsPushing"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.Details"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.InvoiceDate"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.DeliveryDate"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Locomotive.PhotoPath"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.Pos"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.DigitalAddress"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.Manufacturer"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.ArticleNumber"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.Series"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.ColorPrimary"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.ColorSecondary"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.Details"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.InvoiceDate"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.DeliveryDate"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Wagon.PhotoPath"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["PassengerWagon.WagonClass"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["GoodsWagon.Cargo"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Train.Name"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Train.Description"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Train.IsDoubleTraction"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Train.ServiceType"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Train.TrainType"] = nameof(SolutionSessionHistoryTests.RollingStockAndTrainProperties_EditsAreUndoableAndRedoable),
+        ["Journey.Description"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Journey.IsActive"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Journey.Text"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Station.Name"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Station.Description"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Station.IsExitOnLeft"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Station.Arrival"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Station.Departure"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Platform.Number"] = nameof(SolutionSessionHistoryTests.ActionRenumbering_IsNotAStepButPlatformNumberIsStillRecorded),
+        ["Platform.InPort"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["Platform.WorkflowId"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["AnnouncementActionPayload.VoiceName"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["AnnouncementActionPayload.Rate"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["PowerShellActionPayload.Arguments"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["SelectSignalAspectActionPayload.SignalAspect"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["SelectSignalAspectActionPayload.MultiplexerArticleNumber"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["SelectSignalAspectActionPayload.SignalArticleNumber"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["ChangeJourneyStopActionPayload.TargetStationId"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+        ["TrainDestinationDisplayActionPayload.DisplayDeviceId"] = nameof(SolutionSessionHistoryTests.JourneyStationPlatformAndActionPayloadProperties_EditsAreUndoableAndRedoable),
+
+        // Slice 4c: TrainControl function button appearance, CV backup imports, and inline whistle rule edits.
+        ["Locomotive.FunctionSymbols"] = nameof(SolutionSessionHistoryTests.TrainControlFunctionAppearance_EditsAreUndoableAndRedoable),
+        ["Locomotive.FunctionColors"] = nameof(SolutionSessionHistoryTests.TrainControlFunctionAppearance_EditsAreUndoableAndRedoable),
+        ["Locomotive.Decoder"] = nameof(SolutionSessionHistoryTests.ImportCvSnapshot_IsUndoableAndRedoable_WithoutRetainingViewModelOrCrossLocoBleed),
+        ["LocomotiveDecoderProfile.CvSnapshots"] = nameof(SolutionSessionHistoryTests.ImportCvSnapshot_IsUndoableAndRedoable_WithoutRetainingViewModelOrCrossLocoBleed),
+        ["LocomotiveWhistleRule.Name"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
+        ["LocomotiveWhistleRule.InPort"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
+        ["LocomotiveWhistleRule.FunctionIndex"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
+        ["LocomotiveWhistleRule.DelayMilliseconds"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
+        ["LocomotiveWhistleRule.ActiveDurationMilliseconds"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
+        ["LocomotiveWhistleRule.Enabled"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>
@@ -161,10 +223,89 @@ internal static class SolutionHistoryCoverageTests
         ["TrackPlanDocument.OffsetX"] = "Viewport scroll/pan state, deliberately outside solution undo/redo history.",
         ["TrackPlanDocument.OffsetY"] = "Viewport scroll/pan state, deliberately outside solution undo/redo history.",
         ["TrackPlanDocument.ZoomFactor"] = "Viewport zoom factor, deliberately outside solution undo/redo history.",
+
+        // Immutable or non-user-editable metadata, legacy fields, and upcoming Domain stubs with no UI editors.
+        ["WorkflowAction.Type"] = "Immutable action discriminator assigned when the action wrapper is constructed; never edited in place.",
+        ["Station.CityId"] = "City library lookup identifier; never edited after station creation (AddStationFromCity copies the station name).",
+        ["Station.PlatformNumber"] = "Legacy flat platform number superseded by Station.Platforms; no ViewModel or XAML editor binds it.",
+        ["Station.PlatformTag"] = "Legacy flat platform tag superseded by Station.Platforms; no ViewModel or XAML editor binds it.",
+        ["Station.Connections"] = "Upcoming travel-connections stub; ConnectingServiceViewModel exposes no editable properties.",
+        ["ConnectingService.Name"] = "Upcoming travel-connections stub; ConnectingServiceViewModel exposes no editable properties.",
+        ["Details.Axles"] = "Upcoming rolling-stock detail stub; no ViewModel or XAML editor exposes Details sub-fields.",
+        ["Details.Description"] = "Upcoming rolling-stock detail stub; no ViewModel or XAML editor exposes Details sub-fields.",
+        ["Details.Digital"] = "Upcoming rolling-stock detail stub; no ViewModel or XAML editor exposes Details sub-fields.",
+        ["Details.Epoch"] = "Upcoming rolling-stock detail stub; no ViewModel or XAML editor exposes Details sub-fields.",
+        ["Details.Power"] = "Upcoming rolling-stock detail stub; no ViewModel or XAML editor exposes Details sub-fields.",
+        ["Details.RailroadCompany"] = "Upcoming rolling-stock detail stub; no ViewModel or XAML editor exposes Details sub-fields.",
+
+        // Read-only / non-user-editable metadata (handbook function labels, decoder inventory/snapshot fields, whistle rule FK).
+        ["Locomotive.FunctionLabels"] = "Read-only handbook label metadata; no UI editor mutates it.",
+        ["LocomotiveDecoderProfile.Manufacturer"] = "Read-only decoder inventory metadata; no UI editor mutates it.",
+        ["LocomotiveDecoderProfile.Model"] = "Read-only decoder inventory metadata; no UI editor mutates it.",
+        ["LocomotiveDecoderProfile.SerialNumber"] = "Read-only decoder inventory metadata; no UI editor mutates it.",
+        ["LocomotiveDecoderProfile.FirmwareVersion"] = "Read-only decoder inventory metadata; no UI editor mutates it.",
+        ["LocomotiveDecoderProfile.Protocol"] = "Set from existing profile or DCC default on CV snapshot import; restored with Locomotive.Decoder and never edited individually.",
+        ["LocomotiveDecoderProfile.InstalledAt"] = "Read-only decoder inventory metadata; no UI editor mutates it.",
+        ["LocomotiveDecoderProfile.Notes"] = "Read-only decoder inventory metadata; no UI editor mutates it.",
+        ["DecoderCvSnapshot.Id"] = "Read-only imported snapshot identifier; adding/removing the snapshot is covered by LocomotiveDecoderProfile.CvSnapshots.",
+        ["DecoderCvSnapshot.Name"] = "Read-only imported CV snapshot metadata; adding/removing the snapshot is covered by LocomotiveDecoderProfile.CvSnapshots.",
+        ["DecoderCvSnapshot.CapturedAt"] = "Read-only imported CV snapshot timestamp; adding/removing the snapshot is covered by LocomotiveDecoderProfile.CvSnapshots.",
+        ["DecoderCvSnapshot.Source"] = "Read-only imported CV snapshot source; adding/removing the snapshot is covered by LocomotiveDecoderProfile.CvSnapshots.",
+        ["DecoderCvSnapshot.Values"] = "Read-only imported CV snapshot entries; adding/removing the snapshot is covered by LocomotiveDecoderProfile.CvSnapshots.",
+        ["DecoderCvValue.Number"] = "Read-only imported CV number; never edited in MOBAflow UI.",
+        ["DecoderCvValue.Value"] = "Read-only imported CV value; never edited in MOBAflow UI.",
+        ["DecoderCvValue.Description"] = "Read-only imported CV description; never edited in MOBAflow UI.",
+        ["LocomotiveWhistleRule.LocomotiveId"] = "Foreign key assigned on whistle rule creation; never edited by the user.",
+
+        // Interlocking definitions: no editor exists in MOBAflow yet (InterlockingControlViewModel is strictly read-only).
+        ["Project.Interlocking"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only); any future editor must record via ISolutionHistoryService and move these members to Covered.",
+        ["InterlockingDefinition.Turnouts"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["InterlockingDefinition.Signals"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["InterlockingDefinition.Blocks"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["InterlockingDefinition.Connections"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["InterlockingDefinition.Bindings"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutDefinition.Id"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutDefinition.Name"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutDefinition.Kind"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutDefinition.DecoderAddress"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutDefinition.Commands"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutDefinition.Confirmations"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutCommandMapping.Position"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutCommandMapping.Commands"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutAccessoryCommand.AddressOffset"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutAccessoryCommand.Output"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutAccessoryCommand.Activate"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutAccessoryCommand.Queue"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutConfirmationMapping.Position"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutConfirmationMapping.Conditions"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutFeedbackCondition.FunctionAddress"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["TurnoutFeedbackCondition.OutputPosition"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.Id"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.Name"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.BaseAddress"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.SignalSystem"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.IsMultiplexed"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.MultiplexerArticleNumber"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.MainSignalArticleNumber"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["SignalDefinition.DistantSignalArticleNumber"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockDefinition.Id"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockDefinition.Name"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockDefinition.Direction"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockDefinition.BoundaryElementIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockDefinition.FeedbackInputs"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockFeedbackInput.InPort"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockFeedbackInput.Role"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["BlockFeedbackInput.ActiveState"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["OperationalConnection.FromOperationalId"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["OperationalConnection.ToOperationalId"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["OperationalConnection.IsBidirectional"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["OperationalBinding.OperationalId"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["OperationalBinding.TrackSegmentIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["OperationalBinding.SignalBoxElementIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
     };
 
     [Test]
-    public static void PersistedMembers_AreCoveredOrExcluded_WarnsUntilSliceFive()
+    public static void PersistedMembers_AreAllCoveredOrExplicitlyExcluded()
     {
         var members = PersistedMembers();
         var uncovered = members.Where(m => !Covered.ContainsKey(m) && !Excluded.ContainsKey(m)).Order().ToList();
@@ -173,13 +314,9 @@ internal static class SolutionHistoryCoverageTests
 
         using (Assert.EnterMultipleScope())
         {
+            Assert.That(uncovered, Is.Empty, "Persisted Domain members without registered history coverage or an explicit exclusion");
             Assert.That(stale, Is.Empty, "Registry entries that are not persisted members any more");
             Assert.That(missingTests, Is.Empty, "Covered members whose test does not exist");
-        }
-
-        if (uncovered.Count > 0)
-        {
-            TestContext.Out.WriteLine($"Warning: {uncovered.Count} persisted member(s) have no registered history coverage yet: {string.Join(", ", uncovered)}");
         }
     }
 

@@ -347,14 +347,14 @@ internal static partial class SolutionSessionHistoryTests
 
         try
         {
-            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            var released = SpinWait.SpinUntil(() => { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); return !weakVm.TryGetTarget(out _); }, TimeSpan.FromSeconds(2));
             var picker = new Mock<IFilePickerService>();
             picker.Setup(x => x.BrowseForJsonFileAsync()).ReturnsAsync(() => { session.Solution.Projects.Remove(project); return path; });
             var detachedVm = TestRollingStockPages.CreateManagement(detector.Object, session, cvService, picker.Object);
             detachedVm.SetContext(project, locoB);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(weakVm.TryGetTarget(out _), Is.False);
+                Assert.That(released, Is.True);
                 Assert.That((locoA.Decoder?.CvSnapshots.Count, locoB.Decoder), Is.EqualTo((1, (LocomotiveDecoderProfile?)null)));
                 Assert.That((session.History.Undo(), locoA.Decoder), Is.EqualTo((true, (LocomotiveDecoderProfile?)null)));
                 Assert.That((session.History.Redo(), locoA.Decoder?.CvSnapshots.Single().Name), Is.EqualTo((true, "V1")));
