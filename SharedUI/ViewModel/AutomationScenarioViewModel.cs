@@ -256,12 +256,18 @@ public sealed class AutomationExpectationViewModel : ObservableObject, IViewMode
 public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWrapper<AutomationScenario>
 {
     private bool _isSyncing;
+    private string _lastName;
+    private double _lastPlaybackSpeed;
+    private AutomationInitialState _lastInitialState;
 
     /// <summary>Initializes a new <see cref="AutomationScenarioViewModel"/> wrapping <paramref name="model"/>.</summary>
     public AutomationScenarioViewModel(AutomationScenario model)
     {
         ArgumentNullException.ThrowIfNull(model);
         Model = model;
+        _lastName = model.Name;
+        _lastPlaybackSpeed = model.PlaybackSpeed;
+        _lastInitialState = model.InitialState;
 
         SelectedJourneyIds.CollectionChanged += OnSelectedJourneysChanged;
         SelectedWorkflowIds.CollectionChanged += OnSelectedWorkflowsChanged;
@@ -283,14 +289,26 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
     public string Name
     {
         get => Model.Name;
-        set => SetProperty(Model.Name, value, Model, static (m, v) => m.Name = v);
+        set
+        {
+            if (SetProperty(Model.Name, value, Model, static (m, v) => m.Name = v))
+            {
+                _lastName = value;
+            }
+        }
     }
 
     /// <summary>Gets or sets the finite positive playback speed multiplier (default 1.0).</summary>
     public double PlaybackSpeed
     {
         get => Model.PlaybackSpeed;
-        set => SetProperty(Model.PlaybackSpeed, value, Model, static (m, v) => m.PlaybackSpeed = v);
+        set
+        {
+            if (SetProperty(Model.PlaybackSpeed, value, Model, static (m, v) => m.PlaybackSpeed = v))
+            {
+                _lastPlaybackSpeed = value;
+            }
+        }
     }
 
     /// <summary>Gets or sets the explicit isolated initial state definition.</summary>
@@ -302,6 +320,7 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
             ArgumentNullException.ThrowIfNull(value);
             if (SetProperty(Model.InitialState, value, Model, static (m, v) => m.InitialState = v))
             {
+                _lastInitialState = value;
                 SyncInitialStateCollections();
             }
         }
@@ -333,9 +352,23 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
         _isSyncing = true;
         try
         {
-            OnPropertyChanged(nameof(Name));
-            OnPropertyChanged(nameof(PlaybackSpeed));
-            OnPropertyChanged(nameof(InitialState));
+            if (!string.Equals(_lastName, Model.Name, StringComparison.Ordinal))
+            {
+                _lastName = Model.Name;
+                OnPropertyChanged(nameof(Name));
+            }
+
+            if (!_lastPlaybackSpeed.Equals(Model.PlaybackSpeed))
+            {
+                _lastPlaybackSpeed = Model.PlaybackSpeed;
+                OnPropertyChanged(nameof(PlaybackSpeed));
+            }
+
+            if (!ReferenceEquals(_lastInitialState, Model.InitialState))
+            {
+                _lastInitialState = Model.InitialState;
+                OnPropertyChanged(nameof(InitialState));
+            }
 
             SyncScalarCollection(SelectedJourneyIds, Model.SelectedJourneyIds);
             SyncScalarCollection(SelectedWorkflowIds, Model.SelectedWorkflowIds);

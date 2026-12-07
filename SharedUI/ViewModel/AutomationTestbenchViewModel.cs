@@ -1,0 +1,933 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+
+namespace Moba.SharedUI.ViewModel;
+
+using Backend.Service.AutomationTestbench;
+
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+using Domain;
+
+using Interface;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Service;
+
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Globalization;
+
+/// <summary>
+/// Singleton CommunityToolkit ViewModel for the isolated Automation Testbench feature.
+/// Manages project-owned scenario definitions (saving through <see cref="ISolutionSession"/>)
+/// separately from private run execution, virtual-time controls, and trace/comparison projections
+/// (which never enter solution change tracking or trigger saves).
+/// </summary>
+public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDisposable, IAsyncDisposable
+{
+    private readonly ISolutionSession _session;
+    private readonly IDialogService _dialogService;
+    private readonly IUiDispatcher _uiDispatcher;
+    private readonly AutomationTestbenchService _testbenchService;
+    private readonly AutomationScenarioEditingService _editingService;
+    private readonly AutomationScenarioValidator _validator;
+    private readonly ILogger<AutomationTestbenchViewModel> _logger;
+
+    private ProjectViewModel? _attachedProject;
+    private AutomationScenarioViewModel? _attachedScenario;
+    private long _notificationGeneration;
+    private long _runGeneration;
+    private bool _isActivated;
+    private bool _disposed;
+
+    [ObservableProperty]
+    private AutomationScenarioViewModel? _selectedScenario;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEditingLocked))]
+    [NotifyPropertyChangedFor(nameof(CanEditScenario))]
+    [NotifyPropertyChangedFor(nameof(CanCreateScenario))]
+    [NotifyPropertyChangedFor(nameof(StatusSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasRetainedDrainFailure))]
+    [NotifyCanExecuteChangedFor(nameof(CreateScenarioCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DuplicateSelectedScenarioCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedScenarioCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReconcileInitialStateCommand))]
+    [NotifyCanExecuteChangedFor(nameof(PlayCommand))]
+    [NotifyCanExecuteChangedFor(nameof(PauseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SingleStepCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestartCommand))]
+    private AutomationRunnerState _runnerState = AutomationRunnerState.Idle;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResult))]
+    [NotifyPropertyChangedFor(nameof(TerminalStatus))]
+    [NotifyPropertyChangedFor(nameof(FirstMismatch))]
+    [NotifyPropertyChangedFor(nameof(HasMismatch))]
+    [NotifyPropertyChangedFor(nameof(RunErrorCode))]
+    [NotifyPropertyChangedFor(nameof(StatusSummaryText))]
+    private AutomationRunResult? _currentResult;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentVirtualTimeText))]
+    private long _currentVirtualTicks;
+
+    [ObservableProperty]
+    private double _playbackSpeed = 1.0;
+
+    [ObservableProperty]
+    private string? _controlErrorCode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasControlError))]
+    private string? _controlErrorMessage;
+
+    /// <summary>
+    /// Initializes a new <see cref="AutomationTestbenchViewModel"/> using project/session/dialog services
+    /// and isolated testbench execution control only.
+    /// </summary>
+    public AutomationTestbenchViewModel(
+        ISolutionSession session,
+        IDialogService dialogService,
+        IUiDispatcher uiDispatcher,
+        AutomationTestbenchService testbenchService,
+        AutomationScenarioEditingService? editingService = null,
+        AutomationScenarioValidator? validator = null,
+        ILogger<AutomationTestbenchViewModel>? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(dialogService);
+        ArgumentNullException.ThrowIfNull(uiDispatcher);
+        ArgumentNullException.ThrowIfNull(testbenchService);
+
+        _session = session;
+        _dialogService = dialogService;
+        _uiDispatcher = uiDispatcher;
+        _testbenchService = testbenchService;
+        _editingService = editingService ?? new AutomationScenarioEditingService();
+        _validator = validator ?? new AutomationScenarioValidator();
+        _logger = logger ?? NullLogger<AutomationTestbenchViewModel>.Instance;
+
+        _session.PropertyChanged += OnSessionPropertyChanged;
+        _session.SolutionLoaded += OnSolutionLoaded;
+        _session.History.StepApplied += OnHistoryStepApplied;
+
+        AttachProject(_session.SelectedProject);
+    }
+
+    /// <summary>Gets the persistent operator label identifying isolated test execution.</summary>
+    public string IsolatedRunBannerText => "Isolated test run";
+
+    /// <summary>Gets the persistent operator label identifying synthetic inputs.</summary>
+    public string SyntheticInputBannerText => "Synthetic input";
+
+    /// <summary>Gets whether runner state notifications are currently attached.</summary>
+    public bool IsActivated => _isActivated;
+
+    /// <summary>Gets the authoritative scenario wrappers owned by the currently selected project.</summary>
+    public ObservableCollection<AutomationScenarioViewModel>? Scenarios => _attachedProject?.AutomationScenarios;
+
+    /// <summary>Gets whether a project is currently selected.</summary>
+    public bool HasSelectedProject => _attachedProject is not null;
+
+    /// <summary>Gets whether a scenario is currently selected.</summary>
+    public bool HasSelectedScenario => SelectedScenario is not null;
+
+    /// <summary>Gets whether scenario definition editing is locked during active execution or drainage.</summary>
+    public bool IsEditingLocked =>
+        RunnerState is AutomationRunnerState.Validating
+            or AutomationRunnerState.Running
+            or AutomationRunnerState.Paused
+            or AutomationRunnerState.Cancelling;
+
+    /// <summary>Gets whether scenario creation is currently permitted.</summary>
+    public bool CanCreateScenario => HasSelectedProject && !IsEditingLocked;
+
+    /// <summary>Gets whether definition edits on the selected scenario are currently permitted.</summary>
+    public bool CanEditScenario => HasSelectedScenario && !IsEditingLocked;
+
+    /// <summary>Gets whether a recoverable control error is currently displayed.</summary>
+    public bool HasControlError => !string.IsNullOrWhiteSpace(ControlErrorMessage);
+
+    /// <summary>Gets whether a prior drain failure retains ownership and blocks replacement runs.</summary>
+    public bool HasRetainedDrainFailure => _testbenchService.HasRetainedDrainFailure;
+
+    /// <summary>Gets whether a terminal run result is currently projected.</summary>
+    public bool HasResult => CurrentResult is not null;
+
+    /// <summary>Gets the terminal run status of <see cref="CurrentResult"/>, if completed.</summary>
+    public AutomationRunStatus? TerminalStatus => CurrentResult?.Status;
+
+    /// <summary>Gets the first failed expectation outcome in saved expectation order, if any.</summary>
+    public AutomationComparisonOutcome? FirstMismatch => CurrentResult?.FirstMismatch;
+
+    /// <summary>Gets whether <see cref="CurrentResult"/> includes a failed expectation.</summary>
+    public bool HasMismatch => FirstMismatch is not null;
+
+    /// <summary>Gets the safe non-sensitive run error code when present.</summary>
+    public string? RunErrorCode => CurrentResult?.ErrorCode;
+
+    /// <summary>Gets the readable formatted virtual elapsed time.</summary>
+    public string CurrentVirtualTimeText =>
+        TimeSpan.FromTicks(Math.Max(0L, CurrentVirtualTicks)).ToString(@"hh\:mm\:ss\.fff", CultureInfo.InvariantCulture);
+
+    /// <summary>Gets the operator-readable status summary distinguishing all lifecycle and terminal states.</summary>
+    public string StatusSummaryText => RunnerState switch
+    {
+        AutomationRunnerState.Idle => "Idle — ready for isolated test run",
+        AutomationRunnerState.Validating => "Validating isolated scenario definition...",
+        AutomationRunnerState.Running => "Running isolated testbench...",
+        AutomationRunnerState.Paused => "Paused",
+        AutomationRunnerState.Cancelling => "Cancelling isolated testbench run...",
+        AutomationRunnerState.InvalidScenario => "Invalid scenario definition",
+        AutomationRunnerState.CompletedWithoutExpectations => "Completed without expectations (no expected behavior verified)",
+        AutomationRunnerState.Passed => "Passed — all expectations satisfied",
+        AutomationRunnerState.Mismatch => "Mismatch — expectation failed",
+        AutomationRunnerState.ExecutionFailed => "Execution failed",
+        AutomationRunnerState.Cancelled => "Cancelled",
+        AutomationRunnerState.TestbenchError => "Testbench error",
+        _ => RunnerState.ToString()
+    };
+
+    /// <summary>Gets pre-run definition validation issues for <see cref="SelectedScenario"/>.</summary>
+    public ObservableCollection<AutomationValidationIssue> ValidationIssues { get; } = [];
+
+    /// <summary>Gets whether <see cref="ValidationIssues"/> currently contains any issues.</summary>
+    public bool HasValidationIssues => ValidationIssues.Count > 0;
+
+    /// <summary>Gets validation issues reported by the latest invalid run.</summary>
+    public ObservableCollection<AutomationValidationIssue> RunValidationIssues { get; } = [];
+
+    /// <summary>Gets all comparison outcomes in saved expectation order for the latest run.</summary>
+    public ObservableCollection<AutomationComparisonOutcome> ComparisonOutcomes { get; } = [];
+
+    /// <summary>Gets the complete safe chronological trace entries captured by the active or latest run.</summary>
+    public ObservableCollection<AutomationTraceEntry> TraceEntries { get; } = [];
+
+    /// <summary>Gets the counter snapshots captured at run start after seeding.</summary>
+    public ObservableCollection<AutomationCounterSnapshot> InitialCounterSnapshots { get; } = [];
+
+    /// <summary>Gets the journey snapshots captured at run start after seeding.</summary>
+    public ObservableCollection<AutomationJourneySnapshot> InitialJourneySnapshots { get; } = [];
+
+    /// <summary>Gets the counter snapshots captured at run completion.</summary>
+    public ObservableCollection<AutomationCounterSnapshot> FinalCounterSnapshots { get; } = [];
+
+    /// <summary>Gets the journey snapshots captured at run completion.</summary>
+    public ObservableCollection<AutomationJourneySnapshot> FinalJourneySnapshots { get; } = [];
+
+    /// <summary>Gets the latest counter snapshots (live/paused or final).</summary>
+    public ObservableCollection<AutomationCounterSnapshot> CurrentCounterSnapshots { get; } = [];
+
+    /// <summary>Gets the latest journey snapshots showing activation and current stop.</summary>
+    public ObservableCollection<AutomationJourneySnapshot> CurrentJourneySnapshots { get; } = [];
+
+    /// <summary>
+    /// Attaches private runner notification subscriptions when the testbench surface becomes active.
+    /// Safe to call repeatedly.
+    /// </summary>
+    public void Activate()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        AttachProject(_session.SelectedProject);
+        if (_isActivated)
+        {
+            return;
+        }
+
+        _isActivated = true;
+        _testbenchService.StateChanged += OnRunnerStateChanged;
+        OnPropertyChanged(nameof(IsActivated));
+
+        SyncFromServiceSnapshot();
+    }
+
+    /// <summary>
+    /// Awaits joined cancellation and disposal of any active run before departing the testbench surface.
+    /// Does not detach subscriptions until drainage completes; callers should inspect
+    /// <see cref="AutomationControlResult.Accepted"/> before committing departure.
+    /// </summary>
+    public Task<AutomationControlResult> DrainActiveRunAsync() => _testbenchService.CancelIfActiveAsync();
+
+    /// <summary>
+    /// Performs joined cancellation/drainage of any active run, detaches private runner subscriptions,
+    /// and advances the notification generation so any already-queued callbacks are rejected.
+    /// </summary>
+    public async Task<AutomationControlResult> DeactivateAsync()
+    {
+        var result = await _testbenchService.CancelIfActiveAsync().ConfigureAwait(false);
+        _testbenchService.StateChanged -= OnRunnerStateChanged;
+        Interlocked.Increment(ref _notificationGeneration);
+        _isActivated = false;
+        OnPropertyChanged(nameof(IsActivated));
+        return result;
+    }
+
+    /// <summary>Creates a new scenario with explicit initial states for every journey and selects it.</summary>
+    [RelayCommand(CanExecute = nameof(CanCreateScenario))]
+    public Task<AutomationScenarioViewModel?> CreateScenarioAsync()
+    {
+        if (_attachedProject is not { } project)
+        {
+            return Task.FromResult<AutomationScenarioViewModel?>(null);
+        }
+
+        if (IsEditingLocked)
+        {
+            SetControlError("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            return Task.FromResult<AutomationScenarioViewModel?>(null);
+        }
+
+        ClearControlError();
+        var scenario = _editingService.CreateDefaultScenario(project.Model);
+        var created = _editingService.AddScenario(_session, project, scenario, "Add", ReportSaveFailed);
+        SelectedScenario = created;
+        return Task.FromResult<AutomationScenarioViewModel?>(created);
+    }
+
+    /// <summary>Deeply duplicates the selected scenario with renewed owned IDs and selects the copy.</summary>
+    [RelayCommand(CanExecute = nameof(CanEditScenario))]
+    public Task<AutomationScenarioViewModel?> DuplicateSelectedScenarioAsync()
+    {
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            return Task.FromResult<AutomationScenarioViewModel?>(null);
+        }
+
+        if (IsEditingLocked)
+        {
+            SetControlError("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            return Task.FromResult<AutomationScenarioViewModel?>(null);
+        }
+
+        ClearControlError();
+        var duplicate = _editingService.DuplicateScenario(_session, project, selected.Model, ReportSaveFailed);
+        SelectedScenario = duplicate;
+        return Task.FromResult<AutomationScenarioViewModel?>(duplicate);
+    }
+
+    /// <summary>Deletes the selected scenario after user confirmation.</summary>
+    [RelayCommand(CanExecute = nameof(CanEditScenario))]
+    public async Task<bool> DeleteSelectedScenarioAsync()
+    {
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            return false;
+        }
+
+        if (IsEditingLocked)
+        {
+            SetControlError("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            return false;
+        }
+
+        var confirmed = await _dialogService.ShowConfirmationAsync(
+            "Delete scenario",
+            $"Delete automation scenario '{selected.Name}'?",
+            "Delete",
+            "Cancel").ConfigureAwait(true);
+
+        if (!confirmed)
+        {
+            return false;
+        }
+
+        if (IsEditingLocked || !ReferenceEquals(_attachedProject, project) || !project.AutomationScenarios.Contains(selected))
+        {
+            if (IsEditingLocked)
+            {
+                SetControlError("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            }
+
+            return false;
+        }
+
+        ClearControlError();
+        var index = project.AutomationScenarios.IndexOf(selected);
+        var deleted = _editingService.DeleteScenario(_session, project, selected, ReportSaveFailed);
+        if (deleted)
+        {
+            SelectedScenario = project.AutomationScenarios.Count == 0
+                ? null
+                : project.AutomationScenarios[Math.Min(index, project.AutomationScenarios.Count - 1)];
+        }
+
+        return deleted;
+    }
+
+    /// <summary>Explicitly reconciles the selected scenario's initial journey state against current project journeys.</summary>
+    public bool TryReconcileInitialState()
+    {
+        return TryApplyDefinitionEdit(
+            "Reconcile scenario initial state",
+            model =>
+            {
+                if (_attachedProject is { } project)
+                {
+                    _editingService.ReconcileInitialState(model, project.Model);
+                }
+            });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditScenario))]
+    private void ReconcileInitialState() => TryReconcileInitialState();
+
+    /// <summary>Applies an undoable, persisted definition edit to the selected scenario unless editing is locked.</summary>
+    public bool TryApplyDefinitionEdit(string description, Action<AutomationScenario> mutate, string? coalesceKey = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        ArgumentNullException.ThrowIfNull(mutate);
+
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            SetControlError("control.no_scenario", "Select a scenario before editing.");
+            return false;
+        }
+
+        if (IsEditingLocked)
+        {
+            SetControlError("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            return false;
+        }
+
+        ClearControlError();
+        var applied = _editingService.ApplyScenarioMutation(
+            _session,
+            project.Model,
+            selected,
+            description,
+            mutate,
+            coalesceKey,
+            ReportSaveFailed);
+
+        ValidateSelectedScenario();
+        return applied;
+    }
+
+    /// <summary>Re-evaluates pre-run structural and project-relative validation issues for <see cref="SelectedScenario"/>.</summary>
+    [RelayCommand]
+    public void ValidateSelectedScenario()
+    {
+        ValidationIssues.Clear();
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            OnPropertyChanged(nameof(HasValidationIssues));
+            return;
+        }
+
+        var result = _validator.Validate(
+            project.Model,
+            selected.Model,
+            AutomationExecutionTarget.IsolatedTestbench,
+            project.Model.AutomationScenarios);
+
+        foreach (var issue in result.Issues)
+        {
+            ValidationIssues.Add(issue);
+        }
+
+        OnPropertyChanged(nameof(HasValidationIssues));
+    }
+
+    /// <summary>Starts an isolated run from idle/terminal state, or resumes when currently paused.</summary>
+    [RelayCommand(CanExecute = nameof(CanPlay))]
+    public async Task<AutomationControlResult> PlayAsync(CancellationToken cancellationToken = default)
+    {
+        if (_testbenchService.HasRetainedDrainFailure)
+        {
+            var blocked = RejectLocally("testbench.drain_failed", "Previous isolated runtime drain failed; runtime ownership is retained and replacement is blocked.");
+            return blocked;
+        }
+
+        if (RunnerState == AutomationRunnerState.Paused)
+        {
+            ClearControlError();
+            var resumed = await _testbenchService.PlayAsync(cancellationToken).ConfigureAwait(true);
+            ApplyControlResult(resumed);
+            return resumed;
+        }
+
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            return RejectLocally("control.no_scenario", "Select a scenario before starting an isolated run.");
+        }
+
+        if (IsIdleOrTerminal(RunnerState))
+        {
+            Interlocked.Increment(ref _runGeneration);
+            ClearControlError();
+        }
+
+        var result = await _testbenchService.PlayAsync(BuildRunRequest(project.Model, selected.Model), cancellationToken).ConfigureAwait(true);
+        ApplyControlResult(result);
+        return result;
+    }
+
+    /// <summary>Requests the active run to finish the current virtual instant and pause.</summary>
+    [RelayCommand(CanExecute = nameof(CanPause))]
+    public async Task<AutomationControlResult> PauseAsync()
+    {
+        var result = await _testbenchService.PauseAsync().ConfigureAwait(true);
+        ApplyControlResult(result);
+        return result;
+    }
+
+    /// <summary>Initializes (if idle/terminal) and advances exactly one virtual instant, then pauses or completes.</summary>
+    [RelayCommand(CanExecute = nameof(CanSingleStep))]
+    public async Task<AutomationControlResult> SingleStepAsync(CancellationToken cancellationToken = default)
+    {
+        if (_testbenchService.HasRetainedDrainFailure)
+        {
+            return RejectLocally("testbench.drain_failed", "Previous isolated runtime drain failed; runtime ownership is retained and replacement is blocked.");
+        }
+
+        if (RunnerState == AutomationRunnerState.Paused)
+        {
+            ClearControlError();
+            var stepped = await _testbenchService.SingleStepAsync(cancellationToken).ConfigureAwait(true);
+            ApplyControlResult(stepped);
+            return stepped;
+        }
+
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            return RejectLocally("control.no_scenario", "Select a scenario before stepping.");
+        }
+
+        if (IsIdleOrTerminal(RunnerState))
+        {
+            Interlocked.Increment(ref _runGeneration);
+            ClearControlError();
+        }
+
+        var result = await _testbenchService.SingleStepAsync(BuildRunRequest(project.Model, selected.Model), cancellationToken).ConfigureAwait(true);
+        ApplyControlResult(result);
+        return result;
+    }
+
+    /// <summary>Cancels the active isolated run and awaits complete owned drainage while retaining the trace.</summary>
+    [RelayCommand(CanExecute = nameof(CanCancel))]
+    public async Task<AutomationControlResult> CancelAsync()
+    {
+        var result = await _testbenchService.CancelAsync().ConfigureAwait(true);
+        ApplyControlResult(result);
+        return result;
+    }
+
+    /// <summary>Disposes any active run cleanly, revalidates current definitions, and starts a fresh isolated run.</summary>
+    [RelayCommand(CanExecute = nameof(CanRestart))]
+    public async Task<AutomationControlResult> RestartAsync(CancellationToken cancellationToken = default)
+    {
+        if (_testbenchService.HasRetainedDrainFailure)
+        {
+            return RejectLocally("testbench.drain_failed", "Previous isolated runtime drain failed; runtime ownership is retained and replacement is blocked.");
+        }
+
+        if (_attachedProject is not { } project || SelectedScenario is not { } selected)
+        {
+            return RejectLocally("control.no_scenario", "Select a scenario before restarting.");
+        }
+
+        var drained = await _testbenchService.CancelIfActiveAsync().ConfigureAwait(true);
+        if (!drained.Accepted || _testbenchService.HasRetainedDrainFailure)
+        {
+            ApplyControlResult(drained);
+            return drained;
+        }
+
+        Interlocked.Increment(ref _runGeneration);
+        ClearControlError();
+
+        var result = await _testbenchService.RestartAsync(BuildRunRequest(project.Model, selected.Model), cancellationToken).ConfigureAwait(true);
+        ApplyControlResult(result);
+        return result;
+    }
+
+    /// <summary>
+    /// Updates the finite positive wall-time playback speed. Updates the saved scenario definition when editing
+    /// is unlocked; during an active run updates only live pacing without saving definition changes.
+    /// </summary>
+    public AutomationControlResult SetPlaybackSpeed(double speed)
+    {
+        var result = _testbenchService.SetPlaybackSpeed(speed);
+        if (!result.Accepted)
+        {
+            ApplyControlResult(result);
+            return result;
+        }
+
+        ClearControlError();
+        PlaybackSpeed = speed;
+
+        if (!IsEditingLocked && SelectedScenario is { } selected)
+        {
+            selected.PlaybackSpeed = speed;
+        }
+
+        return result;
+    }
+
+    [RelayCommand]
+    private void ApplyPlaybackSpeed(double speed) => SetPlaybackSpeed(speed);
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _isActivated = false;
+        Interlocked.Increment(ref _notificationGeneration);
+        _testbenchService.StateChanged -= OnRunnerStateChanged;
+        _session.PropertyChanged -= OnSessionPropertyChanged;
+        _session.SolutionLoaded -= OnSolutionLoaded;
+        _session.History.StepApplied -= OnHistoryStepApplied;
+        DetachScenario();
+        DetachProject();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await DeactivateAsync().ConfigureAwait(false);
+        Dispose();
+    }
+
+    private bool CanPlay() =>
+        HasSelectedScenario
+        && !HasRetainedDrainFailure
+        && (IsIdleOrTerminal(RunnerState) || RunnerState == AutomationRunnerState.Paused);
+
+    private bool CanPause() => RunnerState == AutomationRunnerState.Running && !HasRetainedDrainFailure;
+
+    private bool CanSingleStep() =>
+        HasSelectedScenario
+        && !HasRetainedDrainFailure
+        && (IsIdleOrTerminal(RunnerState) || RunnerState == AutomationRunnerState.Paused);
+
+    private bool CanCancel() =>
+        RunnerState is AutomationRunnerState.Validating
+            or AutomationRunnerState.Running
+            or AutomationRunnerState.Paused
+            or AutomationRunnerState.Cancelling;
+
+    private bool CanRestart() => HasSelectedScenario && !HasRetainedDrainFailure;
+
+    partial void OnSelectedScenarioChanged(AutomationScenarioViewModel? oldValue, AutomationScenarioViewModel? newValue)
+    {
+        _ = oldValue;
+        AttachScenario(newValue);
+
+        if (newValue is not null && !IsEditingLocked)
+        {
+            PlaybackSpeed = newValue.PlaybackSpeed;
+        }
+
+        OnPropertyChanged(nameof(HasSelectedScenario));
+        OnPropertyChanged(nameof(CanEditScenario));
+        DuplicateSelectedScenarioCommand.NotifyCanExecuteChanged();
+        DeleteSelectedScenarioCommand.NotifyCanExecuteChanged();
+        ReconcileInitialStateCommand.NotifyCanExecuteChanged();
+        PlayCommand.NotifyCanExecuteChanged();
+        SingleStepCommand.NotifyCanExecuteChanged();
+        RestartCommand.NotifyCanExecuteChanged();
+
+        ValidateSelectedScenario();
+    }
+
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _ = sender;
+        if (e.PropertyName == nameof(ISolutionSession.SelectedProject))
+        {
+            AttachProject(_session.SelectedProject);
+        }
+    }
+
+    private void OnSolutionLoaded(object? sender, EventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        AttachProject(_session.SelectedProject);
+    }
+
+    private void OnHistoryStepApplied(object? sender, HistoryAppliedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        SelectedScenario?.Refresh();
+        if (SelectedScenario is not null && Scenarios?.Contains(SelectedScenario) != true)
+        {
+            SelectedScenario = Scenarios?.FirstOrDefault();
+        }
+
+        ValidateSelectedScenario();
+    }
+
+    private void AttachProject(ProjectViewModel? project)
+    {
+        if (ReferenceEquals(_attachedProject, project))
+        {
+            return;
+        }
+
+        DetachProject();
+        _attachedProject = project;
+
+        if (_attachedProject is not null)
+        {
+            _attachedProject.AutomationScenarios.CollectionChanged += OnScenariosCollectionChanged;
+        }
+
+        OnPropertyChanged(nameof(Scenarios));
+        OnPropertyChanged(nameof(HasSelectedProject));
+        OnPropertyChanged(nameof(CanCreateScenario));
+        CreateScenarioCommand.NotifyCanExecuteChanged();
+
+        SelectedScenario = _attachedProject?.AutomationScenarios.FirstOrDefault();
+    }
+
+    private void DetachProject()
+    {
+        if (_attachedProject is not null)
+        {
+            _attachedProject.AutomationScenarios.CollectionChanged -= OnScenariosCollectionChanged;
+            _attachedProject = null;
+        }
+    }
+
+    private void AttachScenario(AutomationScenarioViewModel? scenario)
+    {
+        if (ReferenceEquals(_attachedScenario, scenario))
+        {
+            return;
+        }
+
+        DetachScenario();
+        _attachedScenario = scenario;
+
+        if (_attachedScenario is not null)
+        {
+            _attachedScenario.PropertyChanged += OnScenarioDefinitionPropertyChanged;
+        }
+    }
+
+    private void DetachScenario()
+    {
+        if (_attachedScenario is not null)
+        {
+            _attachedScenario.PropertyChanged -= OnScenarioDefinitionPropertyChanged;
+            _attachedScenario = null;
+        }
+    }
+
+    private void OnScenariosCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+
+        if (SelectedScenario is not null && Scenarios?.Contains(SelectedScenario) != true)
+        {
+            SelectedScenario = Scenarios?.FirstOrDefault();
+        }
+        else
+        {
+            ValidateSelectedScenario();
+        }
+    }
+
+    private void OnScenarioDefinitionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _ = sender;
+        if (e.PropertyName == nameof(AutomationScenarioViewModel.PlaybackSpeed)
+            && !IsEditingLocked
+            && SelectedScenario is { } selected)
+        {
+            PlaybackSpeed = selected.PlaybackSpeed;
+        }
+
+        ValidateSelectedScenario();
+    }
+
+    private void OnRunnerStateChanged(object? sender, AutomationRunnerStateChangedEventArgs e)
+    {
+        _ = sender;
+        var activationGen = Volatile.Read(ref _notificationGeneration);
+        var runGen = Volatile.Read(ref _runGeneration);
+        var trace = e.Result?.Trace ?? _testbenchService.SnapshotCurrentTrace();
+        var stateSnapshot = e.Result?.FinalState ?? _testbenchService.SnapshotCurrentState();
+
+        _uiDispatcher.InvokeOnUi(() => ApplyRunnerNotification(activationGen, runGen, e, trace, stateSnapshot));
+    }
+
+    private void ApplyRunnerNotification(
+        long activationGeneration,
+        long runGeneration,
+        AutomationRunnerStateChangedEventArgs e,
+        AutomationTrace trace,
+        AutomationInitialStateSnapshot stateSnapshot)
+    {
+        if (_disposed
+            || !_isActivated
+            || activationGeneration != Volatile.Read(ref _notificationGeneration)
+            || runGeneration != Volatile.Read(ref _runGeneration))
+        {
+            return;
+        }
+
+        RunnerState = e.CurrentState;
+        CurrentVirtualTicks = e.VirtualTicks;
+
+        if (e.CurrentState == AutomationRunnerState.Validating)
+        {
+            CurrentResult = null;
+            RunValidationIssues.Clear();
+            ComparisonOutcomes.Clear();
+            TraceEntries.Clear();
+            InitialCounterSnapshots.Clear();
+            InitialJourneySnapshots.Clear();
+            FinalCounterSnapshots.Clear();
+            FinalJourneySnapshots.Clear();
+            CurrentCounterSnapshots.Clear();
+            CurrentJourneySnapshots.Clear();
+            return;
+        }
+
+        if (e.Result is { } result)
+        {
+            ProjectTerminalResult(result);
+        }
+        else
+        {
+            ReplaceCollection(TraceEntries, trace.Entries);
+            ReplaceCollection(CurrentCounterSnapshots, stateSnapshot.Counters);
+            ReplaceCollection(CurrentJourneySnapshots, stateSnapshot.Journeys);
+        }
+    }
+
+    private void ApplyControlResult(AutomationControlResult result)
+    {
+        if (!result.Accepted)
+        {
+            SetControlError(
+                result.ControlErrorCode ?? "control.rejected",
+                result.ControlErrorMessage ?? "Automation control was rejected.");
+            OnPropertyChanged(nameof(HasRetainedDrainFailure));
+            return;
+        }
+
+        ClearControlError();
+        if (!_isActivated)
+        {
+            RunnerState = result.State;
+            CurrentVirtualTicks = _testbenchService.CurrentVirtualTicks;
+            if (result.RunResult is { } runResult)
+            {
+                ProjectTerminalResult(runResult);
+            }
+        }
+    }
+
+    private void SyncFromServiceSnapshot()
+    {
+        RunnerState = _testbenchService.State;
+        CurrentVirtualTicks = _testbenchService.CurrentVirtualTicks;
+
+        if (_testbenchService.CurrentResult is { } result)
+        {
+            ProjectTerminalResult(result);
+        }
+        else
+        {
+            var trace = _testbenchService.SnapshotCurrentTrace();
+            var stateSnapshot = _testbenchService.SnapshotCurrentState();
+            ReplaceCollection(TraceEntries, trace.Entries);
+            ReplaceCollection(CurrentCounterSnapshots, stateSnapshot.Counters);
+            ReplaceCollection(CurrentJourneySnapshots, stateSnapshot.Journeys);
+        }
+    }
+
+    private void ProjectTerminalResult(AutomationRunResult result)
+    {
+        CurrentResult = result;
+        ReplaceCollection(RunValidationIssues, result.ValidationIssues);
+        ReplaceCollection(ComparisonOutcomes, result.ComparisonOutcomes);
+        ReplaceCollection(TraceEntries, result.Trace.Entries);
+        ReplaceCollection(InitialCounterSnapshots, result.InitialState.Counters);
+        ReplaceCollection(InitialJourneySnapshots, result.InitialState.Journeys);
+        ReplaceCollection(FinalCounterSnapshots, result.FinalState.Counters);
+        ReplaceCollection(FinalJourneySnapshots, result.FinalState.Journeys);
+        ReplaceCollection(CurrentCounterSnapshots, result.FinalState.Counters);
+        ReplaceCollection(CurrentJourneySnapshots, result.FinalState.Journeys);
+    }
+
+    private AutomationControlResult RejectLocally(string code, string message)
+    {
+        SetControlError(code, message);
+        return new AutomationControlResult
+        {
+            Accepted = false,
+            State = RunnerState,
+            ControlErrorCode = code,
+            ControlErrorMessage = message,
+            RunResult = CurrentResult
+        };
+    }
+
+    private void SetControlError(string code, string message)
+    {
+        ControlErrorCode = code;
+        ControlErrorMessage = message;
+    }
+
+    private void ClearControlError()
+    {
+        ControlErrorCode = null;
+        ControlErrorMessage = null;
+    }
+
+    private void ReportSaveFailed(Exception exception) =>
+        _logger.LogWarning(exception, "Automation scenario auto-save failed");
+
+    private static AutomationRunRequest BuildRunRequest(Project project, AutomationScenario scenario) => new()
+    {
+        Project = project,
+        Scenario = scenario,
+        ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+        SiblingScenarios = project.AutomationScenarios
+    };
+
+    private static bool IsIdleOrTerminal(AutomationRunnerState state) =>
+        state is AutomationRunnerState.Idle
+            or AutomationRunnerState.InvalidScenario
+            or AutomationRunnerState.CompletedWithoutExpectations
+            or AutomationRunnerState.Passed
+            or AutomationRunnerState.Mismatch
+            or AutomationRunnerState.ExecutionFailed
+            or AutomationRunnerState.Cancelled
+            or AutomationRunnerState.TestbenchError;
+
+    private static void ReplaceCollection<T>(ObservableCollection<T> target, IReadOnlyList<T> items)
+    {
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
+        }
+    }
+}
