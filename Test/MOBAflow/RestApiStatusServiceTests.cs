@@ -35,7 +35,7 @@ internal sealed partial class RestApiStatusServiceTests : IDisposable
     {
         var pages = NavigationRegistration.RegisterPages(new ServiceCollection());
         var provider = new FeatureTogglePageProvider(pages, new UiSettings());
-        string[] alwaysAvailablePageTags = ["help", "info", "settings"];
+        string[] alwaysAvailablePageTags = ["automationtestbench", "help", "info", "settings"];
 
         var pagesWithoutToggle = pages
             .Where(page => string.IsNullOrWhiteSpace(page.FeatureToggleKey))

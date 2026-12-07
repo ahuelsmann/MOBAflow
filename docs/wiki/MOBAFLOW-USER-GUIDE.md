@@ -295,6 +295,39 @@ UI keeps existing project workflows running. An action failure stops the workflo
 later actions do not run. Review the trace, correct the action settings, and let
 a subsequent event start a new execution.
 
+### Automation Testbench
+
+Use **Automation Testbench** to verify how journeys, InPort counters, workflows,
+and whistle rules behave together before running on real layout hardware. Every
+run displays **Isolated test run** and **Synthetic input** banners: execution uses
+a private virtual-time copy of the selected project and never connects to a Z21,
+mutates live layout state, plays audio or speech, runs external scripts, or sends
+display UDP frames.
+
+- **Scenarios and definitions**: Create (**New**), **Duplicate**, **Delete**,
+  rename, and **Reconcile initial state** for project-owned scenarios saved with
+  the solution. Under **Definition & targets**, choose the **Selected journeys**
+  and **Selected workflows**, configure **Initial counter seeds** (without
+  emitting synthetic feedback) and **Initial journey states** (active flag and
+  starting stop), add timed **Synthetic inputs** (InPort activations or releases
+  with virtual timestamp and order), and define **Expectations** (workflow
+  effects, workflow invocations, counter/journey states, absences, and ordered
+  execution slots).
+- **Virtual-time controls**: Use **Play** (`Alt+P`), **Pause** (`Alt+U`, stops at
+  the end of the current virtual instant), **Single step** (`Alt+S`, advances
+  one virtual instant), **Cancel** (`Alt+C`, stops execution and drains isolated
+  cleanup), **Restart** (`Alt+R`, disposes the previous run and restarts from
+  initial state), and the **Speed** multiplier (**Apply**). Scenario definitions
+  are locked while a run is active, and leaving the page, switching solutions or
+  projects, or closing the window waits for active run cancellation first.
+- **Results and trace**: Inspect **Run results & trace** for the **First
+  mismatch** in saved expectation order, individual **Expectation outcomes**,
+  **Isolated counter snapshots**, **Isolated journey snapshots**, and the
+  **Chronological trace**.
+
+See the [Automation Testbench quickstart](../../specs/010-automation-testbench/quickstart.md)
+for design contracts and verification status.
+
 ### Track Plan
 
 The visual track-plan editor supports:

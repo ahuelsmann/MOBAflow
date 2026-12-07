@@ -831,6 +831,39 @@ a workflow does not own its triggers and can be reused by multiple assignments.
 See [issue #132](https://github.com/ahuelsmann/MOBAflow/issues/132) and the
 [specification](../../specs/002-workflow-action-sequences/spec.md).
 
+### Automation Testbench isolation boundary
+
+`Backend/Service/AutomationTestbench/` owns isolated virtual-time scenario execution
+outside the live runtime host:
+
+- **Shared composition, zero live I/O**: `IsolatedAutomationRuntimeFactory` reuses
+  `ProjectRuntimeComposition` (extracted from `ProjectRuntimeFactory`), shared
+  `WorkflowEffectPlanner` validation, `WorkflowService`, `JourneyManager`, and
+  `LocomotiveWhistleAutomationService`, paired with `DeterministicAutomationWorkScheduler`
+  (`IAutomationWorkScheduler`), `VirtualAutomationClock`, `AutomationProjectCapture`
+  (scenario-free deep project clone), `InMemoryJourneyCheckpointStore`,
+  `InPortCounterService(store: null)`, `SyntheticFeedbackSource`,
+  `RecordingWorkflowEffectAdapter`, and `RecordingLocomotiveFunctionCommandGateway`.
+  It never registers with `ProjectRuntimeHost`, opens Z21 sockets, reads/writes
+  files, launches processes, plays audio/speech, or sends display frames.
+- **Runner, trace, and comparison**: `AutomationTestbenchService` owns run lifecycle
+  (`Idle`, `Validating`, `Running`, `Paused`, `Cancelling`, terminal states), joined
+  cancellation/drain, `AutomationPlaybackPacer`, complete bounded-error
+  `AutomationTrace` recording, and pure expected-vs-actual matching in
+  `AutomationScenarioComparer`.
+- **UI and guarded context transitions**: `AutomationScenarioEditingService`
+  (`SharedUI/Service/`) persists scenario definitions through `ISolutionSession.History`
+  while `AutomationTestbenchViewModel` keeps run state off solution change tracking
+  and dispatches runner notifications via `IUiDispatcher` outside
+  `UiThreadEventBusDecorator`. `IAutomationTestbenchRunGuard` /
+  `AutomationTestbenchRunGuard` drains and reserves the active runner before
+  `NavigationService`, `SolutionSession`, `MainWindowViewModel`, or `SolutionPage`
+  commits context transitions.
+
+See [issue #35](https://github.com/ahuelsmann/MOBAflow/issues/35), the
+[specification](../../specs/010-automation-testbench/spec.md), and the
+[quickstart](../../specs/010-automation-testbench/quickstart.md).
+
 **Planned refactoring (`MainWindowViewModel` decomposition):**
 
 - `MainWindowViewModel` is reduced to navigation, shell status and command forwarding: the page,

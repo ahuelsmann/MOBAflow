@@ -39,6 +39,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 - Event Manager for visually editing ordered journey feedback sequences.
 - Feedback-sequence progress persistence and MOBApi endpoints for mobile/runtime
   synchronization.
+- Automation Testbench (#35): isolated virtual-time scenario runner (`Isolated test run`,
+  `Synthetic input`) reusing production counter, journey, workflow, and whistle services
+  with zero external I/O, Play/Pause/Single-step/Cancel/Restart/speed controls, typed
+  expectation matching with first-mismatch diagnostics and complete trace, undoable scenario
+  CRUD saved with projects, and guarded navigation/session transitions.
 - Isolated runtime deployment for the MOBApi process started by MOBAflow.
 - PlatformIO ESP32-S3 firmware with Wi-Fi provisioning, UDP line-frame receive,
   RGB565 framebuffer assembly and ST7789 output.

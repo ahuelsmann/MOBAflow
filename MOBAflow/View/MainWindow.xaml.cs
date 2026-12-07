@@ -562,13 +562,26 @@ public sealed partial class MainWindow
 
         // WinUI 3 Grid (RootGrid) has no AutomationPeer and returns null from CreatePeerForElement;
         // MainNavigation (NavigationView) exposes a valid peer, and null-guarding prevents NRE when unloaded.
-        var peer = FrameworkElementAutomationPeer.FromElement(MainNavigation)
-            ?? FrameworkElementAutomationPeer.CreatePeerForElement(MainNavigation);
-        peer?.RaiseNotificationEvent(
-            AutomationNotificationKind.ActionCompleted,
-            AutomationNotificationProcessing.ImportantMostRecent,
-            e.Text,
-            "SolutionHistory");
+        if (TryGetAutomationPeer(MainNavigation) is { } peer)
+        {
+            peer.RaiseNotificationEvent(
+                AutomationNotificationKind.ActionCompleted,
+                AutomationNotificationProcessing.ImportantMostRecent,
+                e.Text,
+                "SolutionHistory");
+        }
+    }
+
+    private static AutomationPeer? TryGetAutomationPeer(UIElement element)
+    {
+        if (FrameworkElementAutomationPeer.FromElement(element) is { } existing)
+        {
+            return existing;
+        }
+
+        // WinUI 3 CsWinRT metadata marks CreatePeerForElement non-nullable even though it can return null at runtime.
+        object? created = FrameworkElementAutomationPeer.CreatePeerForElement(element);
+        return created as AutomationPeer;
     }
     #endregion
 }

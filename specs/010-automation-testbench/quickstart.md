@@ -1,7 +1,46 @@
 # Quickstart and Validation: Automation Testbench
 
 **Source Issue**: #35
-**Status**: Phase 2 (`T005–T015`) domain/scheduler foundations, Phase 3 (`T016–T027`, US1) headless isolated runtime, Phase 4 (`T028–T037`, US2) stateful playback controls, determinism, and joined disposal, Phase 5 (`T038–T046`, US3) pure expected-vs-actual comparer, run result integration, and complete safe trace attribution, and Phase 6 US4 (`T047–T061`) persistence, editing, ViewModel, guarded transitions, active WinUI 3 `AutomationTestbenchPage`, and DI/navigation registration implemented; Final Phase validation, documentation, CI, and manual visual acceptance (`T062–T070`) remain open.
+**Status**: Phase 2 (`T005–T015`), Phase 3 (`T016–T027`, US1), Phase 4 (`T028–T037`, US2), Phase 5 (`T038–T046`, US3), Phase 6 US4 (`T047–T061`), and Final Phase local validation, CI regression fixes, and documentation (`T062`, `T063`, `T065–T067`, `T069`) completed (67 of 70 tasks). Manual app-launch visual/Narrator inspection (`T064`), post-push GitHub CI/Sonar confirmation (`T068`), and retiring `plans/issue-35-automation-testbench.md` after manual acceptance (`T070`) remain open; issue `#35` remains open.
+
+## Final Phase evidence (`T062`, `T063`, `T065–T067`, `T069` — CI fixes, full suites & docs)
+
+Resolved two CI regressions on `github/main` plus one Windows navigation-toggle test gap, updated operator/architecture/changelog documentation, and verified full portable and Windows suites:
+
+1. **Neutral SharedUI isolation (`SolutionArchitectureTests.HostProjects_DoNotUseTheOtherHostsSharedUiTypes`)**: removed the `Moba.SharedUI.Desktop` (`SolutionHistoryEdits`) dependency from `SharedUI/Service/AutomationScenarioEditingService.cs` by recording scenario add/delete collection edits directly via `ISolutionSession.History` scopes (`RecordScenarioListEdit`).
+2. **Windows `CA1508` analyzer gate (`MOBAflow/View/MainWindow.xaml.cs`)**: replaced `peer?.RaiseNotificationEvent(...)` in `OnHistoryAnnouncementRaised` with `TryGetAutomationPeer(MainNavigation)` preserving runtime null-safety for unloaded peers without baseline suppression (`0` `CA1508` diagnostics in `MainWindow.xaml.cs`).
+3. **Always-available navigation test alignment (`Test/MOBAflow/RestApiStatusServiceTests.cs`)**: included `"automationtestbench"` in `alwaysAvailablePageTags` matching `NavigationRegistration.cs` (`FeatureToggleKey: null`).
+4. **Documentation & API review (`T065`, `T066`)**: documented **Automation Testbench** operator controls/isolation in `docs/wiki/MOBAFLOW-USER-GUIDE.md`, isolated runtime ownership and `IAutomationTestbenchRunGuard` boundaries in `docs/developer/ARCHITECTURE.md`, added the `#35` `[Unreleased]` entry in `CHANGELOG.md`, and verified public XML documentation on `AutomationTestbenchService` and `AutomationTestbenchViewModel`.
+
+Local verification on branch `feat/35-final-polish-and-ci` (from `github/main` `48c9d4087`):
+
+- Full portable Release `net10.0` test suite (`dotnet test Test/Test.csproj -c Release -f net10.0 -m:1 -p:UseSharedCompilation=false`): **4,179 passed, 0 failed, 0 skipped** (`SustainedRefresh_MeetsAcceptanceThresholds` explicit-skipped by category; includes `SolutionArchitectureTests`, `SolutionHistoryCoverageTests`, `AutomationScenarioEditingTests`).
+- Named consumer build (`dotnet build MOBApi/MOBApi.csproj -c Release -m:1 -p:UseSharedCompilation=false`): **0 warnings, 0 errors**.
+- Full Windows Release `net10.0-windows10.0.22621.0` test suite (`dotnet test Test/Test.csproj -c Release -f net10.0-windows10.0.22621.0 -p:IncludeMobaSmartTests=false -m:1 -p:UseSharedCompilation=false`): **4,232 passed, 0 failed, 0 skipped** (`SustainedRefresh_MeetsAcceptanceThresholds` explicit-skipped by category).
+- `MOBAflow/MOBAflow.csproj` `FastDebug` compile (`-p:Platform=x64 -p:BuildMOBApiDependency=false -p:CopyMOBApiToOutput=false`): **0 warnings, 0 errors**.
+- `MOBAflow/MOBAflow.csproj` Release `x64` host build (`dotnet build MOBAflow/MOBAflow.csproj -c Release -p:Platform=x64 -m:1 -p:UseSharedCompilation=false`): **0 warnings, 0 errors**.
+- Portable Release `net10.0` analyzer rebuild (`Test/Test.csproj -m:1 -t:Rebuild -p:MobaAnalyzerGate=true -p:UseSharedCompilation=false`): **0 errors**, `Test-AnalyzerBaseline.ps1` matches **3,119 diagnostics in 1,130 groups** (exit 0).
+- Windows Release `net10.0-windows10.0.22621.0` analyzer rebuild (`Test/Test.csproj -m:1 -t:Rebuild -p:MobaAnalyzerGate=true -p:UseSharedCompilation=false`): **0 errors**, `Test-AnalyzerBaseline.ps1` matches **2,387 diagnostics in 964 groups** (exit 0; `MOBAflow/View/MainWindow.xaml.cs` at `0` `CA1508`).
+- Documentation, governance, mutation lane, line-ending, and formatting checks:
+  - `./scripts/Test-DocumentationLinks.ps1`: **709 internal link(s) checked, passed**.
+  - `python -B scripts/Test-DocumentationConsistency.py`: **10 tests OK**.
+  - `./scripts/Test-SpecKitGovernance.ps1 -Mode PullRequest -BaseRef github/main`: **passed**.
+  - `./scripts/Test-MutationLaneCoverage.ps1`: **364 test files registered, passed**.
+  - `./scripts/Test-LineEndings.ps1`: **2,084 text files checked; 0 normalized, passed**; `./scripts/Test-LineEndings.ps1 -Path <9 changed files> -Fix` and re-check (`-Path <9 changed files>`): **9 text files checked; 0 normalized, passed**; `./scripts/Test-LineEndings.ps1 -Staged`: **passed**.
+  - `sonar analyze secrets` across all 9 changed files: **0 issues found**.
+  - `dotnet format whitespace --folder . --verify-no-changes --exclude .nuget MOBAdisplay/esp32`: **passed**.
+
+### FR-001–FR-020 / SC-001–SC-006 Evidence & Remaining Gates (`T069`)
+
+- **FR-001–FR-003 / FR-019 (Scenario definitions, validation, CRUD, deep duplicate, schema v4)**: verified by `AutomationScenarioDefinitionTests`, `AutomationScenarioSerializationTests`, `AutomationScenarioValidationTests`, `AutomationScenarioEditingTests`, and `SolutionHistoryCoverageTests`.
+- **FR-004–FR-010 / SC-001 (Isolated zero-I/O composition, explicit seeding, shared production evaluators)**: verified by `AutomationScenarioIsolationTests`, `AutomationScenarioFeedbackTests`, `AutomationTestbenchIsolationArchitectureTests`, `RuntimeCommandPathArchitectureTests`, and `SolutionArchitectureTests`.
+- **FR-011–FR-015 / SC-002 / SC-003 (Virtual clock, owned scheduler, controls, 10-run repeatability, joined cancel/restart, guarded transitions)**: verified by `VirtualAutomationClockTests`, `AutomationWorkSchedulerTests`, `AutomationScenarioRunnerTests`, `AutomationScenarioDeterminismTests`, `AutomationScenarioDisposalTests`, `AutomationTestbenchTransitionTests`, and `AutomationTestbenchNavigationTests`.
+- **FR-016–FR-018 / SC-004 (Pure partial/ordered comparisons, complete safe trace, first mismatch, safe error categories)**: verified by `AutomationScenarioComparisonTests`, `AutomationScenarioOrderedComparisonTests`, and `AutomationScenarioTraceTests`.
+- **FR-020 / SC-005 / SC-006 (WinUI page, DI registration, documentation, and remaining manual/CI gates)**: automated VM/DI/navigation checks pass in `AutomationTestbenchViewModelTests`, `MobaWinUiServiceCollectionExtensionsTests`, `NavigationItemFactoryTests`, `NavigationDriftTests`, and `RestApiStatusServiceTests`.
+- **Remaining open gates (not claimed complete)**:
+  - `T064`: Manual app-launch inspection of `MOBAflow.exe` (Light/Dark/High Contrast, keyboard/focus, Narrator, DPI scaling, live visual create-run-inspect-cancel/departure) awaits explicit app-launch authorization.
+  - `T068`: Remote GitHub `.github/workflows/quality.yml` required checks and SonarCloud verification on pushed `main` for `#35` (zero OPEN/CONFIRMED issues).
+  - `T070`: Retiring `plans/issue-35-automation-testbench.md` after manual acceptance.
 
 ## Phase 6 Slice 6 evidence (`T050`, `T055–T061` — US4b guarded transitions, `AutomationTestbenchPage`, DI & navigation)
 

@@ -4,8 +4,6 @@ namespace Moba.SharedUI.Service;
 
 using Common.Extension;
 
-using Desktop.Service;
-
 using Domain;
 
 using Interface;
@@ -270,16 +268,22 @@ public sealed class AutomationScenarioEditingService
             throw new InvalidOperationException("Scenario definitions are locked while a testbench run is active.");
         }
 
+        if (project.Model.AutomationScenarios.Contains(scenario))
+        {
+            throw new ArgumentException("The scenario is already part of the project.", nameof(scenario));
+        }
+
         var viewModel = ProjectViewModel.CreateAutomationScenarioViewModel(scenario);
-        SolutionHistoryEdits.Add(
+        RecordScenarioListEdit(
             session,
             $"{verb} scenario {scenario.Name}",
-            project.Model,
-            project.Model.AutomationScenarios,
-            project.AutomationScenarios,
+            project,
             scenario,
             viewModel,
-            onSaveFailed: onSaveFailed);
+            project.Model.AutomationScenarios.Count,
+            project.AutomationScenarios.Count,
+            add: true,
+            onSaveFailed);
         return viewModel;
     }
 
@@ -319,15 +323,24 @@ public sealed class AutomationScenarioEditingService
             return false;
         }
 
-        return SolutionHistoryEdits.Remove(
+        var modelIndex = project.Model.AutomationScenarios.IndexOf(scenarioViewModel.Model);
+        var viewIndex = project.AutomationScenarios.IndexOf(scenarioViewModel);
+        if (modelIndex < 0 || viewIndex < 0)
+        {
+            return false;
+        }
+
+        RecordScenarioListEdit(
             session,
             $"Delete scenario {scenarioViewModel.Name}",
-            project.Model,
-            project.Model.AutomationScenarios,
-            project.AutomationScenarios,
+            project,
             scenarioViewModel.Model,
             scenarioViewModel,
-            onSaveFailed: onSaveFailed);
+            modelIndex,
+            viewIndex,
+            add: false,
+            onSaveFailed);
+        return true;
     }
 
     /// <summary>Updates whether <paramref name="journeyId"/> is selected in the scenario as one undoable step.</summary>
@@ -694,6 +707,67 @@ public sealed class AutomationScenarioEditingService
         }
 
         return true;
+    }
+
+    private static void RecordScenarioListEdit(
+        ISolutionSession session,
+        string description,
+        ProjectViewModel project,
+        AutomationScenario model,
+        AutomationScenarioViewModel view,
+        int modelIndex,
+        int viewIndex,
+        bool add,
+        Action<Exception>? onSaveFailed)
+    {
+        var projectModel = project.Model;
+        var models = projectModel.AutomationScenarios;
+        var views = project.AutomationScenarios;
+
+        void Insert()
+        {
+            if (!models.Contains(model))
+            {
+                models.Insert(Math.Min(modelIndex, models.Count), model);
+            }
+
+            if (!views.Contains(view))
+            {
+                views.Insert(Math.Min(viewIndex, views.Count), view);
+            }
+        }
+
+        void Delete()
+        {
+            views.Remove(view);
+            models.Remove(model);
+        }
+
+        Action forward = add ? Insert : Delete;
+        Action backward = add ? Delete : Insert;
+
+        if (!session.History.IsApplyingHistory)
+        {
+            using var scope = session.History.BeginScope(description);
+            session.History.Record(
+                description,
+                backward,
+                forward,
+                () => session.Solution.Projects.Contains(projectModel),
+                owner: projectModel);
+            forward();
+            scope.Complete();
+        }
+        else
+        {
+            forward();
+        }
+
+        if (!session.IsAutoSaveSuppressed)
+        {
+            session.NotifyProjectEdited(projectModel);
+            session.SaveSolutionInternalAsync().Observe(onSaveFailed);
+        }
     }
 
     private static void SetGuidSelection(System.Collections.ObjectModel.Collection<Guid> ids, Guid id, bool isSelected)
