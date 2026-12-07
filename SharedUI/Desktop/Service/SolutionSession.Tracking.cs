@@ -124,7 +124,7 @@ public sealed partial class SolutionSession
     private static IEnumerable<IEnumerable> ChildCollections(object wrapper) => wrapper switch
     {
         SolutionViewModel s => [s.Projects],
-        ProjectViewModel p => [p.Journeys, p.Stations, p.Workflows, p.Trains, p.Locomotives, p.PassengerWagons, p.GoodsWagons],
+        ProjectViewModel p => [p.Journeys, p.Stations, p.Workflows, p.Trains, p.Locomotives, p.PassengerWagons, p.GoodsWagons, p.AutomationScenarios],
         JourneyViewModel j => [j.Stations],
         StationViewModel st => [st.Platforms],
         WorkflowViewModel w => [w.Actions],

@@ -643,7 +643,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             // The project statistics follow its collections; the collection steps announce themselves (NotifyProjectEdited).
             || (typeof(ProjectViewModel).IsAssignableFrom(type) && name is nameof(ProjectViewModel.JourneyCount) or nameof(ProjectViewModel.StationCount)
                 or nameof(ProjectViewModel.WorkflowCount) or nameof(ProjectViewModel.TrainCount) or nameof(ProjectViewModel.LocomotiveCount)
-                or nameof(ProjectViewModel.WagonCount)));
+                or nameof(ProjectViewModel.WagonCount) or nameof(ProjectViewModel.AutomationScenarioCount)));
 
     private static bool IsNonPersistentProperty(string? name) =>
         name is not null
@@ -716,6 +716,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         StationViewModel vm => Solution.Projects.Any(p => p.Stations.Contains(vm.Model) || p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
         PlatformViewModel vm => Solution.Projects.Any(p => p.Stations.Concat(p.Journeys.SelectMany(j => j.Stations)).Any(s => s.Platforms.Contains(vm.Model))),
         WagonViewModel vm => Solution.Projects.Any(p => p.PassengerWagons.Contains(vm.Model) || p.GoodsWagons.Contains(vm.Model)),
+        AutomationScenarioViewModel vm => Solution.Projects.Any(p => p.AutomationScenarios.Contains(vm.Model)),
         _ => true,
     };
 

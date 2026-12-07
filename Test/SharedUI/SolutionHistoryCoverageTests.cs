@@ -212,6 +212,13 @@ internal static class SolutionHistoryCoverageTests
         ["LocomotiveWhistleRule.DelayMilliseconds"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
         ["LocomotiveWhistleRule.ActiveDurationMilliseconds"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
         ["LocomotiveWhistleRule.Enabled"] = nameof(SolutionSessionHistoryTests.WhistleRulePropertyEdits_AreUndoableAndRedoable),
+
+        // US4a: Automation testbench scenario CRUD and definition edits.
+        ["Project.AutomationScenarios"] = nameof(AutomationScenarioEditingTests.ScenarioCreateDuplicateAndDelete_AreUndoableAndPreserveProjectData),
+        ["AutomationScenario.Id"] = nameof(AutomationScenarioEditingTests.ScenarioCreateDuplicateAndDelete_AreUndoableAndPreserveProjectData),
+        ["AutomationScenario.Name"] = nameof(AutomationScenarioEditingTests.ScenarioDefinitionEdits_NameSpeedAndInitialState_AreUndoableAndSave),
+        ["AutomationScenario.PlaybackSpeed"] = nameof(AutomationScenarioEditingTests.ScenarioDefinitionEdits_NameSpeedAndInitialState_AreUndoableAndSave),
+        ["AutomationScenario.InitialState"] = nameof(AutomationScenarioEditingTests.ScenarioDefinitionEdits_NameSpeedAndInitialState_AreUndoableAndSave),
     };
 
     /// <summary>Members that are persisted but deliberately not part of the shared history.</summary>

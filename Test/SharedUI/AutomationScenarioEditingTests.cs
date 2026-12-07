@@ -1,0 +1,488 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+
+namespace Moba.Test.SharedUI;
+
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Moba.Backend.Interface;
+using Moba.Domain;
+using Moba.Domain.Enum;
+using Moba.SharedUI.Desktop.Service;
+using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
+using Moba.SharedUI.ViewModel;
+using Moba.Test.Helpers;
+
+using Moq;
+
+using System.Text.Json;
+
+[TestFixture]
+internal static class AutomationScenarioEditingTests
+{
+    [Test]
+    public static void DeepDuplicate_RenewsOwnedIds_RemapsGroupReferences_PreservesProjectIds_AndIsolatesLists()
+    {
+        var editingService = new AutomationScenarioEditingService();
+        var stop1 = new Station { Name = "Stop 1" };
+        var stop2 = new Station { Name = "Stop 2" };
+        var journey = new Journey { Name = "Line 1", Stations = [stop1, stop2] };
+        var action = new WorkflowAction { Name = "Drive", Type = ActionType.Command };
+        var workflow = new Workflow { Name = "Departure", Actions = [action] };
+        var loco = new Locomotive { Name = "BR 101", DigitalAddress = 7 };
+        var displayId = Guid.NewGuid();
+
+        var input = new FeedbackSyntheticInput
+        {
+            Id = Guid.NewGuid(),
+            AtTicks = TimeSpan.FromMilliseconds(200).Ticks,
+            Order = 0,
+            InPort = 2,
+            IsActive = true
+        };
+        var invocation = new InvocationExpectation
+        {
+            Id = Guid.NewGuid(),
+            Label = "Triggered",
+            WorkflowId = workflow.Id,
+            JourneyId = journey.Id,
+            InPort = 2
+        };
+        var effect = new EffectExpectation
+        {
+            Id = Guid.NewGuid(),
+            Label = "Command sent",
+            Kind = AutomationEffectKind.Command,
+            WorkflowId = workflow.Id,
+            ActionId = action.Id,
+            JourneyId = journey.Id,
+            LocomotiveId = loco.Id,
+            DisplayDeviceId = displayId,
+            TargetStationId = stop2.Id,
+            InPort = 2
+        };
+        var stateExp = new StateExpectation
+        {
+            Id = Guid.NewGuid(),
+            Scope = AutomationStateScope.Final,
+            TargetKind = AutomationStateTargetKind.Journey,
+            JourneyId = journey.Id,
+            ExpectedIsActive = true,
+            ExpectedCurrentStopId = stop2.Id,
+            ExpectedCurrentStopIndex = 1
+        };
+        var absenceTarget = new EffectExpectation { Id = Guid.NewGuid(), Kind = AutomationEffectKind.Audio };
+        var absence = new AbsenceExpectation
+        {
+            Id = Guid.NewGuid(),
+            Target = absenceTarget
+        };
+        var orderedGroup = new OrderedGroupExpectation
+        {
+            Id = Guid.NewGuid(),
+            SlotExpectationIds = { invocation.Id, effect.Id }
+        };
+
+        var source = new AutomationScenario
+        {
+            Id = Guid.NewGuid(),
+            Name = "Morning Dispatch",
+            PlaybackSpeed = 1.5,
+            SelectedJourneyIds = { journey.Id },
+            SelectedWorkflowIds = { workflow.Id },
+            InitialState = new AutomationInitialState
+            {
+                CounterSeeds = { new AutomationCounterSeed { InPort = 2, Count = 4 } },
+                JourneyStates =
+                {
+                    new JourneyInitialState
+                    {
+                        JourneyId = journey.Id,
+                        IsActive = true,
+                        CurrentStopId = stop1.Id,
+                        CurrentStopIndex = 0
+                    }
+                }
+            },
+            Inputs = { input },
+            Expectations = { invocation, effect, stateExp, absence, orderedGroup }
+        };
+
+        var project = new Project
+        {
+            Name = "Main Layout",
+            Locomotives = [loco],
+            Workflows = [workflow],
+            Journeys = [journey],
+            AutomationScenarios = [source]
+        };
+
+        var firstCopy = editingService.Duplicate(source, project);
+        project.AutomationScenarios.Add(firstCopy);
+        var secondCopy = editingService.Duplicate(source, project);
+
+        var copyInvocation = firstCopy.Expectations.OfType<InvocationExpectation>().Single();
+        var copyEffect = firstCopy.Expectations.OfType<EffectExpectation>().Single();
+        var copyState = firstCopy.Expectations.OfType<StateExpectation>().Single();
+        var copyAbsence = firstCopy.Expectations.OfType<AbsenceExpectation>().Single();
+        var copyGroup = firstCopy.Expectations.OfType<OrderedGroupExpectation>().Single();
+        var copyInput = (FeedbackSyntheticInput)firstCopy.Inputs.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(firstCopy.Id, Is.Not.EqualTo(source.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(firstCopy.Name, Is.EqualTo("Morning Dispatch Copy"));
+            Assert.That(secondCopy.Name, Is.EqualTo("Morning Dispatch Copy 2"));
+            Assert.That(firstCopy.PlaybackSpeed, Is.EqualTo(1.5));
+
+            // Renewed owned IDs
+            Assert.That(copyInput.Id, Is.Not.EqualTo(input.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(copyInvocation.Id, Is.Not.EqualTo(invocation.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(copyEffect.Id, Is.Not.EqualTo(effect.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(copyState.Id, Is.Not.EqualTo(stateExp.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(copyAbsence.Id, Is.Not.EqualTo(absence.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(copyAbsence.Target!.Id, Is.Not.EqualTo(absenceTarget.Id).And.Not.EqualTo(Guid.Empty));
+            Assert.That(copyGroup.Id, Is.Not.EqualTo(orderedGroup.Id).And.Not.EqualTo(Guid.Empty));
+
+            // Remapped internal group slot references
+            Assert.That(copyGroup.SlotExpectationIds, Is.EqualTo(new[] { copyInvocation.Id, copyEffect.Id }));
+
+            // Preserved project references
+            Assert.That(firstCopy.SelectedJourneyIds, Is.EqualTo(new[] { journey.Id }));
+            Assert.That(firstCopy.SelectedWorkflowIds, Is.EqualTo(new[] { workflow.Id }));
+            Assert.That(firstCopy.InitialState.JourneyStates.Single().JourneyId, Is.EqualTo(journey.Id));
+            Assert.That(firstCopy.InitialState.JourneyStates.Single().CurrentStopId, Is.EqualTo(stop1.Id));
+            Assert.That(copyEffect.WorkflowId, Is.EqualTo(workflow.Id));
+            Assert.That(copyEffect.ActionId, Is.EqualTo(action.Id));
+            Assert.That(copyEffect.JourneyId, Is.EqualTo(journey.Id));
+            Assert.That(copyEffect.LocomotiveId, Is.EqualTo(loco.Id));
+            Assert.That(copyEffect.DisplayDeviceId, Is.EqualTo(displayId));
+            Assert.That(copyEffect.TargetStationId, Is.EqualTo(stop2.Id));
+            Assert.That(copyState.ExpectedCurrentStopId, Is.EqualTo(stop2.Id));
+
+            // Valid against project
+            Assert.That(firstCopy.FindDefinitionIssues(project, project.AutomationScenarios), Is.Empty);
+        }
+
+        // Mutating copy collections must not mutate source.
+        firstCopy.SelectedJourneyIds.Clear();
+        firstCopy.SelectedWorkflowIds.Clear();
+        firstCopy.InitialState.CounterSeeds.Clear();
+        firstCopy.InitialState.JourneyStates.Clear();
+        firstCopy.Inputs.Clear();
+        copyGroup.SlotExpectationIds.Clear();
+        firstCopy.Expectations.Clear();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(source.SelectedJourneyIds, Has.Count.EqualTo(1));
+            Assert.That(source.SelectedWorkflowIds, Has.Count.EqualTo(1));
+            Assert.That(source.InitialState.CounterSeeds, Has.Count.EqualTo(1));
+            Assert.That(source.InitialState.JourneyStates, Has.Count.EqualTo(1));
+            Assert.That(source.Inputs, Has.Count.EqualTo(1));
+            Assert.That(source.Expectations, Has.Count.EqualTo(5));
+            Assert.That(orderedGroup.SlotExpectationIds, Is.EqualTo(new[] { invocation.Id, effect.Id }));
+        }
+    }
+
+    [Test]
+    public static void ScenarioCreateDuplicateAndDelete_AreUndoableAndPreserveProjectData()
+    {
+        var editingService = new AutomationScenarioEditingService();
+        var emptyJourney = new Journey { Name = "Empty", IsActive = true };
+        var stop = new Station { Name = "Central" };
+        var populatedJourney = new Journey { Name = "Populated", IsActive = true, Stations = [stop] };
+        var project = new Project { Name = "P", Journeys = [emptyJourney, populatedJourney] };
+
+        var session = CreateSession(new Solution { Projects = [project] }, io: null);
+        var projectVm = session.SelectedProject!;
+
+        var created = editingService.CreateDefaultScenario(project);
+        var createdVm = editingService.AddScenario(session, projectVm, created);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(created.Name, Is.EqualTo("New Scenario"));
+            Assert.That(created.PlaybackSpeed, Is.EqualTo(1.0));
+            Assert.That(created.InitialState.JourneyStates, Has.Count.EqualTo(2));
+            Assert.That(created.InitialState.JourneyStates.All(j => !j.IsActive), Is.True, "No inherited live activation.");
+            Assert.That(created.InitialState.JourneyStates[0].CurrentStopId, Is.Null);
+            Assert.That(created.InitialState.JourneyStates[0].CurrentStopIndex, Is.Null);
+            Assert.That(created.InitialState.JourneyStates[1].CurrentStopId, Is.EqualTo(stop.Id));
+            Assert.That(created.InitialState.JourneyStates[1].CurrentStopIndex, Is.EqualTo(0));
+            Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created }));
+            Assert.That(projectVm.AutomationScenarios, Is.EqualTo(new[] { createdVm }));
+            Assert.That(session.History.UndoCount, Is.EqualTo(1));
+        }
+
+        var duplicateVm = editingService.DuplicateScenario(session, projectVm, created);
+        var duplicate = duplicateVm.Model;
+        Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created, duplicate }));
+        Assert.That(duplicate.Name, Is.EqualTo("New Scenario Copy"));
+
+        var deleted = editingService.DeleteScenario(session, projectVm, duplicateVm);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(deleted, Is.True);
+            Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created }));
+            Assert.That(projectVm.AutomationScenarios, Is.EqualTo(new[] { createdVm }));
+            Assert.That(session.History.UndoCount, Is.EqualTo(3));
+        }
+
+        session.History.Undo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created, duplicate }));
+            Assert.That(projectVm.AutomationScenarios[1], Is.SameAs(duplicateVm));
+            Assert.That(projectVm.AutomationScenarios[1].Model, Is.SameAs(duplicate));
+        }
+
+        session.History.Undo();
+        session.History.Undo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.AutomationScenarios, Is.Empty);
+            Assert.That(projectVm.AutomationScenarios, Is.Empty);
+        }
+
+        session.History.Redo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.AutomationScenarios.Single(), Is.SameAs(created));
+            Assert.That(projectVm.AutomationScenarios.Single(), Is.SameAs(createdVm));
+        }
+    }
+
+    [Test]
+    public static async Task ScenarioDefinitionEdits_NameSpeedAndInitialState_AreUndoableAndSave()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("mobaflow-scenario-editing-");
+        var solutionPath = Path.Combine(tempDir.FullName, "solution.json");
+
+        try
+        {
+            var editingService = new AutomationScenarioEditingService();
+            var journey = new Journey { Name = "Line 1", Stations = [new Station { Name = "Stop A" }] };
+            var scenario = new AutomationScenario
+            {
+                Name = "Initial Name",
+                PlaybackSpeed = 1.0,
+                InitialState = new AutomationInitialState
+                {
+                    JourneyStates =
+                    {
+                        new JourneyInitialState
+                        {
+                            JourneyId = journey.Id,
+                            IsActive = false,
+                            CurrentStopId = journey.Stations[0].Id,
+                            CurrentStopIndex = 0
+                        }
+                    }
+                }
+            };
+            var project = new Project
+            {
+                Name = "Layout",
+                Journeys = [journey],
+                AutomationScenarios = [scenario]
+            };
+
+            var savedPayloads = new List<string>();
+            var io = CreateTempDiskSolutionIo(savedPayloads);
+            var session = CreateSession(new Solution { Name = "Test Solution", Projects = [project] }, io);
+            session.CurrentSolutionPath = solutionPath;
+
+            var scenarioVm = session.SelectedProject!.AutomationScenarios.Single();
+
+            scenarioVm.Name = "Renamed Scenario";
+            session.History.CommitCoalescing();
+            scenarioVm.PlaybackSpeed = 2.5;
+            session.History.CommitCoalescing();
+            var updatedInitialState = new AutomationInitialState
+            {
+                CounterSeeds = { new AutomationCounterSeed { InPort = 4, Count = 9 } },
+                JourneyStates =
+                {
+                    new JourneyInitialState
+                    {
+                        JourneyId = journey.Id,
+                        IsActive = true,
+                        CurrentStopId = journey.Stations[0].Id,
+                        CurrentStopIndex = 0
+                    }
+                }
+            };
+            scenarioVm.InitialState = updatedInitialState;
+            session.History.CommitCoalescing();
+
+            await WaitUntilAsync(() => savedPayloads.Count >= 3).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(session.History.UndoCount, Is.EqualTo(3));
+                Assert.That(scenario.Name, Is.EqualTo("Renamed Scenario"));
+                Assert.That(scenario.PlaybackSpeed, Is.EqualTo(2.5));
+                Assert.That(scenario.InitialState, Is.SameAs(updatedInitialState));
+                Assert.That(scenarioVm.CounterSeeds.Single().InPort, Is.EqualTo(4u));
+                Assert.That(scenarioVm.JourneyStates.Single().IsActive, Is.True);
+            }
+
+            // Reopen from disk in a fresh Solution instance.
+            var reopened = new Solution();
+            await reopened.LoadAsync(solutionPath).ConfigureAwait(false);
+            var reopenedScenario = reopened.Projects.Single().AutomationScenarios.Single();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(reopenedScenario.Name, Is.EqualTo("Renamed Scenario"));
+                Assert.That(reopenedScenario.PlaybackSpeed, Is.EqualTo(2.5));
+                Assert.That(reopenedScenario.InitialState.CounterSeeds.Single().Count, Is.EqualTo(9UL));
+                Assert.That(reopenedScenario.InitialState.JourneyStates.Single().IsActive, Is.True);
+            }
+
+            // Undo all 3 edits in reverse order.
+            Assert.That(session.History.Undo(), Is.True);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(scenario.InitialState.CounterSeeds, Is.Empty);
+                Assert.That(scenario.InitialState.JourneyStates.Single().IsActive, Is.False);
+                Assert.That(scenarioVm.CounterSeeds, Is.Empty);
+            }
+
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(scenario.PlaybackSpeed, Is.EqualTo(1.0));
+
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(scenario.Name, Is.EqualTo("Initial Name"));
+
+            // Redo back to final state.
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(session.History.Redo(), Is.True);
+            Assert.That(scenario.Name, Is.EqualTo("Renamed Scenario"));
+            Assert.That(scenario.PlaybackSpeed, Is.EqualTo(2.5));
+            Assert.That(scenario.InitialState.CounterSeeds.Single().Count, Is.EqualTo(9UL));
+
+            // Structured mutation for inputs & expectations is also undoable and triggers save.
+            var savesBeforeMutation = savedPayloads.Count;
+            editingService.ApplyScenarioMutation(
+                session,
+                project,
+                scenarioVm,
+                "Add synthetic input",
+                model => model.Inputs.Add(new FeedbackSyntheticInput
+                {
+                    AtTicks = TimeSpan.FromMilliseconds(150).Ticks,
+                    Order = 0,
+                    InPort = 1,
+                    IsActive = true
+                }));
+
+            await WaitUntilAsync(() => savedPayloads.Count > savesBeforeMutation).ConfigureAwait(false);
+            Assert.That(scenarioVm.Inputs.Single().AtMilliseconds, Is.EqualTo(150.0));
+            session.History.Undo();
+            Assert.That(scenarioVm.Inputs, Is.Empty);
+            session.History.Redo();
+            Assert.That(scenarioVm.Inputs, Has.Count.EqualTo(1));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public static void ReconcileInitialState_UpdatesMissingRemovedAndStaleJourneysOnlyWhenInvoked()
+    {
+        var editingService = new AutomationScenarioEditingService();
+        var stop1 = new Station { Name = "Stop 1" };
+        var stop2 = new Station { Name = "Stop 2" };
+        var keptJourney = new Journey { Name = "Kept", Stations = [stop1, stop2] };
+        var addedJourney = new Journey { Name = "Added" };
+        var removedJourneyId = Guid.NewGuid();
+
+        var scenario = new AutomationScenario
+        {
+            Name = "Needs Reconcile",
+            InitialState = new AutomationInitialState
+            {
+                JourneyStates =
+                {
+                    new JourneyInitialState
+                    {
+                        JourneyId = keptJourney.Id,
+                        IsActive = true,
+                        CurrentStopId = stop2.Id,
+                        CurrentStopIndex = 0
+                    },
+                    new JourneyInitialState
+                    {
+                        JourneyId = removedJourneyId,
+                        IsActive = true
+                    }
+                }
+            }
+        };
+
+        var project = new Project { Journeys = [keptJourney, addedJourney], AutomationScenarios = [scenario] };
+        Assert.That(scenario.FindDefinitionIssues(project), Is.Not.Empty);
+
+        var changed = editingService.ReconcileInitialState(scenario, project);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changed, Is.True);
+            Assert.That(scenario.FindDefinitionIssues(project), Is.Empty);
+            Assert.That(scenario.InitialState.JourneyStates, Has.Count.EqualTo(2));
+            Assert.That(scenario.InitialState.JourneyStates.First(s => s.JourneyId == keptJourney.Id).CurrentStopIndex, Is.EqualTo(1));
+            Assert.That(scenario.InitialState.JourneyStates.First(s => s.JourneyId == addedJourney.Id).IsActive, Is.False);
+            Assert.That(scenario.InitialState.JourneyStates.First(s => s.JourneyId == addedJourney.Id).CurrentStopId, Is.Null);
+        }
+    }
+
+    private static SolutionSession CreateSession(Solution solution, ISolutionIoService? io)
+    {
+        var dispatcher = new Mock<IUiDispatcher>();
+        dispatcher.Setup(d => d.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(a => a());
+        dispatcher.Setup(d => d.InvokeOnUiAsync(It.IsAny<Func<Task<SolutionSaveResult>>>()))
+            .Returns<Func<Task<SolutionSaveResult>>>(f => f());
+
+        var runtimeHost = new Mock<IProjectRuntimeHost>();
+        runtimeHost.SetupGet(r => r.ConnectedProjectIds).Returns(Array.Empty<Guid>());
+
+        return new SolutionSession(
+            solution,
+            io ?? TestFileServices.CreateMock().Object,
+            dispatcher.Object,
+            runtimeHost.Object,
+            NullLogger<SolutionSession>.Instance,
+            TestViewModelServices.Default);
+    }
+
+    private static ISolutionIoService CreateTempDiskSolutionIo(List<string> savedPayloads)
+    {
+        var io = new Mock<ISolutionIoService>();
+        io.SetupGet(x => x.CanPersist).Returns(true);
+        io.Setup(x => x.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()))
+            .Returns<Solution, string>(async (solution, path) =>
+            {
+                var json = JsonSerializer.Serialize(solution, JsonOptions.Default);
+                await File.WriteAllTextAsync(path, json).ConfigureAwait(false);
+                lock (savedPayloads)
+                {
+                    savedPayloads.Add(json);
+                }
+
+                return (true, path, (string?)null);
+            });
+        return io.Object;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(10).ConfigureAwait(false);
+        }
+    }
+}
