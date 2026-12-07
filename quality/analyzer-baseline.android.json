@@ -1497,7 +1497,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1002",
       "path": "Domain/Project.cs",
-      "count": 10
+      "count": 11
     },
     {
       "project": "Domain",
@@ -1665,7 +1665,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2227",
       "path": "Domain/Project.cs",
-      "count": 10
+      "count": 11
     },
     {
       "project": "Domain",

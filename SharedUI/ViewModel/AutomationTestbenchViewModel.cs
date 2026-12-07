@@ -29,11 +29,16 @@ using System.Globalization;
 /// </summary>
 public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDisposable, IAsyncDisposable
 {
+    private static readonly Action<ILogger, Exception?> LogScenarioAutoSaveFailed =
+        LoggerMessage.Define(
+            LogLevel.Warning,
+            new EventId(1, nameof(LogScenarioAutoSaveFailed)),
+            "Automation scenario auto-save failed");
+
     private readonly ISolutionSession _session;
     private readonly IDialogService _dialogService;
     private readonly IUiDispatcher _uiDispatcher;
     private readonly AutomationTestbenchService _testbenchService;
-    private readonly AutomationScenarioEditingService _editingService;
     private readonly AutomationScenarioValidator _validator;
     private readonly ILogger<AutomationTestbenchViewModel> _logger;
 
@@ -45,7 +50,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     private bool _disposed;
 
     [ObservableProperty]
-    private AutomationScenarioViewModel? _selectedScenario;
+    public partial AutomationScenarioViewModel? SelectedScenario { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEditingLocked))]
@@ -62,7 +67,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     [NotifyCanExecuteChangedFor(nameof(SingleStepCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
     [NotifyCanExecuteChangedFor(nameof(RestartCommand))]
-    private AutomationRunnerState _runnerState = AutomationRunnerState.Idle;
+    public partial AutomationRunnerState RunnerState { get; set; } = AutomationRunnerState.Idle;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasResult))]
@@ -71,21 +76,21 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     [NotifyPropertyChangedFor(nameof(HasMismatch))]
     [NotifyPropertyChangedFor(nameof(RunErrorCode))]
     [NotifyPropertyChangedFor(nameof(StatusSummaryText))]
-    private AutomationRunResult? _currentResult;
+    public partial AutomationRunResult? CurrentResult { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurrentVirtualTimeText))]
-    private long _currentVirtualTicks;
+    public partial long CurrentVirtualTicks { get; set; }
 
     [ObservableProperty]
-    private double _playbackSpeed = 1.0;
+    public partial double PlaybackSpeed { get; set; } = 1.0;
 
     [ObservableProperty]
-    private string? _controlErrorCode;
+    public partial string? ControlErrorCode { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasControlError))]
-    private string? _controlErrorMessage;
+    public partial string? ControlErrorMessage { get; set; }
 
     /// <summary>
     /// Initializes a new <see cref="AutomationTestbenchViewModel"/> using project/session/dialog services
@@ -96,7 +101,6 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         IDialogService dialogService,
         IUiDispatcher uiDispatcher,
         AutomationTestbenchService testbenchService,
-        AutomationScenarioEditingService? editingService = null,
         AutomationScenarioValidator? validator = null,
         ILogger<AutomationTestbenchViewModel>? logger = null)
     {
@@ -109,7 +113,6 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         _dialogService = dialogService;
         _uiDispatcher = uiDispatcher;
         _testbenchService = testbenchService;
-        _editingService = editingService ?? new AutomationScenarioEditingService();
         _validator = validator ?? new AutomationScenarioValidator();
         _logger = logger ?? NullLogger<AutomationTestbenchViewModel>.Instance;
 
@@ -121,10 +124,10 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     }
 
     /// <summary>Gets the persistent operator label identifying isolated test execution.</summary>
-    public string IsolatedRunBannerText => "Isolated test run";
+    public string IsolatedRunBannerText { get; } = "Isolated test run";
 
     /// <summary>Gets the persistent operator label identifying synthetic inputs.</summary>
-    public string SyntheticInputBannerText => "Synthetic input";
+    public string SyntheticInputBannerText { get; } = "Synthetic input";
 
     /// <summary>Gets whether runner state notifications are currently attached.</summary>
     public bool IsActivated => _isActivated;
@@ -285,8 +288,8 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         }
 
         ClearControlError();
-        var scenario = _editingService.CreateDefaultScenario(project.Model);
-        var created = _editingService.AddScenario(_session, project, scenario, "Add", ReportSaveFailed);
+        var scenario = AutomationScenarioEditingService.CreateDefaultScenario(project.Model);
+        var created = AutomationScenarioEditingService.AddScenario(_session, project, scenario, "Add", ReportSaveFailed);
         SelectedScenario = created;
         return Task.FromResult<AutomationScenarioViewModel?>(created);
     }
@@ -307,7 +310,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         }
 
         ClearControlError();
-        var duplicate = _editingService.DuplicateScenario(_session, project, selected.Model, ReportSaveFailed);
+        var duplicate = AutomationScenarioEditingService.DuplicateScenario(_session, project, selected.Model, ReportSaveFailed);
         SelectedScenario = duplicate;
         return Task.FromResult<AutomationScenarioViewModel?>(duplicate);
     }
@@ -350,7 +353,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
 
         ClearControlError();
         var index = project.AutomationScenarios.IndexOf(selected);
-        var deleted = _editingService.DeleteScenario(_session, project, selected, ReportSaveFailed);
+        var deleted = AutomationScenarioEditingService.DeleteScenario(_session, project, selected, ReportSaveFailed);
         if (deleted)
         {
             SelectedScenario = project.AutomationScenarios.Count == 0
@@ -370,7 +373,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             {
                 if (_attachedProject is { } project)
                 {
-                    _editingService.ReconcileInitialState(model, project.Model);
+                    AutomationScenarioEditingService.ReconcileInitialState(model, project.Model);
                 }
             });
     }
@@ -397,7 +400,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         }
 
         ClearControlError();
-        var applied = _editingService.ApplyScenarioMutation(
+        var applied = AutomationScenarioEditingService.ApplyScenarioMutation(
             _session,
             project.Model,
             selected,
@@ -902,7 +905,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     }
 
     private void ReportSaveFailed(Exception exception) =>
-        _logger.LogWarning(exception, "Automation scenario auto-save failed");
+        LogScenarioAutoSaveFailed(_logger, exception);
 
     private static AutomationRunRequest BuildRunRequest(Project project, AutomationScenario scenario) => new()
     {

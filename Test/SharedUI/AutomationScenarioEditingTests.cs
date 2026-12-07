@@ -10,7 +10,6 @@ using Moba.Domain.Enum;
 using Moba.SharedUI.Desktop.Service;
 using Moba.SharedUI.Interface;
 using Moba.SharedUI.Service;
-using Moba.SharedUI.ViewModel;
 using Moba.Test.Helpers;
 
 using Moq;
@@ -23,7 +22,6 @@ internal static class AutomationScenarioEditingTests
     [Test]
     public static void DeepDuplicate_RenewsOwnedIds_RemapsGroupReferences_PreservesProjectIds_AndIsolatesLists()
     {
-        var editingService = new AutomationScenarioEditingService();
         var stop1 = new Station { Name = "Stop 1" };
         var stop2 = new Station { Name = "Stop 2" };
         var journey = new Journey { Name = "Line 1", Stations = [stop1, stop2] };
@@ -117,9 +115,9 @@ internal static class AutomationScenarioEditingTests
             AutomationScenarios = [source]
         };
 
-        var firstCopy = editingService.Duplicate(source, project);
+        var firstCopy = AutomationScenarioEditingService.Duplicate(source, project);
         project.AutomationScenarios.Add(firstCopy);
-        var secondCopy = editingService.Duplicate(source, project);
+        var secondCopy = AutomationScenarioEditingService.Duplicate(source, project);
 
         var copyInvocation = firstCopy.Expectations.OfType<InvocationExpectation>().Single();
         var copyEffect = firstCopy.Expectations.OfType<EffectExpectation>().Single();
@@ -188,7 +186,6 @@ internal static class AutomationScenarioEditingTests
     [Test]
     public static void ScenarioCreateDuplicateAndDelete_AreUndoableAndPreserveProjectData()
     {
-        var editingService = new AutomationScenarioEditingService();
         var emptyJourney = new Journey { Name = "Empty", IsActive = true };
         var stop = new Station { Name = "Central" };
         var populatedJourney = new Journey { Name = "Populated", IsActive = true, Stations = [stop] };
@@ -197,8 +194,8 @@ internal static class AutomationScenarioEditingTests
         var session = CreateSession(new Solution { Projects = [project] }, io: null);
         var projectVm = session.SelectedProject!;
 
-        var created = editingService.CreateDefaultScenario(project);
-        var createdVm = editingService.AddScenario(session, projectVm, created);
+        var created = AutomationScenarioEditingService.CreateDefaultScenario(project);
+        var createdVm = AutomationScenarioEditingService.AddScenario(session, projectVm, created);
 
         using (Assert.EnterMultipleScope())
         {
@@ -209,18 +206,21 @@ internal static class AutomationScenarioEditingTests
             Assert.That(created.InitialState.JourneyStates[0].CurrentStopId, Is.Null);
             Assert.That(created.InitialState.JourneyStates[0].CurrentStopIndex, Is.Null);
             Assert.That(created.InitialState.JourneyStates[1].CurrentStopId, Is.EqualTo(stop.Id));
-            Assert.That(created.InitialState.JourneyStates[1].CurrentStopIndex, Is.EqualTo(0));
+            Assert.That(created.InitialState.JourneyStates[1].CurrentStopIndex, Is.Zero);
             Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created }));
             Assert.That(projectVm.AutomationScenarios, Is.EqualTo(new[] { createdVm }));
             Assert.That(session.History.UndoCount, Is.EqualTo(1));
         }
 
-        var duplicateVm = editingService.DuplicateScenario(session, projectVm, created);
+        var duplicateVm = AutomationScenarioEditingService.DuplicateScenario(session, projectVm, created);
         var duplicate = duplicateVm.Model;
-        Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created, duplicate }));
-        Assert.That(duplicate.Name, Is.EqualTo("New Scenario Copy"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.AutomationScenarios, Is.EqualTo(new[] { created, duplicate }));
+            Assert.That(duplicate.Name, Is.EqualTo("New Scenario Copy"));
+        }
 
-        var deleted = editingService.DeleteScenario(session, projectVm, duplicateVm);
+        var deleted = AutomationScenarioEditingService.DeleteScenario(session, projectVm, duplicateVm);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(deleted, Is.True);
@@ -261,7 +261,6 @@ internal static class AutomationScenarioEditingTests
 
         try
         {
-            var editingService = new AutomationScenarioEditingService();
             var journey = new Journey { Name = "Line 1", Stations = [new Station { Name = "Stop A" }] };
             var scenario = new AutomationScenario
             {
@@ -349,23 +348,26 @@ internal static class AutomationScenarioEditingTests
                 Assert.That(scenarioVm.CounterSeeds, Is.Empty);
             }
 
-            Assert.That(session.History.Undo(), Is.True);
-            Assert.That(scenario.PlaybackSpeed, Is.EqualTo(1.0));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(session.History.Undo(), Is.True);
+                Assert.That(scenario.PlaybackSpeed, Is.EqualTo(1.0));
 
-            Assert.That(session.History.Undo(), Is.True);
-            Assert.That(scenario.Name, Is.EqualTo("Initial Name"));
+                Assert.That(session.History.Undo(), Is.True);
+                Assert.That(scenario.Name, Is.EqualTo("Initial Name"));
 
-            // Redo back to final state.
-            Assert.That(session.History.Redo(), Is.True);
-            Assert.That(session.History.Redo(), Is.True);
-            Assert.That(session.History.Redo(), Is.True);
-            Assert.That(scenario.Name, Is.EqualTo("Renamed Scenario"));
-            Assert.That(scenario.PlaybackSpeed, Is.EqualTo(2.5));
-            Assert.That(scenario.InitialState.CounterSeeds.Single().Count, Is.EqualTo(9UL));
+                // Redo back to final state.
+                Assert.That(session.History.Redo(), Is.True);
+                Assert.That(session.History.Redo(), Is.True);
+                Assert.That(session.History.Redo(), Is.True);
+                Assert.That(scenario.Name, Is.EqualTo("Renamed Scenario"));
+                Assert.That(scenario.PlaybackSpeed, Is.EqualTo(2.5));
+                Assert.That(scenario.InitialState.CounterSeeds.Single().Count, Is.EqualTo(9UL));
+            }
 
             // Structured mutation for inputs & expectations is also undoable and triggers save.
             var savesBeforeMutation = savedPayloads.Count;
-            editingService.ApplyScenarioMutation(
+            AutomationScenarioEditingService.ApplyScenarioMutation(
                 session,
                 project,
                 scenarioVm,
@@ -394,7 +396,6 @@ internal static class AutomationScenarioEditingTests
     [Test]
     public static void ReconcileInitialState_UpdatesMissingRemovedAndStaleJourneysOnlyWhenInvoked()
     {
-        var editingService = new AutomationScenarioEditingService();
         var stop1 = new Station { Name = "Stop 1" };
         var stop2 = new Station { Name = "Stop 2" };
         var keptJourney = new Journey { Name = "Kept", Stations = [stop1, stop2] };
@@ -427,7 +428,7 @@ internal static class AutomationScenarioEditingTests
         var project = new Project { Journeys = [keptJourney, addedJourney], AutomationScenarios = [scenario] };
         Assert.That(scenario.FindDefinitionIssues(project), Is.Not.Empty);
 
-        var changed = editingService.ReconcileInitialState(scenario, project);
+        var changed = AutomationScenarioEditingService.ReconcileInitialState(scenario, project);
 
         using (Assert.EnterMultipleScope())
         {

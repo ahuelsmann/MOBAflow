@@ -326,7 +326,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     /// Creates the authoritative wrapper of <paramref name="scenario"/> without adding it to this project, so a history
     /// step can insert model and wrapper together.
     /// </summary>
-    public AutomationScenarioViewModel CreateAutomationScenarioViewModel(AutomationScenario scenario) =>
+    public static AutomationScenarioViewModel CreateAutomationScenarioViewModel(AutomationScenario scenario) =>
         new(scenario);
 
     private void RefreshAutomationScenarios()

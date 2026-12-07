@@ -56,8 +56,12 @@ internal static class AutomationTestbenchViewModelTests
 
                 if (vm.RunnerState == AutomationRunnerState.Validating)
                 {
-                    Assert.That(vm.IsEditingLocked, Is.True);
-                    Assert.That(vm.CanEditScenario, Is.False);
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(vm.IsEditingLocked, Is.True);
+                        Assert.That(vm.CanEditScenario, Is.False);
+                    }
+
                     validatingSeen.TrySetResult(true);
                 }
                 else if (vm.RunnerState == AutomationRunnerState.Paused)
@@ -99,8 +103,12 @@ internal static class AutomationTestbenchViewModelTests
         }
 
         // Terminal state permits definition edits and saves normally.
-        Assert.That(vm.TryApplyDefinitionEdit("Rename after cancel", m => m.Name = "Corrected"), Is.True);
-        Assert.That(scenario.Name, Is.EqualTo("Corrected"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.TryApplyDefinitionEdit("Rename after cancel", m => m.Name = "Corrected"), Is.True);
+            Assert.That(scenario.Name, Is.EqualTo("Corrected"));
+        }
+
         io.Verify(x => x.SaveAsync(It.IsAny<Solution>(), "testbench-lock.json"), Times.AtLeastOnce);
 
         await vm.DisposeAsync().ConfigureAwait(false);
@@ -110,7 +118,7 @@ internal static class AutomationTestbenchViewModelTests
     public static async Task ControlsAndResults_DistinguishAllSevenTerminalCategories_AndPreserveStateOnInvalidControls()
     {
         var project = CreateValidScenarioProject(out var scenario);
-        var (vm, _, _, session) = CreateViewModel(project, out var io);
+        var (vm, testbenchService, _, session) = CreateViewModel(project, out var io);
         session.CurrentSolutionPath = "results.json";
         vm.Activate();
 
@@ -224,12 +232,25 @@ internal static class AutomationTestbenchViewModelTests
         var cancelledResult = await vm.CancelAsync().ConfigureAwait(false);
         Assert.That(cancelledResult.State, Is.EqualTo(AutomationRunnerState.Cancelled));
 
-        // 7. TestbenchError (via retained service fault hook)
+        // 7. TestbenchError (via runtime factory fault hook)
         scenario.Inputs.Remove(longInput);
         vm.SelectedScenario.Refresh();
-        var serviceField = typeof(AutomationTestbenchViewModel).GetField("_testbenchService", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        var testbenchService = (AutomationTestbenchService)serviceField.GetValue(vm)!;
-        testbenchService.RuntimeFactoryHook = (_, _, _, _) => throw new InvalidOperationException("Simulated runtime init fault");
+        var hookProperty = typeof(AutomationTestbenchService).GetProperty(
+            "RuntimeFactoryHook",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var delegateType = hookProperty.PropertyType;
+        var invokeMethod = delegateType.GetMethod("Invoke")!;
+        var parameters = invokeMethod.GetParameters()
+            .Select(p => System.Linq.Expressions.Expression.Parameter(p.ParameterType, p.Name))
+            .ToArray();
+        var throwBody = System.Linq.Expressions.Expression.Throw(
+            System.Linq.Expressions.Expression.New(
+                typeof(InvalidOperationException).GetConstructor([typeof(string)])!,
+                System.Linq.Expressions.Expression.Constant("Simulated runtime init fault")),
+            invokeMethod.ReturnType);
+        hookProperty.SetValue(
+            testbenchService,
+            System.Linq.Expressions.Expression.Lambda(delegateType, throwBody, parameters).Compile());
         var errorResult = await vm.RestartAsync().ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
@@ -283,14 +304,17 @@ internal static class AutomationTestbenchViewModelTests
 
         // Joined disposal completes, detaches subscription, and bumps notification generation.
         var deactivateResult = await vm.DeactivateAsync().ConfigureAwait(false);
-        Assert.That(deactivateResult.Accepted, Is.True);
-        Assert.That(vm.IsActivated, Is.False);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(deactivateResult.Accepted, Is.True);
+            Assert.That(vm.IsActivated, Is.False);
+        }
 
         // Flushing stale callbacks queued before joined disposal must NOT mutate VM state.
         dispatcher.FlushAll();
         Assert.That(vm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused), "Late callbacks from prior generation must be suppressed after joined disposal.");
 
-        vm.Dispose();
+        await vm.DisposeAsync().ConfigureAwait(false);
     }
 
     [Test]
@@ -318,8 +342,11 @@ internal static class AutomationTestbenchViewModelTests
         var savesAfterEdits = io.Invocations.Count(i => i.Method.Name == nameof(ISolutionIoService.SaveAsync));
         var historyCountAfterEdits = session.History.UndoCount;
 
-        Assert.That(savesAfterEdits, Is.GreaterThanOrEqualTo(4));
-        Assert.That(historyCountAfterEdits, Is.GreaterThanOrEqualTo(4));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(savesAfterEdits, Is.GreaterThanOrEqualTo(4));
+            Assert.That(historyCountAfterEdits, Is.GreaterThanOrEqualTo(4));
+        }
 
         // 2. Running the scenario (including frequent notifications, speed changes while paused, and trace projection) causes ZERO saves.
         io.Invocations.Clear();

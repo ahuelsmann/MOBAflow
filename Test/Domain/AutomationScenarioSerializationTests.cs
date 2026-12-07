@@ -9,6 +9,8 @@ using System.Text.Json;
 [TestFixture]
 internal static class AutomationScenarioSerializationTests
 {
+    private static readonly string?[] ExpectedExpectationDiscriminators =
+        ["effect", "invocation", "state", "absence", "orderedGroup"];
     [Test]
     public static void Project_MissingOrEmptyAutomationScenarios_DeserializesToEmptyCollection()
     {
@@ -251,7 +253,7 @@ internal static class AutomationScenarioSerializationTests
             Assert.That(scenarioProps.TryGetProperty("trace", out _), Is.False);
             Assert.That(scenarioProps.TryGetProperty("status", out _), Is.False);
             Assert.That(feedbackDiscriminator, Is.EqualTo("feedback"));
-            Assert.That(expectationDiscriminators, Is.EqualTo(new[] { "effect", "invocation", "state", "absence", "orderedGroup" }));
+            Assert.That(expectationDiscriminators, Is.EqualTo(ExpectedExpectationDiscriminators));
         }
     }
 

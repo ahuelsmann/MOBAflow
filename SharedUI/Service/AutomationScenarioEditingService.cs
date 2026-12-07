@@ -23,7 +23,7 @@ public sealed class AutomationScenarioEditingService
     /// <summary>
     /// Generates a trimmed project-unique scenario name (case-insensitive ordinal comparison).
     /// </summary>
-    public string CreateUniqueName(
+    public static string CreateUniqueName(
         Project project,
         string baseName,
         Guid? excludedScenarioId = null)
@@ -35,7 +35,7 @@ public sealed class AutomationScenarioEditingService
     /// <summary>
     /// Generates a trimmed unique scenario name across <paramref name="siblingScenarios"/>.
     /// </summary>
-    public string CreateUniqueName(
+    public static string CreateUniqueName(
         IEnumerable<AutomationScenario> siblingScenarios,
         string baseName,
         Guid? excludedScenarioId = null)
@@ -70,7 +70,7 @@ public sealed class AutomationScenarioEditingService
     /// Creates a structurally valid default <see cref="AutomationScenario"/> for <paramref name="project"/>
     /// with explicit initial journey states (all inactive, stop 0 for non-empty journeys, null for empty journeys).
     /// </summary>
-    public AutomationScenario CreateDefaultScenario(Project project, string? baseName = null)
+    public static AutomationScenario CreateDefaultScenario(Project project, string? baseName = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -95,7 +95,7 @@ public sealed class AutomationScenarioEditingService
     /// remaps <see cref="OrderedGroupExpectation.SlotExpectationIds"/> to the new expectation identifiers;
     /// preserves project references; shares no mutable lists; and assigns a unique copy name.
     /// </summary>
-    public AutomationScenario Duplicate(
+    public static AutomationScenario Duplicate(
         AutomationScenario source,
         Project? project = null,
         IReadOnlyCollection<AutomationScenario>? siblingScenarios = null)
@@ -167,7 +167,7 @@ public sealed class AutomationScenarioEditingService
     /// Explicitly reconciles <paramref name="scenario"/> initial journey states against <paramref name="project"/>
     /// without inferring runtime state during execution.
     /// </summary>
-    public bool ReconcileInitialState(AutomationScenario scenario, Project project)
+    public static bool ReconcileInitialState(AutomationScenario scenario, Project project)
     {
         ArgumentNullException.ThrowIfNull(scenario);
         ArgumentNullException.ThrowIfNull(project);
@@ -242,7 +242,7 @@ public sealed class AutomationScenarioEditingService
     /// <summary>
     /// Appends <paramref name="scenario"/> to <paramref name="project"/> as one undoable history step and saves once.
     /// </summary>
-    public AutomationScenarioViewModel AddScenario(
+    public static AutomationScenarioViewModel AddScenario(
         ISolutionSession session,
         ProjectViewModel project,
         AutomationScenario scenario,
@@ -253,7 +253,7 @@ public sealed class AutomationScenarioEditingService
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(scenario);
 
-        var viewModel = project.CreateAutomationScenarioViewModel(scenario);
+        var viewModel = ProjectViewModel.CreateAutomationScenarioViewModel(scenario);
         SolutionHistoryEdits.Add(
             session,
             $"{verb} scenario {scenario.Name}",
@@ -269,7 +269,7 @@ public sealed class AutomationScenarioEditingService
     /// <summary>
     /// Deep-duplicates <paramref name="source"/> and appends the duplicate to <paramref name="project"/> as one undoable step.
     /// </summary>
-    public AutomationScenarioViewModel DuplicateScenario(
+    public static AutomationScenarioViewModel DuplicateScenario(
         ISolutionSession session,
         ProjectViewModel project,
         AutomationScenario source,
@@ -286,7 +286,7 @@ public sealed class AutomationScenarioEditingService
     /// <summary>
     /// Deletes <paramref name="scenarioViewModel"/> from <paramref name="project"/> as one undoable step and saves once.
     /// </summary>
-    public bool DeleteScenario(
+    public static bool DeleteScenario(
         ISolutionSession session,
         ProjectViewModel project,
         AutomationScenarioViewModel scenarioViewModel,
@@ -310,7 +310,7 @@ public sealed class AutomationScenarioEditingService
     /// <summary>
     /// Applies a structured mutation to <paramref name="scenarioViewModel"/> as one undoable history step and saves once.
     /// </summary>
-    public bool ApplyScenarioMutation(
+    public static bool ApplyScenarioMutation(
         ISolutionSession session,
         Project project,
         AutomationScenarioViewModel scenarioViewModel,
