@@ -204,6 +204,13 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return false;
         }
 
+        // Revalidate membership after the drain await so an overlapping solution replacement or removal
+        // cannot be overwritten by a stale project instance.
+        if (project is not null && (SolutionViewModel is null || !SolutionViewModel.Projects.Contains(project)))
+        {
+            return false;
+        }
+
         CommitSelectedProject(project);
         return true;
     }

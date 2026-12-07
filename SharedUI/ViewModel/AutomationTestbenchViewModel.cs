@@ -47,6 +47,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     private AutomationScenarioViewModel? _attachedScenario;
     private long _notificationGeneration;
     private long _runGeneration;
+    private object? _activeOwner;
     private int _pendingRunStarts;
     private Task<AutomationControlResult>? _pendingDisposeDrainTask;
     private bool _isActivated;
@@ -240,10 +241,23 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     /// Attaches private runner notification subscriptions when the testbench surface becomes active.
     /// Safe to call repeatedly.
     /// </summary>
-    public void Activate()
+    public void Activate() => ActivateCore(owner: null);
+
+    /// <summary>
+    /// Attaches private runner notification subscriptions and transfers active page ownership
+    /// to <paramref name="owner"/> so unloading an earlier transient page cannot deactivate a newer page.
+    /// </summary>
+    public void Activate(object owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ActivateCore(owner);
+    }
+
+    private void ActivateCore(object? owner)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        Volatile.Write(ref _activeOwner, owner);
         AttachProject(_session.SelectedProject);
         if (_isActivated)
         {
@@ -269,8 +283,30 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     /// detach private runner subscriptions and advance the notification generation; on a failed drain,
     /// ownership, subscriptions, and active state are retained.
     /// </summary>
-    public async Task<AutomationControlResult> DeactivateAsync()
+    public Task<AutomationControlResult> DeactivateAsync() => DeactivateCoreAsync(owner: null);
+
+    /// <summary>
+    /// Performs owner-scoped deactivation: if a newer page instance already owns activation, leaves the
+    /// singleton ViewModel active and avoids tearing down the active page's subscriptions.
+    /// </summary>
+    public Task<AutomationControlResult> DeactivateAsync(object owner)
     {
+        ArgumentNullException.ThrowIfNull(owner);
+        return DeactivateCoreAsync(owner);
+    }
+
+    private async Task<AutomationControlResult> DeactivateCoreAsync(object? owner)
+    {
+        if (owner is not null && !ReferenceEquals(Volatile.Read(ref _activeOwner), owner))
+        {
+            return new AutomationControlResult
+            {
+                Accepted = true,
+                State = _testbenchService.State,
+                RunResult = _testbenchService.CurrentResult
+            };
+        }
+
         var result = await _testbenchService.CancelIfActiveAsync().ConfigureAwait(false);
         if (!result.Accepted || _testbenchService.HasRetainedDrainFailure)
         {
@@ -285,6 +321,12 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             return result;
         }
 
+        if (owner is not null && !ReferenceEquals(Volatile.Read(ref _activeOwner), owner))
+        {
+            return result;
+        }
+
+        Volatile.Write(ref _activeOwner, null);
         _testbenchService.StateChanged -= OnRunnerStateChanged;
         Interlocked.Increment(ref _notificationGeneration);
         _isActivated = false;

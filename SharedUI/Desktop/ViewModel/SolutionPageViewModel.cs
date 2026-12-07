@@ -108,14 +108,13 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
         }
 
         TransitionErrorMessage = null;
-        if (_runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true })
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync(cancellationToken).ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync(cancellationToken).ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                TransitionErrorMessage = drain.ControlErrorMessage ?? "Isolated testbench drain failed.";
-                return false;
-            }
+            TransitionErrorMessage = transition.ControlResult.ControlErrorMessage ?? "Isolated testbench drain failed.";
+            return false;
         }
 
         var committed = await _session.SelectProjectAsync(project, cancellationToken).ConfigureAwait(true);

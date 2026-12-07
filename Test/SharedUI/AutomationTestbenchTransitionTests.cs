@@ -804,6 +804,88 @@ internal static class AutomationTestbenchTransitionTests
         Assert.That(group.SlotExpectationIds, Is.EqualTo((Guid[])[secondSlotId, firstSlotId]));
     }
 
+    [Test]
+    public static async Task SolutionSession_SelectProjectAsync_AfterSolutionReplacedWhileDraining_DoesNotCommitStaleProject()
+    {
+        var initialSolution = CreateTwoProjectSolution(out _, out _);
+        var nextSolution = new Solution
+        {
+            Name = "Replacement",
+            Projects = [new Project { Name = "Only Replacement Project" }]
+        };
+
+        var io = new Mock<ISolutionIoService>();
+        io.SetupGet(value => value.CanPersist).Returns(true);
+        io.Setup(value => value.LoadFromPathAsync("next.moba"))
+            .ReturnsAsync((nextSolution, "next.moba", (string?)null));
+
+        var guard = new ControllableRunGuard { RequiresDrainBeforeTransition = true };
+        var session = new SolutionSession(
+            initialSolution,
+            io.Object,
+            CreateImmediateDispatcher(),
+            CreateRuntimeHostMock().Object,
+            NullLogger<SolutionSession>.Instance,
+            TestViewModelServices.Default,
+            new SolutionHistoryService(),
+            guard);
+
+        var staleProjectB = session.SolutionViewModel!.Projects[1];
+        var gate = guard.PrepareDelayedSuccess();
+        var selectTask = session.SelectProjectAsync(staleProjectB);
+        await guard.WaitUntilInvokedAsync().ConfigureAwait(false);
+
+        // An overlapping solution load replaces the session while SelectProjectAsync awaits drain.
+        guard.RequiresDrainBeforeTransition = false;
+        await session.LoadSolutionFromPathAsync("next.moba").ConfigureAwait(false);
+        var replacementProject = session.SelectedProject!;
+        Assert.That(replacementProject.Name, Is.EqualTo("Only Replacement Project"));
+
+        gate.SetResult(true);
+        var committed = await selectTask.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(committed, Is.False);
+            Assert.That(session.SelectedProject, Is.SameAs(replacementProject));
+        }
+    }
+
+    [Test]
+    public static async Task AutomationTestbenchViewModel_OwnerScopedDeactivate_IgnoresOldPageWhenNewPageActivated()
+    {
+        var solution = CreateTwoProjectSolution(out _, out _);
+        var session = new SolutionSession(
+            solution,
+            Mock.Of<ISolutionIoService>(),
+            CreateImmediateDispatcher(),
+            CreateRuntimeHostMock().Object,
+            NullLogger<SolutionSession>.Instance,
+            TestViewModelServices.Default,
+            new SolutionHistoryService());
+
+        using var vm = new AutomationTestbenchViewModel(
+            session,
+            new NullDialogService(),
+            CreateImmediateDispatcher(),
+            new AutomationTestbenchService(),
+            new AutomationScenarioValidator(),
+            NullLogger<AutomationTestbenchViewModel>.Instance);
+
+        var firstPage = new object();
+        var secondPage = new object();
+        vm.Activate(firstPage);
+        Assert.That(vm.IsActivated, Is.True);
+
+        // Rapid navigation creates and loads the next transient page before the previous page's Unloaded runs.
+        vm.Activate(secondPage);
+        await vm.DeactivateAsync(firstPage).ConfigureAwait(false);
+        Assert.That(vm.IsActivated, Is.True, "Unloading an older page must not deactivate a newer active page.");
+
+        await vm.DeactivateAsync(secondPage).ConfigureAwait(false);
+        Assert.That(vm.IsActivated, Is.False);
+    }
+
     private static Solution CreateTwoProjectSolution(out Project projectA, out Project projectB)
     {
         projectA = new Project { Name = "Project A" };

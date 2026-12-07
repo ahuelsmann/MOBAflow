@@ -39,14 +39,14 @@ internal sealed partial class AutomationTestbenchPage
     {
         _ = sender;
         _ = e;
-        ViewModel.Activate();
+        ViewModel.Activate(this);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        ViewModel.DeactivateAsync().Observe(ex => LogDeactivationFailed(_logger, ex));
+        ViewModel.DeactivateAsync(this).Observe(ex => LogDeactivationFailed(_logger, ex));
     }
 
     internal static bool InvertBool(bool value) => !value;

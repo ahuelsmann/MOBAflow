@@ -304,10 +304,15 @@
                 BorderThickness="1"
                 CornerRadius="8">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel
-                        IsHitTestVisible="{x:Bind ViewModel.CanEditScenario, Mode=OneWay}"
-                        Opacity="{x:Bind local:AutomationTestbenchPage.EditableOpacity(ViewModel.CanEditScenario), Mode=OneWay}"
-                        Spacing="14">
+                    <ContentControl
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        IsEnabled="{x:Bind ViewModel.CanEditScenario, Mode=OneWay}"
+                        IsTabStop="False">
+                        <StackPanel
+                            IsHitTestVisible="{x:Bind ViewModel.CanEditScenario, Mode=OneWay}"
+                            Opacity="{x:Bind local:AutomationTestbenchPage.EditableOpacity(ViewModel.CanEditScenario), Mode=OneWay}"
+                            Spacing="14">
 
                         <!--  Name & Target Selections  -->
                         <StackPanel Spacing="8">
@@ -892,7 +897,8 @@
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
                         </StackPanel>
-                    </StackPanel>
+                        </StackPanel>
+                    </ContentControl>
                 </ScrollViewer>
             </Border>
 
