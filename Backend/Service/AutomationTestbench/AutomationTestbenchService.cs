@@ -181,7 +181,11 @@ public sealed class AutomationTestbenchService
         _pacer = pacer ?? throw new ArgumentNullException(nameof(pacer));
     }
 
-    /// <summary>Raised whenever <see cref="State"/> transitions.</summary>
+    /// <summary>
+    /// Raised synchronously whenever <see cref="State"/> transitions.
+    /// Subscribers may inspect state or invoke runner control methods reentrantly; the runner publishes
+    /// state transitions in strict causal order and resolves/unblocks gates safely even if a handler throws.
+    /// </summary>
     public event EventHandler<AutomationRunnerStateChangedEventArgs>? StateChanged;
 
     /// <summary>Gets the current runner lifecycle state.</summary>
@@ -238,6 +242,8 @@ public sealed class AutomationTestbenchService
     }
 
     internal Action<IsolatedAutomationRuntime>? RuntimeCreatedHook { get; set; }
+
+    internal Func<Guid, AutomationCapturedProject, AutomationScenario, int, IsolatedAutomationRuntime>? RuntimeFactoryHook { get; set; }
 
     /// <summary>
     /// Returns a safe snapshot of the trace recorded so far for the active run,
@@ -388,6 +394,9 @@ public sealed class AutomationTestbenchService
     /// <summary>
     /// Starts a new isolated scenario run from <see cref="AutomationRunnerState.Idle"/> or a terminal state,
     /// or resumes execution when currently <see cref="AutomationRunnerState.Paused"/> for the same scenario.
+    /// Completes when the current execution epoch reaches <see cref="AutomationRunnerState.Paused"/> or a terminal state.
+    /// Signalling <paramref name="cancellationToken"/> cancels only the run session started or resumed by this call
+    /// and never affects a later replacement run. Synchronous <see cref="StateChanged"/> handlers may invoke controls reentrantly.
     /// </summary>
     public Task<AutomationControlResult> PlayAsync(AutomationRunRequest request, CancellationToken cancellationToken = default)
     {
@@ -433,9 +442,7 @@ public sealed class AutomationTestbenchService
 
         if (resumeEpochWaiter is not null)
         {
-            RaiseStateChanged(previousState, AutomationRunnerState.Running, runId, virtualTicks, null);
-            resumeGate?.TrySetResult(true);
-            return AwaitWithCancellationAsync(resumeEpochWaiter.Task, cancellationToken);
+            return ResumePausedSessionAsync(previousState, runId!.Value, virtualTicks, resumeEpochWaiter, resumeGate, cancellationToken);
         }
 
         return StartNewRunAsync(request, singleStepInitial: false, cancellationToken);
@@ -443,6 +450,9 @@ public sealed class AutomationTestbenchService
 
     /// <summary>
     /// Resumes an already <see cref="AutomationRunnerState.Paused"/> run without revalidating or restarting.
+    /// Completes when the resumed epoch reaches <see cref="AutomationRunnerState.Paused"/> again or reaches a terminal state.
+    /// Signalling <paramref name="cancellationToken"/> cancels only this resumed run session.
+    /// Synchronous <see cref="StateChanged"/> handlers may invoke controls reentrantly.
     /// </summary>
     public Task<AutomationControlResult> PlayAsync(CancellationToken cancellationToken = default)
     {
@@ -475,14 +485,13 @@ public sealed class AutomationTestbenchService
             virtualTicks = session.Runtime?.Clock.GetTimestamp() ?? 0L;
         }
 
-        RaiseStateChanged(previousState, AutomationRunnerState.Running, runId, virtualTicks, null);
-        resumeGate?.TrySetResult(true);
-        return AwaitWithCancellationAsync(epochWaiter.Task, cancellationToken);
+        return ResumePausedSessionAsync(previousState, runId, virtualTicks, epochWaiter, resumeGate, cancellationToken);
     }
 
     /// <summary>
-    /// Requests the active <see cref="AutomationRunnerState.Running"/> execution to finish its current virtual instant,
+    /// Requests the active <see cref="AutomationRunnerState.Running"/> execution to finish any already-committed instant,
     /// interrupt any pending playback wait, and enter <see cref="AutomationRunnerState.Paused"/>.
+    /// Rejects atomically once non-cancelled finalization has begun.
     /// </summary>
     public Task<AutomationControlResult> PauseAsync()
     {
@@ -496,7 +505,9 @@ public sealed class AutomationTestbenchService
                 return Task.FromResult(BuildDrainBlockedResult());
             }
 
-            if (_state != AutomationRunnerState.Running || _activeSession is not { } session)
+            if (_state != AutomationRunnerState.Running
+                || _activeSession is not { } session
+                || session.IsFinalizingNonCancelledOutcome)
             {
                 return Task.FromResult(RejectInvalidControl("control.invalid_transition", $"Cannot pause while runner state is '{_state}'."));
             }
@@ -514,6 +525,7 @@ public sealed class AutomationTestbenchService
     /// Initializes a new run if <see cref="AutomationRunnerState.Idle"/> or terminal and executes exactly the next
     /// virtual instant, returning to <see cref="AutomationRunnerState.Paused"/> (or terminal when no work remains).
     /// When already <see cref="AutomationRunnerState.Paused"/>, advances exactly one virtual instant.
+    /// Signalling <paramref name="cancellationToken"/> cancels only the active run session owned by this call.
     /// </summary>
     public Task<AutomationControlResult> SingleStepAsync(AutomationRunRequest request, CancellationToken cancellationToken = default)
     {
@@ -559,9 +571,7 @@ public sealed class AutomationTestbenchService
 
         if (resumeEpochWaiter is not null)
         {
-            RaiseStateChanged(previousState, AutomationRunnerState.Running, runId, virtualTicks, null);
-            resumeGate?.TrySetResult(true);
-            return AwaitWithCancellationAsync(resumeEpochWaiter.Task, cancellationToken);
+            return ResumePausedSessionAsync(previousState, runId!.Value, virtualTicks, resumeEpochWaiter, resumeGate, cancellationToken);
         }
 
         return StartNewRunAsync(request, singleStepInitial: true, cancellationToken);
@@ -570,6 +580,7 @@ public sealed class AutomationTestbenchService
     /// <summary>
     /// Advances an already <see cref="AutomationRunnerState.Paused"/> run by exactly one virtual instant,
     /// returning to <see cref="AutomationRunnerState.Paused"/> or terminal if no further inputs or timers remain.
+    /// Signalling <paramref name="cancellationToken"/> cancels only this active run session.
     /// </summary>
     public Task<AutomationControlResult> SingleStepAsync(CancellationToken cancellationToken = default)
     {
@@ -602,16 +613,21 @@ public sealed class AutomationTestbenchService
             virtualTicks = session.Runtime?.Clock.GetTimestamp() ?? 0L;
         }
 
-        RaiseStateChanged(previousState, AutomationRunnerState.Running, runId, virtualTicks, null);
-        resumeGate?.TrySetResult(true);
-        return AwaitWithCancellationAsync(epochWaiter.Task, cancellationToken);
+        return ResumePausedSessionAsync(previousState, runId, virtualTicks, epochWaiter, resumeGate, cancellationToken);
     }
 
     /// <summary>
-    /// Stops input admission, interrupts playback waits, cancels pending owned work, and joins complete cleanup
+    /// Atomically stops input admission, interrupts playback waits, cancels pending owned work, and joins complete cleanup
     /// before reporting cancellation completion. Repeated calls while cancelling join the same drain operation.
+    /// If non-cancelled completion has already crossed the atomic finalization cutoff, rejects with
+    /// <see cref="AutomationControlResult.Accepted"/>=<c>false</c>.
     /// </summary>
     public Task<AutomationControlResult> CancelAsync()
+    {
+        return CancelSessionCoreAsync(expectedRunId: null);
+    }
+
+    private Task<AutomationControlResult> CancelSessionCoreAsync(Guid? expectedRunId)
     {
         ActiveRunSession? session;
         AutomationRunnerState previousState;
@@ -630,7 +646,9 @@ public sealed class AutomationTestbenchService
             }
 
             if (_state is not (AutomationRunnerState.Validating or AutomationRunnerState.Running or AutomationRunnerState.Paused or AutomationRunnerState.Cancelling)
-                || _activeSession is null)
+                || _activeSession is null
+                || (expectedRunId.HasValue && _activeSession.RunId != expectedRunId.Value)
+                || _activeSession.IsFinalizingNonCancelledOutcome)
             {
                 return Task.FromResult(RejectInvalidControl("control.invalid_transition", $"Cannot cancel while runner state is '{_state}'."));
             }
@@ -658,10 +676,16 @@ public sealed class AutomationTestbenchService
 
         if (!alreadyCancelling)
         {
-            RaiseStateChanged(previousState, AutomationRunnerState.Cancelling, session.RunId, virtualTicks, null);
-            CancelTokenSafely(waitInterruptCts);
-            CancelTokenSafely(runCancelCts);
-            resumeGate?.TrySetResult(false);
+            try
+            {
+                RaiseStateChanged(previousState, AutomationRunnerState.Cancelling, session.RunId, virtualTicks, null);
+            }
+            finally
+            {
+                CancelTokenSafely(waitInterruptCts);
+                CancelTokenSafely(runCancelCts);
+                resumeGate?.TrySetResult(false);
+            }
         }
 
         return drainTask;
@@ -678,6 +702,7 @@ public sealed class AutomationTestbenchService
         ArgumentNullException.ThrowIfNull(request.Scenario);
 
         var needsCancel = false;
+        Task? finalizingLoopTask = null;
         lock (_sync)
         {
             if (_retainedUndrainedRuntime is not null)
@@ -687,11 +712,26 @@ public sealed class AutomationTestbenchService
 
             if (_state is AutomationRunnerState.Validating or AutomationRunnerState.Running or AutomationRunnerState.Paused or AutomationRunnerState.Cancelling)
             {
-                needsCancel = true;
+                if (_activeSession is { IsFinalizingNonCancelledOutcome: true } active)
+                {
+                    finalizingLoopTask = active.LoopTask;
+                }
+                else
+                {
+                    needsCancel = true;
+                }
             }
         }
 
-        if (needsCancel)
+        if (finalizingLoopTask is not null)
+        {
+            await finalizingLoopTask.ConfigureAwait(false);
+            if (HasRetainedDrainFailure)
+            {
+                return BuildDrainBlockedResult();
+            }
+        }
+        else if (needsCancel)
         {
             var cancelOutcome = await CancelAsync().ConfigureAwait(false);
             if (HasRetainedDrainFailure || (!cancelOutcome.Accepted && cancelOutcome.State == AutomationRunnerState.TestbenchError))
@@ -699,6 +739,25 @@ public sealed class AutomationTestbenchService
                 return cancelOutcome.State == AutomationRunnerState.TestbenchError
                     ? cancelOutcome
                     : BuildDrainBlockedResult();
+            }
+
+            if (!cancelOutcome.Accepted)
+            {
+                Task? trailingLoopTask;
+                lock (_sync)
+                {
+                    trailingLoopTask = _activeSession?.LoopTask;
+                }
+
+                if (trailingLoopTask is not null)
+                {
+                    await trailingLoopTask.ConfigureAwait(false);
+                }
+
+                if (HasRetainedDrainFailure)
+                {
+                    return BuildDrainBlockedResult();
+                }
             }
         }
 
@@ -728,7 +787,8 @@ public sealed class AutomationTestbenchService
     }
 
     /// <summary>
-    /// Cancels and drains any active run if one is currently running, paused, or validating.
+    /// Cancels and drains any active run if one is currently running, paused, or validating, or awaits completion
+    /// if the active run has already crossed the non-cancelled finalization cutoff.
     /// Intended for transition/departure guards; returns <see cref="AutomationControlResult.Accepted"/>=<c>true</c>
     /// when already idle or cleanly terminal.
     /// </summary>
@@ -736,6 +796,7 @@ public sealed class AutomationTestbenchService
     {
         AutomationRunnerState currentState;
         AutomationRunResult? currentResult;
+        Task? finalizingLoopTask = null;
         lock (_sync)
         {
             if (_retainedUndrainedRuntime is not null)
@@ -743,13 +804,40 @@ public sealed class AutomationTestbenchService
                 return BuildDrainBlockedResult();
             }
 
+            if (_activeSession is { IsFinalizingNonCancelledOutcome: true } active)
+            {
+                finalizingLoopTask = active.LoopTask;
+            }
+
             currentState = _state;
             currentResult = _currentResult;
         }
 
+        if (finalizingLoopTask is not null)
+        {
+            await finalizingLoopTask.ConfigureAwait(false);
+            return BuildSettledActiveGuardResult();
+        }
+
         if (currentState is AutomationRunnerState.Validating or AutomationRunnerState.Running or AutomationRunnerState.Paused or AutomationRunnerState.Cancelling)
         {
-            return await CancelAsync().ConfigureAwait(false);
+            var outcome = await CancelAsync().ConfigureAwait(false);
+            if (!outcome.Accepted)
+            {
+                Task? trailingLoopTask;
+                lock (_sync)
+                {
+                    trailingLoopTask = _activeSession?.LoopTask;
+                }
+
+                if (trailingLoopTask is not null)
+                {
+                    await trailingLoopTask.ConfigureAwait(false);
+                    return BuildSettledActiveGuardResult();
+                }
+            }
+
+            return outcome;
         }
 
         return new AutomationControlResult
@@ -758,6 +846,41 @@ public sealed class AutomationTestbenchService
             State = currentState,
             RunResult = currentResult
         };
+    }
+
+    private AutomationControlResult BuildSettledActiveGuardResult()
+    {
+        lock (_sync)
+        {
+            return _retainedUndrainedRuntime is not null
+                ? BuildDrainBlockedResult()
+                : new AutomationControlResult
+                {
+                    Accepted = true,
+                    State = _state,
+                    RunResult = _currentResult
+                };
+        }
+    }
+
+    private Task<AutomationControlResult> ResumePausedSessionAsync(
+        AutomationRunnerState previousState,
+        Guid runId,
+        long virtualTicks,
+        TaskCompletionSource<AutomationControlResult> epochWaiter,
+        TaskCompletionSource<bool>? resumeGate,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            RaiseStateChanged(previousState, AutomationRunnerState.Running, runId, virtualTicks, null);
+        }
+        finally
+        {
+            resumeGate?.TrySetResult(true);
+        }
+
+        return AwaitWithCancellationAsync(epochWaiter.Task, runId, cancellationToken);
     }
 
     private async Task<AutomationControlResult> StartNewRunAsync(
@@ -792,70 +915,142 @@ public sealed class AutomationTestbenchService
             _activeSession = session;
         }
 
-        RaiseStateChanged(previousState, AutomationRunnerState.Validating, runId, 0L, null);
-
-        var validation = _validator.Validate(
-            request.Project,
-            request.Scenario,
-            request.ExecutionTarget,
-            request.SiblingScenarios);
-
-        if (!validation.IsValid)
+        try
         {
-            var cancelledDuringValidation = false;
-            lock (_sync)
+            RaiseStateChanged(previousState, AutomationRunnerState.Validating, runId, 0L, null);
+
+            var validation = _validator.Validate(
+                request.Project,
+                request.Scenario,
+                request.ExecutionTarget,
+                request.SiblingScenarios);
+
+            if (!validation.IsValid)
             {
-                if (session.CancelRequested || cancellationToken.IsCancellationRequested)
+                var cancelledDuringValidation = false;
+                lock (_sync)
                 {
-                    cancelledDuringValidation = true;
+                    if (session.CancelRequested || cancellationToken.IsCancellationRequested)
+                    {
+                        cancelledDuringValidation = true;
+                    }
+                    else
+                    {
+                        _activeSession = null;
+                        _state = AutomationRunnerState.InvalidScenario;
+                    }
                 }
-                else
+
+                if (cancelledDuringValidation)
                 {
-                    _activeSession = null;
-                    _state = AutomationRunnerState.InvalidScenario;
+                    return CompleteCancelledWithoutRuntime(session, runId, epochWaiter);
                 }
+
+                var invalidResult = new AutomationRunResult
+                {
+                    RunId = runId,
+                    Status = AutomationRunStatus.InvalidScenario,
+                    ValidationIssues = validation.Issues,
+                    ErrorCode = "validation.invalid_scenario"
+                };
+                lock (_sync)
+                {
+                    _currentResult = invalidResult;
+                }
+
+                var controlResult = new AutomationControlResult
+                {
+                    Accepted = true,
+                    State = AutomationRunnerState.InvalidScenario,
+                    RunResult = invalidResult
+                };
+                try
+                {
+                    RaiseStateChanged(AutomationRunnerState.Validating, AutomationRunnerState.InvalidScenario, runId, 0L, invalidResult);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _ = ex;
+                }
+                finally
+                {
+                    session.ResolveAllWaiters(controlResult);
+                    session.ReleaseCancellationSources();
+                }
+
+                return controlResult;
             }
 
-            if (cancelledDuringValidation)
+            if (session.CancelRequested || cancellationToken.IsCancellationRequested)
             {
                 return CompleteCancelledWithoutRuntime(session, runId, epochWaiter);
             }
 
-            var invalidResult = new AutomationRunResult
-            {
-                RunId = runId,
-                Status = AutomationRunStatus.InvalidScenario,
-                ValidationIssues = validation.Issues,
-                ErrorCode = "validation.invalid_scenario"
-            };
-            lock (_sync)
-            {
-                _currentResult = invalidResult;
-            }
+            var captured = AutomationProjectCapture.Capture(request.Project, request.Scenario, request.BaseSettings);
+            _pacer.SetSpeed(request.Scenario.PlaybackSpeed);
+            var inputs = OrderInputs(request.Scenario);
 
-            RaiseStateChanged(AutomationRunnerState.Validating, AutomationRunnerState.InvalidScenario, runId, 0L, invalidResult);
-            var controlResult = new AutomationControlResult
+            session.LoopTask = RunSessionLoopAsync(session, runId, captured, request.Scenario, request.MaxTraceEntries ?? 1_000_000, inputs, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _ = ex;
+            return PublishSessionStartupFault(session, "testbench.initialization_error");
+        }
+
+        return await AwaitWithCancellationAsync(epochWaiter.Task, runId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private AutomationControlResult PublishSessionStartupFault(ActiveRunSession session, string errorCode)
+    {
+        var errorResult = new AutomationRunResult
+        {
+            RunId = session.RunId,
+            Status = AutomationRunStatus.TestbenchError,
+            ErrorCode = errorCode
+        };
+
+        AutomationRunnerState priorState;
+        bool ownedSession;
+        lock (_sync)
+        {
+            priorState = _state;
+            ownedSession = ReferenceEquals(_activeSession, session);
+            if (ownedSession)
             {
-                Accepted = true,
-                State = AutomationRunnerState.InvalidScenario,
-                RunResult = invalidResult
-            };
+                _activeSession = null;
+                _currentResult = errorResult;
+                _state = AutomationRunnerState.TestbenchError;
+            }
+        }
+
+        var controlResult = new AutomationControlResult
+        {
+            Accepted = false,
+            State = AutomationRunnerState.TestbenchError,
+            ControlErrorCode = errorCode,
+            ControlErrorMessage = "Isolated scenario startup failed.",
+            RunResult = errorResult
+        };
+
+        try
+        {
+            if (ownedSession)
+            {
+                RaiseStateChanged(priorState, AutomationRunnerState.TestbenchError, session.RunId, 0L, errorResult);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _ = ex;
+        }
+        finally
+        {
             session.ResolveAllWaiters(controlResult);
             session.ReleaseCancellationSources();
-            return controlResult;
         }
 
-        if (session.CancelRequested || cancellationToken.IsCancellationRequested)
-        {
-            return CompleteCancelledWithoutRuntime(session, runId, epochWaiter);
-        }
-
-        var captured = AutomationProjectCapture.Capture(request.Project, request.Scenario, request.BaseSettings);
-        _pacer.SetSpeed(request.Scenario.PlaybackSpeed);
-        var inputs = OrderInputs(request.Scenario);
-
-        session.LoopTask = RunSessionLoopAsync(session, runId, captured, request.Scenario, request.MaxTraceEntries ?? 1_000_000, inputs, cancellationToken);
-        return await AwaitWithCancellationAsync(epochWaiter.Task, cancellationToken).ConfigureAwait(false);
+        return controlResult;
     }
 
     private AutomationControlResult CompleteCancelledWithoutRuntime(
@@ -878,7 +1073,6 @@ public sealed class AutomationTestbenchService
             _state = AutomationRunnerState.Cancelled;
         }
 
-        RaiseStateChanged(priorState, AutomationRunnerState.Cancelled, runId, 0L, cancelledResult);
         var outcome = new AutomationControlResult
         {
             Accepted = true,
@@ -886,8 +1080,20 @@ public sealed class AutomationTestbenchService
             RunResult = cancelledResult
         };
         _ = epochWaiter;
-        session.ResolveAllWaiters(outcome);
-        session.ReleaseCancellationSources();
+        try
+        {
+            RaiseStateChanged(priorState, AutomationRunnerState.Cancelled, runId, 0L, cancelledResult);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _ = ex;
+        }
+        finally
+        {
+            session.ResolveAllWaiters(outcome);
+            session.ReleaseCancellationSources();
+        }
+
         return outcome;
     }
 
@@ -900,47 +1106,59 @@ public sealed class AutomationTestbenchService
         FeedbackSyntheticInput[] inputs,
         CancellationToken callerCancellationToken)
     {
-        var runtime = IsolatedAutomationRuntimeFactory.Create(
-            runId,
-            captured,
-            scenario,
-            maxTraceEntries);
+        IsolatedAutomationRuntime runtime;
         try
         {
-            RuntimeCreatedHook?.Invoke(runtime);
-            var initialState = runtime.CaptureStateSnapshot();
+            runtime = (RuntimeFactoryHook ?? IsolatedAutomationRuntimeFactory.Create).Invoke(
+                runId,
+                captured,
+                scenario,
+                maxTraceEntries);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _ = ex;
+            PublishSessionStartupFault(session, "testbench.initialization_error");
+            return;
+        }
 
-            bool cancelledBeforeRunning;
-            AutomationRunnerState stateBeforeRun;
-            lock (_sync)
-            {
-                session.Runtime = runtime;
-                session.InitialState = initialState;
-                stateBeforeRun = _state;
-                cancelledBeforeRunning = session.CancelRequested || callerCancellationToken.IsCancellationRequested;
-                if (!cancelledBeforeRunning)
-                {
-                    _state = AutomationRunnerState.Running;
-                }
-                else if (_state != AutomationRunnerState.Cancelling)
-                {
-                    session.CancelRequested = true;
-                    _state = AutomationRunnerState.Cancelling;
-                }
-            }
-
-            if (!cancelledBeforeRunning)
-            {
-                RaiseStateChanged(stateBeforeRun, AutomationRunnerState.Running, runId, 0L, null);
-            }
-            else if (stateBeforeRun != AutomationRunnerState.Cancelling)
-            {
-                RaiseStateChanged(stateBeforeRun, AutomationRunnerState.Cancelling, runId, 0L, null);
-            }
-
+        try
+        {
+            var initialState = AutomationInitialStateSnapshot.Empty;
             var inputIndex = 0;
             try
             {
+                RuntimeCreatedHook?.Invoke(runtime);
+                initialState = runtime.CaptureStateSnapshot();
+
+                bool cancelledBeforeRunning;
+                AutomationRunnerState stateBeforeRun;
+                lock (_sync)
+                {
+                    session.Runtime = runtime;
+                    session.InitialState = initialState;
+                    stateBeforeRun = _state;
+                    cancelledBeforeRunning = session.CancelRequested || callerCancellationToken.IsCancellationRequested;
+                    if (!cancelledBeforeRunning)
+                    {
+                        _state = AutomationRunnerState.Running;
+                    }
+                    else if (_state != AutomationRunnerState.Cancelling)
+                    {
+                        session.CancelRequested = true;
+                        _state = AutomationRunnerState.Cancelling;
+                    }
+                }
+
+                if (!cancelledBeforeRunning)
+                {
+                    RaiseStateChanged(stateBeforeRun, AutomationRunnerState.Running, runId, 0L, null);
+                }
+                else if (stateBeforeRun != AutomationRunnerState.Cancelling)
+                {
+                    RaiseStateChanged(stateBeforeRun, AutomationRunnerState.Cancelling, runId, 0L, null);
+                }
+
                 if (!session.CancelRequested)
                 {
                     await runtime.Scheduler.DrainCurrentInstantAsync().ConfigureAwait(false);
@@ -1129,11 +1347,26 @@ public sealed class AutomationTestbenchService
                 _ = ex;
             }
 
+            // Atomically lock down cancellation acceptance before transitioning into non-cancelled finalization/disposal.
+            bool finalizeAsCancelled;
+            bool finalizeAsTestbenchFault;
+            bool finalizeAsExecutionFault;
+            lock (_sync)
+            {
+                finalizeAsCancelled = session.CancelRequested;
+                finalizeAsTestbenchFault = !finalizeAsCancelled && runtime.HasTestbenchFault;
+                finalizeAsExecutionFault = !finalizeAsCancelled && !finalizeAsTestbenchFault && runtime.HasExecutionFault;
+                if (!finalizeAsCancelled)
+                {
+                    session.IsFinalizingNonCancelledOutcome = true;
+                }
+            }
+
             AutomationRunStatus terminalStatus;
             string? explicitErrorCode = null;
             try
             {
-                if (session.CancelRequested)
+                if (finalizeAsCancelled)
                 {
                     await runtime.CancelAndDrainAsync().ConfigureAwait(false);
                     if (runtime.HasDrainFailure)
@@ -1146,12 +1379,12 @@ public sealed class AutomationTestbenchService
                         explicitErrorCode = "execution.cancelled";
                     }
                 }
-                else if (runtime.HasTestbenchFault)
+                else if (finalizeAsTestbenchFault)
                 {
                     await runtime.CancelAndDrainAsync().ConfigureAwait(false);
                     terminalStatus = AutomationRunStatus.TestbenchError;
                 }
-                else if (runtime.HasExecutionFault)
+                else if (finalizeAsExecutionFault)
                 {
                     await runtime.CancelAndDrainAsync().ConfigureAwait(false);
                     terminalStatus = runtime.HasDrainFailure
@@ -1202,7 +1435,6 @@ public sealed class AutomationTestbenchService
                 _state = terminalRunnerState;
             }
 
-            RaiseStateChanged(previousState, terminalRunnerState, session.RunId, finalTicks, terminalResult);
             var controlResult = drainFailed
                 ? new AutomationControlResult
                 {
@@ -1218,7 +1450,18 @@ public sealed class AutomationTestbenchService
                     State = terminalRunnerState,
                     RunResult = terminalResult
                 };
-            session.ResolveAllWaiters(controlResult);
+            try
+            {
+                RaiseStateChanged(previousState, terminalRunnerState, session.RunId, finalTicks, terminalResult);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _ = ex;
+            }
+            finally
+            {
+                session.ResolveAllWaiters(controlResult);
+            }
         }
         finally
         {
@@ -1249,15 +1492,26 @@ public sealed class AutomationTestbenchService
 
             if (fallbackPrevState is { } prev && fallbackResult is not null)
             {
-                RaiseStateChanged(prev, AutomationRunnerState.TestbenchError, session.RunId, runtime.Clock.GetTimestamp(), fallbackResult);
-                session.ResolveAllWaiters(new AutomationControlResult
+                var fallbackControlResult = new AutomationControlResult
                 {
                     Accepted = false,
                     State = AutomationRunnerState.TestbenchError,
                     ControlErrorCode = fallbackResult.ErrorCode,
                     ControlErrorMessage = "Isolated run failed during cleanup.",
                     RunResult = fallbackResult
-                });
+                };
+                try
+                {
+                    RaiseStateChanged(prev, AutomationRunnerState.TestbenchError, session.RunId, runtime.Clock.GetTimestamp(), fallbackResult);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _ = ex;
+                }
+                finally
+                {
+                    session.ResolveAllWaiters(fallbackControlResult);
+                }
             }
 
             session.ReleaseCancellationSources();
@@ -1302,10 +1556,18 @@ public sealed class AutomationTestbenchService
             Accepted = true,
             State = AutomationRunnerState.Paused
         };
-        detachedEpochWaiter?.TrySetResult(pausedControlResult);
-        detachedPauseWaiter?.TrySetResult(pausedControlResult);
 
-        RaiseStateChanged(previousState, AutomationRunnerState.Paused, session.RunId, currentTicks, null);
+        // Publish Paused to subscribers BEFORE resolving waiters so async continuations cannot resume
+        // and notify Running out of order; finally still resolves waiters if a subscriber throws.
+        try
+        {
+            RaiseStateChanged(previousState, AutomationRunnerState.Paused, session.RunId, currentTicks, null);
+        }
+        finally
+        {
+            detachedEpochWaiter?.TrySetResult(pausedControlResult);
+            detachedPauseWaiter?.TrySetResult(pausedControlResult);
+        }
 
         var shouldContinue = await resumeGate.Task.ConfigureAwait(false);
         lock (_sync)
@@ -1316,6 +1578,7 @@ public sealed class AutomationTestbenchService
 
     private async Task<AutomationControlResult> AwaitWithCancellationAsync(
         Task<AutomationControlResult> epochTask,
+        Guid runId,
         CancellationToken cancellationToken)
     {
         if (!cancellationToken.CanBeCanceled)
@@ -1325,9 +1588,9 @@ public sealed class AutomationTestbenchService
 
         using var registration = cancellationToken.Register(state =>
         {
-            var service = (AutomationTestbenchService)state!;
-            _ = service.CancelAsync();
-        }, this);
+            var (service, targetRunId) = ((AutomationTestbenchService Service, Guid RunId))state!;
+            _ = service.CancelSessionCoreAsync(targetRunId);
+        }, (this, runId));
 
         return await epochTask.ConfigureAwait(false);
     }
@@ -1496,6 +1759,7 @@ public sealed class AutomationTestbenchService
         public bool StepOnceRequested { get; set; }
         public bool CancelRequested { get; set; }
         public bool IsExecutingInstant { get; set; }
+        public bool IsFinalizingNonCancelledOutcome { get; set; }
 
         public TaskCompletionSource<AutomationControlResult> SetEpochWaiter()
         {

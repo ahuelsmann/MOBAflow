@@ -12,18 +12,21 @@ using Interface;
 /// </summary>
 internal sealed class RecordingLocomotiveFunctionCommandGateway(
     AutomationTraceRecorder recorder,
-    Project project) : ILocomotiveFunctionCommandGateway
+    Project project,
+    VirtualAutomationClock clock) : ILocomotiveFunctionCommandGateway
 {
     private readonly Lock _sync = new();
     private readonly AutomationTraceRecorder _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
     private readonly Project _project = project ?? throw new ArgumentNullException(nameof(project));
+    private readonly VirtualAutomationClock _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     private readonly Dictionary<(int Address, int FunctionIndex), WhistleContributorBucket> _activeContributors = [];
 
     public bool IsConnected => true;
 
     /// <summary>
     /// Records an active synthetic feedback pulse against any enabled whistle rule for <paramref name="inPort"/>
-    /// so coalesced whistle effects preserve all contributing inputs and rules.
+    /// so coalesced whistle effects preserve all contributing inputs and rules without leaking delayed triggers
+    /// into earlier pulses that end before the delay elapses.
     /// </summary>
     public void RecordFeedbackTrigger(Guid inputId, int inPort)
     {
@@ -32,17 +35,22 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
             return;
         }
 
+        var nowTicks = _clock.GetTimestamp();
         var matchingRules = _project.LocomotiveWhistleRules
             .Where(r => r.Enabled && r.InPort == inPort && r.FindIssues().Count == 0)
             .Join(
                 _project.Locomotives.Where(l => l.DigitalAddress is not null),
                 rule => rule.LocomotiveId,
                 loco => loco.Id,
-                (rule, loco) => (Address: checked((int)loco.DigitalAddress!.Value), rule.FunctionIndex, RuleId: rule.Id));
+                (rule, loco) => (
+                    Address: checked((int)loco.DigitalAddress!.Value),
+                    rule.FunctionIndex,
+                    RuleId: rule.Id,
+                    EffectiveAtTicks: nowTicks + TimeSpan.FromMilliseconds(rule.DelayMilliseconds).Ticks));
 
         lock (_sync)
         {
-            foreach (var (address, functionIndex, ruleId) in matchingRules)
+            foreach (var (address, functionIndex, ruleId, effectiveAtTicks) in matchingRules)
             {
                 var key = (address, functionIndex);
                 if (!_activeContributors.TryGetValue(key, out var bucket))
@@ -51,15 +59,7 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
                     _activeContributors.Add(key, bucket);
                 }
 
-                if (!bucket.RuleIds.Contains(ruleId))
-                {
-                    bucket.RuleIds.Add(ruleId);
-                }
-
-                if (inputId != Guid.Empty && !bucket.InputIds.Contains(inputId))
-                {
-                    bucket.InputIds.Add(inputId);
-                }
+                bucket.AddPending(ruleId, inputId, effectiveAtTicks);
             }
         }
     }
@@ -68,31 +68,37 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        var nowTicks = _clock.GetTimestamp();
         Guid[] contributingRules;
         Guid[] contributingInputs;
         lock (_sync)
         {
             var key = (address, functionIndex);
-            if (_activeContributors.TryGetValue(key, out var bucket) && bucket.RuleIds.Count > 0)
+            if (_activeContributors.TryGetValue(key, out var bucket))
             {
-                contributingRules = [.. bucket.RuleIds];
-                contributingInputs = [.. bucket.InputIds];
+                bucket.PromoteDueTriggers(nowTicks);
+                if (bucket.ActiveRuleIds.Count > 0)
+                {
+                    contributingRules = [.. bucket.ActiveRuleIds];
+                    contributingInputs = [.. bucket.ActiveInputIds];
+                }
+                else
+                {
+                    (contributingRules, contributingInputs) = QueryFallbackContributors(address, functionIndex);
+                }
+
                 if (!isOn)
                 {
-                    _activeContributors.Remove(key);
+                    bucket.ClearActive();
+                    if (!bucket.HasPendingTriggers)
+                    {
+                        _activeContributors.Remove(key);
+                    }
                 }
             }
             else
             {
-                contributingRules = _project.LocomotiveWhistleRules
-                    .Where(r => r.Enabled && r.FunctionIndex == functionIndex)
-                    .Join(
-                        _project.Locomotives.Where(l => l.DigitalAddress == address),
-                        rule => rule.LocomotiveId,
-                        loco => loco.Id,
-                        (rule, _) => rule.Id)
-                    .ToArray();
-                contributingInputs = [];
+                (contributingRules, contributingInputs) = QueryFallbackContributors(address, functionIndex);
             }
         }
 
@@ -119,9 +125,61 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
         return Task.CompletedTask;
     }
 
+    private (Guid[] RuleIds, Guid[] InputIds) QueryFallbackContributors(int address, int functionIndex)
+    {
+        var ruleIds = _project.LocomotiveWhistleRules
+            .Where(r => r.Enabled && r.FunctionIndex == functionIndex && r.FindIssues().Count == 0)
+            .Join(
+                _project.Locomotives.Where(l => l.DigitalAddress == address),
+                rule => rule.LocomotiveId,
+                loco => loco.Id,
+                (rule, _) => rule.Id)
+            .ToArray();
+        return (ruleIds, []);
+    }
+
     private sealed class WhistleContributorBucket
     {
-        public List<Guid> RuleIds { get; } = [];
-        public List<Guid> InputIds { get; } = [];
+        private readonly List<(Guid RuleId, Guid InputId, long EffectiveAtTicks)> _pending = [];
+
+        public List<Guid> ActiveRuleIds { get; } = [];
+        public List<Guid> ActiveInputIds { get; } = [];
+        public bool HasPendingTriggers => _pending.Count > 0;
+
+        public void AddPending(Guid ruleId, Guid inputId, long effectiveAtTicks)
+        {
+            _pending.Add((ruleId, inputId, effectiveAtTicks));
+        }
+
+        public void PromoteDueTriggers(long nowTicks)
+        {
+            for (var i = 0; i < _pending.Count;)
+            {
+                var entry = _pending[i];
+                if (entry.EffectiveAtTicks <= nowTicks)
+                {
+                    if (!ActiveRuleIds.Contains(entry.RuleId))
+                    {
+                        ActiveRuleIds.Add(entry.RuleId);
+                    }
+
+                    if (entry.InputId != Guid.Empty && !ActiveInputIds.Contains(entry.InputId))
+                    {
+                        ActiveInputIds.Add(entry.InputId);
+                    }
+
+                    _pending.RemoveAt(i);
+                    continue;
+                }
+
+                i++;
+            }
+        }
+
+        public void ClearActive()
+        {
+            ActiveRuleIds.Clear();
+            ActiveInputIds.Clear();
+        }
     }
 }

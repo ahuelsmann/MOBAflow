@@ -93,7 +93,7 @@ internal static class IsolatedAutomationRuntimeFactory
 
         var journeyManager = journeyManagerFactory.Create(captured.ClonedProject, executionContext, counters);
 
-        var whistleGateway = new RecordingLocomotiveFunctionCommandGateway(recorder, captured.ClonedProject);
+        var whistleGateway = new RecordingLocomotiveFunctionCommandGateway(recorder, captured.ClonedProject, clock);
         var whistle = ProjectRuntimeComposition.CreateWhistleAutomationService(
             bus,
             whistleGateway,
