@@ -27,8 +27,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     private readonly Dictionary<Guid, string> _actionNamesById;
     private readonly Dictionary<Guid, (Guid InputId, uint InPort)> _inputInfoByCorrelation = [];
     private readonly Dictionary<Guid, (Guid? JourneyId, uint? InPort, Guid? InputId)> _executionAttribution = [];
-
-    private StepAttribution? _activeStepAttribution;
+    private readonly Dictionary<object, StepAttribution> _activeStepByWorkToken = [];
     private Task? _drainTask;
     private Func<Task>? _additionalDrainAsync;
     private bool _inputAdmissionClosed;
@@ -365,22 +364,26 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
             case WorkflowLifecycleKind.StepStarted when evt.StepId is { } stepId:
                 var stepParent = ResolveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
                 var actionName = _actionNamesById.GetValueOrDefault(stepId);
-                _activeStepAttribution = new StepAttribution(
-                    evt.ExecutionId,
-                    evt.WorkflowId,
-                    stepId,
-                    actionName,
-                    evt.SourceCorrelationId,
-                    stepParent.JourneyId,
-                    stepParent.InPort,
-                    stepParent.InputId);
+                if (Scheduler.CurrentWorkToken is { } stepWorkToken)
+                {
+                    var attribution = new StepAttribution(
+                        evt.ExecutionId,
+                        evt.WorkflowId,
+                        stepId,
+                        actionName,
+                        evt.SourceCorrelationId,
+                        stepParent.JourneyId,
+                        stepParent.InPort,
+                        stepParent.InputId);
+                    lock (_faultSync)
+                    {
+                        _activeStepByWorkToken[stepWorkToken] = attribution;
+                    }
+                }
                 break;
 
             case WorkflowLifecycleKind.StepCompleted or WorkflowLifecycleKind.StepFailed:
-                if (_activeStepAttribution?.ExecutionId == evt.ExecutionId)
-                {
-                    _activeStepAttribution = null;
-                }
+                ClearActiveStepAttribution(evt.ExecutionId);
                 break;
 
             case WorkflowLifecycleKind.WorkflowStarted:
@@ -409,10 +412,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
 
             case WorkflowLifecycleKind.WorkflowCompleted or WorkflowLifecycleKind.WorkflowCancelled:
                 var endAttribution = ResolveAndRemoveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
-                if (_activeStepAttribution?.ExecutionId == evt.ExecutionId)
-                {
-                    _activeStepAttribution = null;
-                }
+                ClearActiveStepAttribution(evt.ExecutionId);
 
                 _recorder.TryRecord(
                     evt.SourceCorrelationId,
@@ -433,10 +433,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
 
             case WorkflowLifecycleKind.WorkflowFailed or WorkflowLifecycleKind.ValidationFailed:
                 var failAttribution = ResolveAndRemoveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
-                if (_activeStepAttribution?.ExecutionId == evt.ExecutionId)
-                {
-                    _activeStepAttribution = null;
-                }
+                ClearActiveStepAttribution(evt.ExecutionId);
 
                 lock (_faultSync)
                 {
@@ -474,7 +471,18 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
 
     private void OnJourneyTransition(JourneyRuntimeTransitionEvent evt)
     {
-        var activeStep = _activeStepAttribution;
+        StepAttribution? activeStep = null;
+        if (evt.Kind == JourneyRuntimeTransitionKind.StopChanged && Scheduler.CurrentWorkToken is { } workToken)
+        {
+            lock (_faultSync)
+            {
+                if (_activeStepByWorkToken.TryGetValue(workToken, out var candidate) && candidate.JourneyId == evt.JourneyId)
+                {
+                    activeStep = candidate;
+                }
+            }
+        }
+
         var correlationId = activeStep?.CorrelationId ?? ResolveFeedbackCorrelationFromScheduler();
         var inputId = activeStep?.InputId ?? ResolveInputId(correlationId);
         var inPort = evt.InPort is > 0 ? (uint)evt.InPort.Value : activeStep?.InPort;
@@ -527,6 +535,25 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                         NewStopIndex = evt.StationIndex
                     }
                 });
+        }
+    }
+
+    private void ClearActiveStepAttribution(Guid executionId)
+    {
+        lock (_faultSync)
+        {
+            if (Scheduler.CurrentWorkToken is { } token
+                && _activeStepByWorkToken.TryGetValue(token, out var active)
+                && active.ExecutionId == executionId)
+            {
+                _activeStepByWorkToken.Remove(token);
+                return;
+            }
+
+            foreach (var pair in _activeStepByWorkToken.Where(kv => kv.Value.ExecutionId == executionId).ToArray())
+            {
+                _activeStepByWorkToken.Remove(pair.Key);
+            }
         }
     }
 

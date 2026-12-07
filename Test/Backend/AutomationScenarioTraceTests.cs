@@ -274,12 +274,116 @@ internal static class AutomationScenarioTraceTests
             BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
         }).ConfigureAwait(false);
 
+        var serialized = JsonSerializer.Serialize(result, JsonOptions.Compact);
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.Status, Is.EqualTo(AutomationRunStatus.ExecutionFailed));
             Assert.That(result.ErrorCode, Is.EqualTo("execution.workflow_validation_failed"));
             Assert.That(result.FailedWorkflowId, Is.EqualTo(failingWorkflow.Id));
             Assert.That(result.Trace.Entries, Is.Not.Empty);
+            Assert.That(serialized, Does.Not.Contain(sensitiveActionDetail));
+            Assert.That(serialized, Does.Not.Contain("Exception"));
+            Assert.That(serialized, Does.Not.Contain("StackTrace"));
+        }
+    }
+
+    [Test]
+    public static async Task InterleavedDelayedWorkflows_KeepExactPerWorkAttributionAndNeverLeakIntoFeedbackAccepted()
+    {
+        var stopA1 = new Station { Name = "A1" };
+        var stopA2 = new Station { Name = "A2" };
+        var stopB1 = new Station { Name = "B1" };
+        var stopB2 = new Station { Name = "B2" };
+
+        var wf1 = new Workflow
+        {
+            Name = "WfJourney1",
+            Actions =
+            [
+                new WorkflowAction { Name = "Wait1", Type = ActionType.Command, DelayAfterMs = 100, Command = new() { BytesBase64 = "AQID" } },
+                new WorkflowAction { Name = "Move1", Type = ActionType.ChangeJourneyStop, ChangeJourneyStop = new() { MoveToNextStop = true } }
+            ]
+        };
+        var wf2 = new Workflow
+        {
+            Name = "WfJourney2",
+            Actions =
+            [
+                new WorkflowAction { Name = "Move2", Type = ActionType.ChangeJourneyStop, ChangeJourneyStop = new() { MoveToNextStop = true } }
+            ]
+        };
+
+        var journey1 = new Journey { Name = "J1", Stations = [stopA1, stopA2] };
+        journey1.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = wf1.Id });
+        var journey2 = new Journey { Name = "J2", Stations = [stopB1, stopB2] };
+        journey2.EventPlan.Events.Add(new JourneyEvent { InPort = 2, Count = 1, Enabled = true, WorkflowId = wf2.Id });
+
+        var project = new Project { Name = "InterleavedProject", Workflows = [wf1, wf2], Journeys = [journey1, journey2] };
+        var input1 = new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true };
+        var input2 = new FeedbackSyntheticInput { AtTicks = TimeSpan.FromMilliseconds(20).Ticks, Order = 0, InPort = 2, IsActive = true };
+
+        var scenario = new AutomationScenario { Name = "InterleavedScenario" };
+        scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey1.Id, IsActive = true, CurrentStopId = stopA1.Id, CurrentStopIndex = 0 });
+        scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey2.Id, IsActive = true, CurrentStopId = stopB1.Id, CurrentStopIndex = 0 });
+        scenario.Inputs.Add(input1);
+        scenario.Inputs.Add(input2);
+
+        var result = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+
+        var feedbackAcceptedJ2 = result.Trace.Entries.Single(e =>
+            e.Kind == AutomationTraceEntryKind.JourneyTransition
+            && e.JourneyId == journey2.Id
+            && e.TransitionKind == Moba.Common.Events.JourneyRuntimeTransitionKind.FeedbackAccepted);
+        var stopChangedJ2 = result.Trace.RecordedEffects.Single(e =>
+            e.Kind == AutomationEffectKind.ChangeJourneyStop && e.JourneyId == journey2.Id);
+        var stopChangedJ1 = result.Trace.RecordedEffects.Single(e =>
+            e.Kind == AutomationEffectKind.ChangeJourneyStop && e.JourneyId == journey1.Id);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Status, Is.EqualTo(AutomationRunStatus.CompletedWithoutExpectations));
+            Assert.That(feedbackAcceptedJ2.WorkflowId, Is.Null);
+            Assert.That(feedbackAcceptedJ2.ActionId, Is.Null);
+            Assert.That(feedbackAcceptedJ2.InputId, Is.EqualTo(input2.Id));
+            Assert.That(feedbackAcceptedJ2.InPort, Is.EqualTo(2U));
+
+            Assert.That(stopChangedJ2.WorkflowId, Is.EqualTo(wf2.Id));
+            Assert.That(stopChangedJ2.ActionId, Is.EqualTo(wf2.Actions[0].Id));
+            Assert.That(stopChangedJ2.InPort, Is.EqualTo(2U));
+
+            Assert.That(stopChangedJ1.WorkflowId, Is.EqualTo(wf1.Id));
+            Assert.That(stopChangedJ1.ActionId, Is.EqualTo(wf1.Actions[1].Id));
+            Assert.That(stopChangedJ1.InPort, Is.EqualTo(1U));
+        }
+    }
+
+    [Test]
+    public static async Task WhistleGateway_WithoutActiveTrigger_DoesNotFabricateContributors()
+    {
+        var clock = new VirtualAutomationClock();
+        var recorder = new AutomationTraceRecorder(clock);
+        var loco = new Locomotive { Name = "BR 218", DigitalAddress = 7 };
+        var rule = new LocomotiveWhistleRule { LocomotiveId = loco.Id, InPort = 1, FunctionIndex = 2, ActiveDurationMilliseconds = 100, Enabled = true };
+        var project = new Project { Name = "NoFallback", Locomotives = [loco], LocomotiveWhistleRules = [rule] };
+
+        var gateway = new RecordingLocomotiveFunctionCommandGateway(recorder, project, clock);
+        await gateway.SetFunctionAsync(7, 2, isOn: false).ConfigureAwait(false);
+
+        var effect = recorder.Snapshot().RecordedEffects.Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(effect.ContributingRuleIds, Is.Empty);
+            Assert.That(effect.ContributingInputIds, Is.Empty);
+            Assert.That(effect.ContributingInPorts, Is.Empty);
+            Assert.That(effect.ContributingLocomotiveIds, Is.Empty);
+            Assert.That(effect.WhistleContributors, Is.Empty);
         }
     }
 }

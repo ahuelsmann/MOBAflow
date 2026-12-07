@@ -55,6 +55,15 @@ public enum AutomationTraceEntryKind
 }
 
 /// <summary>
+/// Safe causal attribution tuple for a single contributor to a whistle effect.
+/// </summary>
+/// <param name="RuleId">Contributing whistle rule identifier.</param>
+/// <param name="InputId">Contributing synthetic input identifier.</param>
+/// <param name="InPort">One-based feedback input port of the contributing rule.</param>
+/// <param name="LocomotiveId">Target locomotive identifier of the contributing rule.</param>
+public sealed record AutomationWhistleContributor(Guid RuleId, Guid InputId, uint InPort, Guid LocomotiveId);
+
+/// <summary>
 /// Safe allow-listed projection of one recorded external or stop-transition effect.
 /// Never carries raw script arguments, hashes, file bytes, transport payloads, or sensitive paths.
 /// </summary>
@@ -146,6 +155,9 @@ public sealed record AutomationRecordedEffect
 
     /// <summary>Gets contributing locomotive identifiers for coalesced whistle effects.</summary>
     public IReadOnlyList<Guid> ContributingLocomotiveIds { get; init; } = [];
+
+    /// <summary>Gets per-contributor causal tuples associating each rule, input, port, and locomotive.</summary>
+    public IReadOnlyList<AutomationWhistleContributor> WhistleContributors { get; init; } = [];
 }
 
 /// <summary>
@@ -414,7 +426,8 @@ public sealed class AutomationNormalizedEffect : IEquatable<AutomationNormalized
         IReadOnlyList<Guid> contributingRuleIds,
         IReadOnlyList<Guid> contributingInputIds,
         IReadOnlyList<uint> contributingInPorts,
-        IReadOnlyList<Guid> contributingLocomotiveIds)
+        IReadOnlyList<Guid> contributingLocomotiveIds,
+        IReadOnlyList<AutomationWhistleContributor> whistleContributors)
     {
         Kind = kind;
         WorkflowId = workflowId;
@@ -445,6 +458,7 @@ public sealed class AutomationNormalizedEffect : IEquatable<AutomationNormalized
         ContributingInputIds = contributingInputIds;
         ContributingInPorts = contributingInPorts;
         ContributingLocomotiveIds = contributingLocomotiveIds;
+        WhistleContributors = whistleContributors;
     }
 
     public AutomationEffectKind Kind { get; }
@@ -476,6 +490,7 @@ public sealed class AutomationNormalizedEffect : IEquatable<AutomationNormalized
     public IReadOnlyList<Guid> ContributingInputIds { get; }
     public IReadOnlyList<uint> ContributingInPorts { get; }
     public IReadOnlyList<Guid> ContributingLocomotiveIds { get; }
+    public IReadOnlyList<AutomationWhistleContributor> WhistleContributors { get; }
 
     /// <summary>Creates a normalized value-equality view of <paramref name="effect"/>.</summary>
     public static AutomationNormalizedEffect From(AutomationRecordedEffect effect)
@@ -510,7 +525,8 @@ public sealed class AutomationNormalizedEffect : IEquatable<AutomationNormalized
             [.. effect.ContributingRuleIds],
             [.. effect.ContributingInputIds],
             [.. effect.ContributingInPorts],
-            [.. effect.ContributingLocomotiveIds]);
+            [.. effect.ContributingLocomotiveIds],
+            [.. effect.WhistleContributors]);
     }
 
     /// <inheritdoc />
@@ -554,7 +570,8 @@ public sealed class AutomationNormalizedEffect : IEquatable<AutomationNormalized
             && ContributingRuleIds.SequenceEqual(other.ContributingRuleIds)
             && ContributingInputIds.SequenceEqual(other.ContributingInputIds)
             && ContributingInPorts.SequenceEqual(other.ContributingInPorts)
-            && ContributingLocomotiveIds.SequenceEqual(other.ContributingLocomotiveIds);
+            && ContributingLocomotiveIds.SequenceEqual(other.ContributingLocomotiveIds)
+            && WhistleContributors.SequenceEqual(other.WhistleContributors);
     }
 
     /// <inheritdoc />

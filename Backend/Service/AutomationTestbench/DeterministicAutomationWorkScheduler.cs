@@ -44,6 +44,9 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
     /// <summary>Gets the stable work key of the currently executing owned work handle, if any.</summary>
     internal string? CurrentStableWorkKey => _currentHandle.Value?.Owner.StableWorkKey;
 
+    /// <summary>Gets an opaque identity token for the currently executing owned work handle, if any.</summary>
+    internal object? CurrentWorkToken => _currentHandle.Value;
+
     /// <summary>Gets the earliest scheduled future timer deadline, or <c>null</c> when no timer is pending.</summary>
     public DateTimeOffset? NextTimerDeadlineUtc
     {

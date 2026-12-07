@@ -2,6 +2,7 @@
 
 namespace Moba.Test.Backend;
 
+using Moba.Backend.Protocol;
 using Moba.Backend.Service.AutomationTestbench;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
@@ -309,8 +310,150 @@ internal static class AutomationScenarioComparisonTests
             Assert.That(runResult.ComparisonOutcomes[3].Passed, Is.False);
             Assert.That(runResult.FirstFailedExpectationId, Is.EqualTo(failCommandAddress.Id));
             Assert.That(runResult.FirstMismatch, Is.SameAs(runResult.ComparisonOutcomes[1]));
+            Assert.That(runResult.FirstMismatch!.ExpectedSummary, Does.Contain("Address=999"));
+            Assert.That(runResult.FirstMismatch.ActualSummary, Does.Contain("Address=12"));
             Assert.That(runResult.Trace.IsComplete, Is.True);
             Assert.That(runResult.Trace.Entries, Is.Not.Empty);
+        }
+    }
+
+    [Test]
+    public static async Task CommandMetadataDisagreeingWithSubmittedBytes_UsesActualSubmittedBytesAndResolvesLocomotiveId()
+    {
+        var loco12 = new Locomotive { Name = "BR 218", DigitalAddress = 12 };
+        var loco99 = new Locomotive { Name = "BR 103", DigitalAddress = 99 };
+        var encodedBytes = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(12, 50, forward: true));
+
+        var workflow = new Workflow
+        {
+            Name = "DisagreeingMetadata",
+            Actions =
+            [
+                new WorkflowAction
+                {
+                    Name = "Drive12",
+                    Type = ActionType.Command,
+                    Command = new CommandActionPayload
+                    {
+                        BytesBase64 = encodedBytes,
+                        // Deliberately stale metadata disagreeing with BytesBase64:
+                        Address = 99,
+                        Speed = 10,
+                        Direction = "Backward"
+                    }
+                }
+            ]
+        };
+
+        var journey = new Journey { Name = "Main" };
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = workflow.Id });
+        var project = new Project
+        {
+            Name = "BytesAuthorityProject",
+            Locomotives = [loco12, loco99],
+            Workflows = [workflow],
+            Journeys = [journey]
+        };
+
+        var baseScenario = new AutomationScenario { Name = "BytesAuthority" };
+        baseScenario.SelectedJourneyIds.Add(journey.Id);
+        baseScenario.SelectedWorkflowIds.Add(workflow.Id);
+        baseScenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
+        baseScenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
+
+        var actualMatchScenario = CloneScenarioWithExpectation(baseScenario, new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Command,
+            Address = 12,
+            Speed = 50,
+            Direction = "Forward",
+            LocomotiveId = loco12.Id
+        });
+        var staleMetadataScenario = CloneScenarioWithExpectation(baseScenario, new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Command,
+            Address = 99
+        });
+
+        var service = new AutomationTestbenchService();
+        var actualResult = await service.RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = actualMatchScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+
+        var staleResult = await service.RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = staleMetadataScenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(actualResult.Status, Is.EqualTo(AutomationRunStatus.Passed));
+            Assert.That(staleResult.Status, Is.EqualTo(AutomationRunStatus.Mismatch));
+            Assert.That(staleResult.FirstMismatch!.ExpectedSummary, Does.Contain("Address=99"));
+            Assert.That(staleResult.FirstMismatch.ActualSummary, Does.Contain("Address=12"));
+        }
+    }
+
+    [Test]
+    public static async Task CoalescedWhistle_CompoundPortAndLocomotivePredicate_RequiresSameContributor()
+    {
+        var locoA = new Locomotive { Name = "LocoA", DigitalAddress = 7 };
+        var locoB = new Locomotive { Name = "LocoB", DigitalAddress = 7 };
+        var ruleA = new LocomotiveWhistleRule { LocomotiveId = locoA.Id, InPort = 1, FunctionIndex = 2, ActiveDurationMilliseconds = 100, Enabled = true };
+        var ruleB = new LocomotiveWhistleRule { LocomotiveId = locoB.Id, InPort = 2, FunctionIndex = 2, ActiveDurationMilliseconds = 150, Enabled = true };
+
+        var project = new Project
+        {
+            Name = "CoalescedCompoundProject",
+            Locomotives = [locoA, locoB],
+            LocomotiveWhistleRules = [ruleA, ruleB]
+        };
+
+        var baseScenario = new AutomationScenario { Name = "CoalescedCompound" };
+        baseScenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
+        baseScenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = TimeSpan.FromMilliseconds(20).Ticks, Order = 0, InPort = 2, IsActive = true });
+
+        var validCompound = CloneScenarioWithExpectation(baseScenario, new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Whistle,
+            InPort = 1,
+            LocomotiveId = locoA.Id,
+            Count = OccurrenceConstraint.Exact(2)
+        });
+        var crossContributor = CloneScenarioWithExpectation(baseScenario, new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Whistle,
+            InPort = 1,
+            LocomotiveId = locoB.Id
+        });
+
+        var service = new AutomationTestbenchService();
+        var validResult = await service.RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = validCompound,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+        var crossResult = await service.RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = crossContributor,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(validResult.Status, Is.EqualTo(AutomationRunStatus.Passed));
+            Assert.That(crossResult.Status, Is.EqualTo(AutomationRunStatus.Mismatch));
         }
     }
 
@@ -484,7 +627,7 @@ internal static class AutomationScenarioComparisonTests
                         Type = ActionType.Command,
                         Command = new CommandActionPayload
                         {
-                            BytesBase64 = "AQID",
+                            BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(12, 50, forward: true)),
                             Address = 12,
                             Speed = 50,
                             Direction = "Forward"

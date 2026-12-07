@@ -71,27 +71,24 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
         cancellationToken.ThrowIfCancellationRequested();
 
         var nowTicks = _clock.GetTimestamp();
-        Guid[] contributingRules;
-        Guid[] contributingInputs;
-        uint[] contributingPorts;
-        Guid[] contributingLocos;
+        Guid[] contributingRules = [];
+        Guid[] contributingInputs = [];
+        uint[] contributingPorts = [];
+        Guid[] contributingLocos = [];
+        AutomationWhistleContributor[] contributors = [];
         lock (_sync)
         {
             var key = (address, functionIndex);
             if (_activeContributors.TryGetValue(key, out var bucket))
             {
                 bucket.PromoteDueTriggers(nowTicks);
-                if (bucket.ActiveRuleIds.Count > 0)
+                if (bucket.ActiveContributors.Count > 0)
                 {
+                    contributors = [.. bucket.ActiveContributors];
                     contributingRules = [.. bucket.ActiveRuleIds];
                     contributingInputs = [.. bucket.ActiveInputIds];
                     contributingPorts = [.. bucket.ActiveInPorts];
                     contributingLocos = [.. bucket.ActiveLocomotiveIds];
-                }
-                else
-                {
-                    (contributingRules, contributingInputs, contributingPorts, contributingLocos) =
-                        QueryFallbackContributors(address, functionIndex);
                 }
 
                 if (!isOn)
@@ -102,11 +99,6 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
                         _activeContributors.Remove(key);
                     }
                 }
-            }
-            else
-            {
-                (contributingRules, contributingInputs, contributingPorts, contributingLocos) =
-                    QueryFallbackContributors(address, functionIndex);
             }
         }
 
@@ -136,35 +128,19 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
                     ContributingRuleIds = contributingRules,
                     ContributingInputIds = contributingInputs,
                     ContributingInPorts = contributingPorts,
-                    ContributingLocomotiveIds = contributingLocos
+                    ContributingLocomotiveIds = contributingLocos,
+                    WhistleContributors = contributors
                 }
             });
 
         return Task.CompletedTask;
     }
 
-    private (Guid[] RuleIds, Guid[] InputIds, uint[] InPorts, Guid[] LocomotiveIds) QueryFallbackContributors(int address, int functionIndex)
-    {
-        var matches = _project.LocomotiveWhistleRules
-            .Where(r => r.Enabled && r.FunctionIndex == functionIndex && r.FindIssues().Count == 0)
-            .Join(
-                _project.Locomotives.Where(l => l.DigitalAddress == address),
-                rule => rule.LocomotiveId,
-                loco => loco.Id,
-                (rule, _) => rule)
-            .ToArray();
-
-        return (
-            matches.Select(r => r.Id).Distinct().ToArray(),
-            [],
-            matches.Where(r => r.InPort > 0).Select(r => (uint)r.InPort).Distinct().ToArray(),
-            matches.Select(r => r.LocomotiveId).Distinct().ToArray());
-    }
-
     private sealed class WhistleContributorBucket
     {
         private readonly List<(Guid RuleId, Guid LocomotiveId, uint InPort, Guid InputId, long EffectiveAtTicks)> _pending = [];
 
+        public List<AutomationWhistleContributor> ActiveContributors { get; } = [];
         public List<Guid> ActiveRuleIds { get; } = [];
         public List<Guid> ActiveInputIds { get; } = [];
         public List<uint> ActiveInPorts { get; } = [];
@@ -183,6 +159,12 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
                 var entry = _pending[i];
                 if (entry.EffectiveAtTicks <= nowTicks)
                 {
+                    var contributor = new AutomationWhistleContributor(entry.RuleId, entry.InputId, entry.InPort, entry.LocomotiveId);
+                    if (!ActiveContributors.Contains(contributor))
+                    {
+                        ActiveContributors.Add(contributor);
+                    }
+
                     if (!ActiveRuleIds.Contains(entry.RuleId))
                     {
                         ActiveRuleIds.Add(entry.RuleId);
@@ -213,6 +195,7 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
 
         public void ClearActive()
         {
+            ActiveContributors.Clear();
             ActiveRuleIds.Clear();
             ActiveInputIds.Clear();
             ActiveInPorts.Clear();

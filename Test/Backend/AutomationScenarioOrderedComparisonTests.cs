@@ -2,6 +2,7 @@
 
 namespace Moba.Test.Backend;
 
+using Moba.Backend.Protocol;
 using Moba.Backend.Service.AutomationTestbench;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
@@ -329,7 +330,7 @@ internal static class AutomationScenarioOrderedComparisonTests
             Name = "Move",
             Actions =
             [
-                new WorkflowAction { Name = "StepCmd", Type = ActionType.Command, DelayAfterMs = 50, Command = new() { BytesBase64 = "AQID", Address = 4 } },
+                new WorkflowAction { Name = "StepCmd", Type = ActionType.Command, DelayAfterMs = 50, Command = new() { BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(4, 30, forward: true)), Address = 4 } },
                 new WorkflowAction { Name = "Advance", Type = ActionType.ChangeJourneyStop, ChangeJourneyStop = new() { MoveToNextStop = true } }
             ]
         };

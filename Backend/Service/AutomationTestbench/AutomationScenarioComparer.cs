@@ -137,11 +137,15 @@ public static class AutomationScenarioComparer
         }
 
         var matched = MatchEffectEntries(effect, effect.TimeWindow, entries);
+        var actualDetail = matched.Count == 0
+            ? DescribeObservedEffectsOfKind(effect.Kind, effect.TimeWindow, entries)
+            : null;
         return EvaluateCountResult(
             effect,
             effect.Count,
             DescribeEffectPredicate(effect, effect.TimeWindow),
-            matched);
+            matched,
+            actualDetail);
     }
 
     private static AutomationComparisonOutcome EvaluateInvocation(
@@ -543,18 +547,31 @@ public static class AutomationScenarioComparer
             return false;
         }
 
-        if (predicate.InPort is { } inPort
-            && effect.InPort != inPort
-            && !effect.ContributingInPorts.Contains(inPort))
+        if (effect.Kind == AutomationEffectKind.Whistle && effect.WhistleContributors.Count > 0)
         {
-            return false;
+            if ((predicate.InPort is not null || predicate.LocomotiveId is not null)
+                && !effect.WhistleContributors.Any(c =>
+                    (predicate.InPort is null || c.InPort == predicate.InPort.Value)
+                    && (predicate.LocomotiveId is null || c.LocomotiveId == predicate.LocomotiveId.Value)))
+            {
+                return false;
+            }
         }
-
-        if (predicate.LocomotiveId is { } locoId
-            && effect.LocomotiveId != locoId
-            && !effect.ContributingLocomotiveIds.Contains(locoId))
+        else
         {
-            return false;
+            if (predicate.InPort is { } inPort
+                && effect.InPort != inPort
+                && !effect.ContributingInPorts.Contains(inPort))
+            {
+                return false;
+            }
+
+            if (predicate.LocomotiveId is { } locoId
+                && effect.LocomotiveId != locoId
+                && !effect.ContributingLocomotiveIds.Contains(locoId))
+            {
+                return false;
+            }
         }
 
         if (predicate.Address is { } address && effect.Address != address)
@@ -837,10 +854,16 @@ public static class AutomationScenarioComparer
         AutomationExpectation expectation,
         OccurrenceConstraint constraint,
         string predicateDescription,
-        List<long> matchedSequences)
+        List<long> matchedSequences,
+        string? zeroMatchActualDetail = null)
     {
         var count = matchedSequences.Count;
         var passed = count >= constraint.MinCount && count <= constraint.MaxCount;
+        var actualSummary = string.Format(CultureInfo.InvariantCulture, "{0} matching occurrence(s)", count);
+        if (!passed && count == 0 && !string.IsNullOrEmpty(zeroMatchActualDetail))
+        {
+            actualSummary = $"{actualSummary}; {zeroMatchActualDetail}";
+        }
 
         return new AutomationComparisonOutcome
         {
@@ -849,7 +872,7 @@ public static class AutomationScenarioComparer
             Passed = passed,
             FailureCode = passed ? null : "comparison.count_mismatch",
             ExpectedSummary = $"{FormatConstraint(constraint)} of {predicateDescription}",
-            ActualSummary = string.Format(CultureInfo.InvariantCulture, "{0} matching occurrence(s)", count),
+            ActualSummary = actualSummary,
             MatchedTraceSequences = matchedSequences,
             FirstRelatedSequence = matchedSequences.Count > 0 ? matchedSequences[0] : null
         };
@@ -993,16 +1016,78 @@ public static class AutomationScenarioComparer
         _ => predicate.GetType().Name
     };
 
-    private static string DescribeEffectPredicate(EffectExpectation effect, AutomationTimeWindow? window) =>
-        $"Effect({effect.Kind}) in {FormatWindow(window)}";
+    private static string DescribeEffectPredicate(EffectExpectation effect, AutomationTimeWindow? window)
+    {
+        var fields = new List<string> { effect.Kind.ToString() };
+        if (effect.WorkflowId is { } wfId) fields.Add($"WorkflowId={wfId}");
+        if (effect.ActionId is { } actionId) fields.Add($"ActionId={actionId}");
+        if (effect.JourneyId is { } journeyId) fields.Add($"JourneyId={journeyId}");
+        if (effect.LocomotiveId is { } locoId) fields.Add($"LocomotiveId={locoId}");
+        if (effect.InPort is { } inPort) fields.Add(string.Format(CultureInfo.InvariantCulture, "InPort={0}", inPort));
+        if (effect.Address is { } address) fields.Add(string.Format(CultureInfo.InvariantCulture, "Address={0}", address));
+        if (effect.Speed is { } speed) fields.Add(string.Format(CultureInfo.InvariantCulture, "Speed={0}", speed));
+        if (effect.Direction is not null) fields.Add($"Direction={effect.Direction}");
+        if (effect.FunctionIndex is { } fnIdx) fields.Add(string.Format(CultureInfo.InvariantCulture, "FunctionIndex={0}", fnIdx));
+        if (effect.SignalAspect is { } aspect) fields.Add($"SignalAspect={aspect}");
+        if (effect.TextContains is not null) fields.Add($"TextContains='{effect.TextContains}'");
+        if (effect.PathContains is not null) fields.Add($"PathContains='{effect.PathContains}'");
+        if (effect.DisplayDeviceId is { } displayId) fields.Add($"DisplayDeviceId={displayId}");
+        if (effect.TargetStationId is { } stationId) fields.Add($"TargetStationId={stationId}");
+        return $"Effect({string.Join(", ", fields)}) in {FormatWindow(window)}";
+    }
+
+    private static string DescribeObservedEffectsOfKind(
+        AutomationEffectKind kind,
+        AutomationTimeWindow? window,
+        IReadOnlyList<AutomationTraceEntry> entries)
+    {
+        var observed = entries
+            .Where(e => e.Kind == AutomationTraceEntryKind.EffectRecorded
+                && e.Effect?.Kind == kind
+                && IsInWindow(e.VirtualTicks, window))
+            .Take(3)
+            .Select(e => DescribeRecordedEffect(e.Effect!))
+            .ToArray();
+
+        return observed.Length == 0
+            ? $"no {kind} effects in {FormatWindow(window)}"
+            : $"observed {kind} in {FormatWindow(window)}: [{string.Join("; ", observed)}]";
+    }
+
+    private static string DescribeRecordedEffect(AutomationRecordedEffect effect)
+    {
+        var fields = new List<string>();
+        if (effect.Address is { } address) fields.Add(string.Format(CultureInfo.InvariantCulture, "Address={0}", address));
+        if (effect.Speed is { } speed) fields.Add(string.Format(CultureInfo.InvariantCulture, "Speed={0}", speed));
+        if (effect.Direction is not null) fields.Add($"Direction={effect.Direction}");
+        if (effect.FunctionIndex is { } fnIdx) fields.Add(string.Format(CultureInfo.InvariantCulture, "FunctionIndex={0}", fnIdx));
+        if (effect.IsOn is { } isOn) fields.Add($"IsOn={isOn}");
+        if (effect.SignalAspect is { } aspect) fields.Add($"SignalAspect={aspect}");
+        if (effect.SanitizedPath is not null) fields.Add($"Path={effect.SanitizedPath}");
+        if (effect.RenderedText is not null) fields.Add($"Text='{effect.RenderedText}'");
+        if (effect.DisplayDeviceId is { } displayId) fields.Add($"DisplayDeviceId={displayId}");
+        if (effect.TargetStationId is { } stationId) fields.Add($"TargetStationId={stationId}");
+        if (effect.InPort is { } inPort) fields.Add(string.Format(CultureInfo.InvariantCulture, "InPort={0}", inPort));
+        if (effect.LocomotiveId is { } locoId) fields.Add($"LocomotiveId={locoId}");
+        return fields.Count > 0 ? string.Join(", ", fields) : effect.Kind.ToString();
+    }
 
     private static string DescribeInvocationPredicate(InvocationExpectation invocation, AutomationTimeWindow? window) =>
         $"Invocation(Workflow={invocation.WorkflowId?.ToString() ?? "*"}, Journey={invocation.JourneyId?.ToString() ?? "*"}, InPort={invocation.InPort?.ToString(CultureInfo.InvariantCulture) ?? "*"}) in {FormatWindow(window)}";
 
-    private static string DescribeTransitionPredicate(StateExpectation state, AutomationTimeWindow? window) =>
-        state.TargetKind == AutomationStateTargetKind.Counter
-            ? $"CounterTransition(InPort={state.InPort?.ToString(CultureInfo.InvariantCulture) ?? "*"}, Count={state.ExpectedCount?.ToString(CultureInfo.InvariantCulture) ?? "*"}) in {FormatWindow(window)}"
-            : $"JourneyTransition(Journey={state.JourneyId?.ToString() ?? "*"}) in {FormatWindow(window)}";
+    private static string DescribeTransitionPredicate(StateExpectation state, AutomationTimeWindow? window)
+    {
+        if (state.TargetKind == AutomationStateTargetKind.Counter)
+        {
+            return $"CounterTransition(InPort={state.InPort?.ToString(CultureInfo.InvariantCulture) ?? "*"}, Count={state.ExpectedCount?.ToString(CultureInfo.InvariantCulture) ?? "*"}) in {FormatWindow(window)}";
+        }
+
+        var parts = new List<string> { $"Journey={state.JourneyId?.ToString() ?? "*"}" };
+        if (state.ExpectedIsActive is { } active) parts.Add($"IsActive={active}");
+        if (state.ExpectedCurrentStopIndex is { } idx) parts.Add(string.Format(CultureInfo.InvariantCulture, "StopIndex={0}", idx));
+        if (state.ExpectedCurrentStopId is { } stopId) parts.Add($"StopId={stopId}");
+        return $"JourneyTransition({string.Join(", ", parts)}) in {FormatWindow(window)}";
+    }
 
     private static string DescribeJourneySnapshotExpectation(StateExpectation state)
     {
