@@ -12,10 +12,13 @@ using Interface;
 /// Isolated <see cref="IWorkflowEffectAdapter"/> that captures validated workflow action intents
 /// with zero filesystem probes, processes, audio synthesis, display calls, or network I/O.
 /// </summary>
-internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder recorder) : IWorkflowEffectAdapter
+internal sealed class RecordingWorkflowEffectAdapter(
+    AutomationTraceRecorder recorder,
+    Func<Guid, Guid?>? inputIdResolver = null) : IWorkflowEffectAdapter
 {
     private const string RedactedArgumentsMarker = "ArgumentsRedacted";
     private readonly AutomationTraceRecorder _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly Func<Guid, Guid?>? _inputIdResolver = inputIdResolver;
 
     public Task ExecuteAsync(WorkflowEffectRequest request, ActionExecutionContext context, CancellationToken cancellationToken)
     {
@@ -23,12 +26,13 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var workflowId = ResolveWorkflowId(request.ActionId, context.CurrentProject);
+        var (workflowId, action) = ResolveWorkflowAndAction(request.ActionId, context.CurrentProject);
         var journeyId = context.CurrentJourney?.Id;
         var inPort = context.FeedbackInPort;
         var correlationId = context.SourceEvent is FeedbackReceivedEvent fb ? fb.CorrelationId : Guid.Empty;
+        var inputId = correlationId != Guid.Empty ? _inputIdResolver?.Invoke(correlationId) : null;
 
-        var effect = ProjectSafeEffect(request, workflowId, journeyId, inPort);
+        var effect = ProjectSafeEffect(request, workflowId, action, journeyId, inPort);
         _recorder.TryRecord(
             correlationId,
             (seq, ticks, ts, corr) => new AutomationTraceEntry
@@ -38,6 +42,7 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
                 TimestampUtc = ts,
                 CorrelationId = corr,
                 Kind = AutomationTraceEntryKind.EffectRecorded,
+                InputId = inputId,
                 JourneyId = journeyId,
                 WorkflowId = workflowId,
                 ActionId = request.ActionId,
@@ -51,6 +56,7 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
     private static AutomationRecordedEffect ProjectSafeEffect(
         WorkflowEffectRequest request,
         Guid? workflowId,
+        WorkflowAction? action,
         Guid? journeyId,
         uint? inPort) => request switch
         {
@@ -62,6 +68,9 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
                 ActionName = cmd.ActionName,
                 JourneyId = journeyId,
                 InPort = inPort,
+                Address = action?.Command?.Address,
+                Speed = action?.Command?.Speed,
+                Direction = action?.Command?.Direction,
                 CommandByteCount = cmd.Bytes.Length
             },
             WorkflowAudioEffectRequest audio => new AutomationRecordedEffect
@@ -124,22 +133,23 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
             _ => throw new NotSupportedException($"Unsupported workflow effect request type '{request.GetType().Name}'.")
         };
 
-    private static Guid? ResolveWorkflowId(Guid actionId, Project? project)
+    private static (Guid? WorkflowId, WorkflowAction? Action) ResolveWorkflowAndAction(Guid actionId, Project? project)
     {
         if (project is null)
         {
-            return null;
+            return (null, null);
         }
 
         foreach (var workflow in project.Workflows)
         {
-            if (workflow.Actions.Any(a => a.Id == actionId))
+            var action = workflow.Actions.FirstOrDefault(a => a.Id == actionId);
+            if (action is not null)
             {
-                return workflow.Id;
+                return (workflow.Id, action);
             }
         }
 
-        return null;
+        return (null, null);
     }
 
     internal static string SanitizePath(string rawPath)
@@ -157,7 +167,13 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
             || Path.IsPathRooted(trimmed))
         {
             var lastSlash = normalized.LastIndexOf('/');
-            return lastSlash >= 0 ? normalized[(lastSlash + 1)..] : normalized;
+            if (lastSlash >= 0)
+            {
+                return normalized[(lastSlash + 1)..];
+            }
+
+            var lastColon = normalized.LastIndexOf(':');
+            return lastColon >= 0 ? normalized[(lastColon + 1)..] : normalized;
         }
 
         return normalized;

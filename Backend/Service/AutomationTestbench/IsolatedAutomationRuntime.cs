@@ -23,8 +23,12 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     private readonly RecordingLocomotiveFunctionCommandGateway _whistleGateway;
     private readonly AutomationTraceRecorder _recorder;
     private readonly Project _capturedProject;
+    private readonly HashSet<Guid> _knownJourneyIds;
+    private readonly Dictionary<Guid, string> _actionNamesById;
+    private readonly Dictionary<Guid, (Guid InputId, uint InPort)> _inputInfoByCorrelation = [];
+    private readonly Dictionary<Guid, (Guid? JourneyId, uint? InPort, Guid? InputId)> _executionAttribution = [];
 
-    private (Guid WorkflowId, Guid ActionId, Guid CorrelationId)? _activeStepAttribution;
+    private StepAttribution? _activeStepAttribution;
     private Task? _drainTask;
     private Func<Task>? _additionalDrainAsync;
     private bool _inputAdmissionClosed;
@@ -62,6 +66,11 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
         _whistle = whistle ?? throw new ArgumentNullException(nameof(whistle));
         _whistleGateway = whistleGateway ?? throw new ArgumentNullException(nameof(whistleGateway));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        _knownJourneyIds = _capturedProject.Journeys.Select(j => j.Id).ToHashSet();
+        _actionNamesById = _capturedProject.Workflows
+            .SelectMany(w => w.Actions)
+            .GroupBy(a => a.Id)
+            .ToDictionary(g => g.Key, g => g.First().Name);
 
         _counters.Counted += OnCounterIncremented;
         _subscriptionIds.Add(_eventBus.Subscribe<WorkflowLifecycleEvent>(OnWorkflowLifecycle));
@@ -149,6 +158,11 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
         }
 
         var correlationId = Guid.NewGuid();
+        lock (_faultSync)
+        {
+            _inputInfoByCorrelation[correlationId] = (input.Id, input.InPort);
+        }
+
         _recorder.TryRecord(
             correlationId,
             (seq, ticks, ts, corr) => new AutomationTraceEntry
@@ -320,6 +334,15 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
 
     private void OnCounterIncremented(object? sender, InPortCountedEventArgs args)
     {
+        Guid? inputId = null;
+        lock (_faultSync)
+        {
+            if (_inputInfoByCorrelation.TryGetValue(args.CorrelationId, out var info))
+            {
+                inputId = info.InputId;
+            }
+        }
+
         _recorder.TryRecord(
             args.CorrelationId,
             (seq, ticks, ts, corr) => new AutomationTraceEntry
@@ -329,6 +352,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                 TimestampUtc = ts,
                 CorrelationId = corr,
                 Kind = AutomationTraceEntryKind.CounterChanged,
+                InputId = inputId,
                 InPort = args.Snapshot.InPort,
                 CounterValue = args.Snapshot.Count
             });
@@ -339,14 +363,33 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
         switch (evt.Kind)
         {
             case WorkflowLifecycleKind.StepStarted when evt.StepId is { } stepId:
-                _activeStepAttribution = (evt.WorkflowId, stepId, evt.SourceCorrelationId);
+                var stepParent = ResolveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
+                var actionName = _actionNamesById.GetValueOrDefault(stepId);
+                _activeStepAttribution = new StepAttribution(
+                    evt.ExecutionId,
+                    evt.WorkflowId,
+                    stepId,
+                    actionName,
+                    evt.SourceCorrelationId,
+                    stepParent.JourneyId,
+                    stepParent.InPort,
+                    stepParent.InputId);
                 break;
 
             case WorkflowLifecycleKind.StepCompleted or WorkflowLifecycleKind.StepFailed:
-                _activeStepAttribution = null;
+                if (_activeStepAttribution?.ExecutionId == evt.ExecutionId)
+                {
+                    _activeStepAttribution = null;
+                }
                 break;
 
             case WorkflowLifecycleKind.WorkflowStarted:
+                var startAttribution = ResolveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
+                lock (_faultSync)
+                {
+                    _executionAttribution[evt.ExecutionId] = startAttribution;
+                }
+
                 _recorder.TryRecord(
                     evt.SourceCorrelationId,
                     (seq, ticks, ts, corr) => new AutomationTraceEntry
@@ -356,12 +399,21 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                         TimestampUtc = ts,
                         CorrelationId = corr,
                         Kind = AutomationTraceEntryKind.WorkflowInvoked,
+                        InputId = startAttribution.InputId,
+                        InPort = startAttribution.InPort,
+                        JourneyId = startAttribution.JourneyId,
                         WorkflowId = evt.WorkflowId,
                         WorkflowKind = evt.Kind
                     });
                 break;
 
             case WorkflowLifecycleKind.WorkflowCompleted or WorkflowLifecycleKind.WorkflowCancelled:
+                var endAttribution = ResolveAndRemoveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
+                if (_activeStepAttribution?.ExecutionId == evt.ExecutionId)
+                {
+                    _activeStepAttribution = null;
+                }
+
                 _recorder.TryRecord(
                     evt.SourceCorrelationId,
                     (seq, ticks, ts, corr) => new AutomationTraceEntry
@@ -371,13 +423,21 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                         TimestampUtc = ts,
                         CorrelationId = corr,
                         Kind = AutomationTraceEntryKind.WorkflowCompleted,
+                        InputId = endAttribution.InputId,
+                        InPort = endAttribution.InPort,
+                        JourneyId = endAttribution.JourneyId,
                         WorkflowId = evt.WorkflowId,
                         WorkflowKind = evt.Kind
                     });
                 break;
 
             case WorkflowLifecycleKind.WorkflowFailed or WorkflowLifecycleKind.ValidationFailed:
-                _activeStepAttribution = null;
+                var failAttribution = ResolveAndRemoveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
+                if (_activeStepAttribution?.ExecutionId == evt.ExecutionId)
+                {
+                    _activeStepAttribution = null;
+                }
+
                 lock (_faultSync)
                 {
                     if (!_hasExecutionFault)
@@ -401,6 +461,9 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                         TimestampUtc = ts,
                         CorrelationId = corr,
                         Kind = AutomationTraceEntryKind.WorkflowCompleted,
+                        InputId = failAttribution.InputId,
+                        InPort = failAttribution.InPort,
+                        JourneyId = failAttribution.JourneyId,
                         WorkflowId = evt.WorkflowId,
                         ActionId = evt.StepId,
                         WorkflowKind = evt.Kind
@@ -412,7 +475,9 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     private void OnJourneyTransition(JourneyRuntimeTransitionEvent evt)
     {
         var activeStep = _activeStepAttribution;
-        var correlationId = activeStep?.CorrelationId ?? Guid.Empty;
+        var correlationId = activeStep?.CorrelationId ?? ResolveFeedbackCorrelationFromScheduler();
+        var inputId = activeStep?.InputId ?? ResolveInputId(correlationId);
+        var inPort = evt.InPort is > 0 ? (uint)evt.InPort.Value : activeStep?.InPort;
 
         _recorder.TryRecord(
             correlationId,
@@ -423,9 +488,10 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                 TimestampUtc = ts,
                 CorrelationId = corr,
                 Kind = AutomationTraceEntryKind.JourneyTransition,
+                InputId = inputId,
                 JourneyId = evt.JourneyId,
                 TransitionKind = evt.Kind,
-                InPort = evt.InPort is > 0 ? (uint)evt.InPort.Value : null,
+                InPort = inPort,
                 StationId = evt.StationId,
                 StationIndex = evt.StationIndex,
                 JourneyIsActive = evt.IsActive,
@@ -444,6 +510,8 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                     TimestampUtc = ts,
                     CorrelationId = corr,
                     Kind = AutomationTraceEntryKind.EffectRecorded,
+                    InputId = inputId,
+                    InPort = inPort,
                     JourneyId = evt.JourneyId,
                     WorkflowId = activeStep?.WorkflowId,
                     ActionId = activeStep?.ActionId,
@@ -452,11 +520,92 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                         Kind = AutomationEffectKind.ChangeJourneyStop,
                         WorkflowId = activeStep?.WorkflowId,
                         ActionId = activeStep?.ActionId,
+                        ActionName = activeStep?.ActionName,
                         JourneyId = evt.JourneyId,
+                        InPort = inPort,
                         TargetStationId = evt.StationId,
                         NewStopIndex = evt.StationIndex
                     }
                 });
         }
     }
+
+    private (Guid? JourneyId, uint? InPort, Guid? InputId) ResolveExecutionAttribution(Guid executionId, Guid sourceCorrelationId)
+    {
+        lock (_faultSync)
+        {
+            if (_executionAttribution.TryGetValue(executionId, out var existing))
+            {
+                return existing;
+            }
+        }
+
+        var ownerId = Scheduler.CurrentOwnerId;
+        Guid? journeyId = ownerId is { } id && _knownJourneyIds.Contains(id) ? id : null;
+        uint? inPort = null;
+        Guid? inputId = null;
+        lock (_faultSync)
+        {
+            if (_inputInfoByCorrelation.TryGetValue(sourceCorrelationId, out var info))
+            {
+                inPort = info.InPort;
+                inputId = info.InputId;
+            }
+        }
+
+        return (journeyId, inPort, inputId);
+    }
+
+    private (Guid? JourneyId, uint? InPort, Guid? InputId) ResolveAndRemoveExecutionAttribution(Guid executionId, Guid sourceCorrelationId)
+    {
+        lock (_faultSync)
+        {
+            if (_executionAttribution.Remove(executionId, out var removed))
+            {
+                return removed;
+            }
+        }
+
+        return ResolveExecutionAttribution(executionId, sourceCorrelationId);
+    }
+
+    private Guid ResolveFeedbackCorrelationFromScheduler()
+    {
+        var key = Scheduler.CurrentStableWorkKey;
+        if (key is null || !key.StartsWith("journey:feedback:", StringComparison.Ordinal))
+        {
+            return Guid.Empty;
+        }
+
+        var lastColon = key.LastIndexOf(':');
+        if (lastColon >= 0 && Guid.TryParseExact(key.AsSpan(lastColon + 1), "N", out var correlationId))
+        {
+            return correlationId;
+        }
+
+        return Guid.Empty;
+    }
+
+    internal Guid? ResolveInputId(Guid correlationId)
+    {
+        if (correlationId == Guid.Empty)
+        {
+            return null;
+        }
+
+        lock (_faultSync)
+        {
+            return _inputInfoByCorrelation.TryGetValue(correlationId, out var info) ? info.InputId : null;
+        }
+    }
+
+    private sealed record StepAttribution(
+        Guid ExecutionId,
+        Guid WorkflowId,
+        Guid ActionId,
+        string? ActionName,
+        Guid CorrelationId,
+        Guid? JourneyId,
+        uint? InPort,
+        Guid? InputId);
 }

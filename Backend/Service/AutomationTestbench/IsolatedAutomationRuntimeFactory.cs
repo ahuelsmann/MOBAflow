@@ -30,8 +30,11 @@ internal static class IsolatedAutomationRuntimeFactory
 
         var clock = new VirtualAutomationClock();
         var scheduler = new DeterministicAutomationWorkScheduler(clock);
-        var recorder = new AutomationTraceRecorder(clock, maxTraceEntries);
         IsolatedAutomationRuntime? runtime = null;
+        var recorder = new AutomationTraceRecorder(
+            clock,
+            maxTraceEntries,
+            code => runtime?.RecordTestbenchFault(code));
 
         var bus = new AutomationPrivateEventBus(_ => runtime?.RecordTestbenchFault("testbench.subscriber_fault"));
 
@@ -51,7 +54,7 @@ internal static class IsolatedAutomationRuntimeFactory
 
         var stopTransitionService = new JourneyStopTransitionService();
         var announcementService = new AnnouncementService(new NullSpeechOutput(), NullLogger<AnnouncementService>.Instance);
-        var effectAdapter = new RecordingWorkflowEffectAdapter(recorder);
+        var effectAdapter = new RecordingWorkflowEffectAdapter(recorder, corr => runtime?.ResolveInputId(corr));
         var actionExecutor = ProjectRuntimeComposition.CreateActionExecutor(
             effectAdapter,
             stopTransitionService,

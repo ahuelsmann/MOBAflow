@@ -38,6 +38,12 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
         }
     }
 
+    /// <summary>Gets the owner identifier of the currently executing owned work handle, if any.</summary>
+    internal Guid? CurrentOwnerId => _currentHandle.Value?.Owner.OwnerId;
+
+    /// <summary>Gets the stable work key of the currently executing owned work handle, if any.</summary>
+    internal string? CurrentStableWorkKey => _currentHandle.Value?.Owner.StableWorkKey;
+
     /// <summary>Gets the earliest scheduled future timer deadline, or <c>null</c> when no timer is pending.</summary>
     public DateTimeOffset? NextTimerDeadlineUtc
     {
