@@ -311,7 +311,7 @@ internal static class AutomationScenarioRunnerTests
             }));
         }
 
-        // Repeated concurrent Cancel while Running joins one drain.
+        // Repeated concurrent Cancel while Running holds drain open so both Cancel calls truly overlap.
         var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pacer = new AutomationPlaybackPacer(async (delay, ct) =>
         {
@@ -319,11 +319,14 @@ internal static class AutomationScenarioRunnerTests
             await Task.Delay(delay, ct).ConfigureAwait(false);
         });
         var runningService = new AutomationTestbenchService(new AutomationScenarioValidator(), pacer);
+        var drainEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drainReleaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var drainCount = 0;
-        runningService.RuntimeCreatedHook = rt => rt.RegisterDrainParticipant(() =>
+        runningService.RuntimeCreatedHook = rt => rt.RegisterDrainParticipant(async () =>
         {
             Interlocked.Increment(ref drainCount);
-            return Task.CompletedTask;
+            drainEntered.TrySetResult();
+            await drainReleaseGate.Task.ConfigureAwait(false);
         });
 
         var runningPlayTask = runningService.PlayAsync(new AutomationRunRequest
@@ -336,7 +339,17 @@ internal static class AutomationScenarioRunnerTests
         await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
         var cancel1 = runningService.CancelAsync();
+        await drainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         var cancel2 = runningService.CancelAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(runningService.State, Is.EqualTo(AutomationRunnerState.Cancelling));
+            Assert.That(cancel1.IsCompleted, Is.False);
+            Assert.That(cancel2.IsCompleted, Is.False);
+        }
+
+        drainReleaseGate.TrySetResult();
         var results = await Task.WhenAll(cancel1, cancel2, runningPlayTask).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
@@ -345,6 +358,56 @@ internal static class AutomationScenarioRunnerTests
             Assert.That(results.All(r => r.State == AutomationRunnerState.Cancelled), Is.True);
             Assert.That(results[0].RunResult!.Trace.IsSealed, Is.True);
         }
+    }
+
+    [Test]
+    public static async Task SingleStep_ResumedDirectlyInsidePausedNotification_CompletesBothWaitersCleanly()
+    {
+        var (project, scenario) = CreateTimedScenario(delayAfterMs: 100, secondInputDelayMs: 250);
+        var service = new AutomationTestbenchService();
+        Task<AutomationControlResult>? resumedFromNotification = null;
+        var stepNotifications = 0;
+        service.StateChanged += (_, e) =>
+        {
+            if (e.CurrentState == AutomationRunnerState.Paused && Interlocked.Increment(ref stepNotifications) == 1)
+            {
+                resumedFromNotification = service.SingleStepAsync();
+            }
+        };
+
+        var step1 = await service.SingleStepAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = NoFilterSettings()
+        }).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.That(resumedFromNotification, Is.Not.Null);
+        var step2 = await resumedFromNotification!.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(step1.Accepted, Is.True);
+            Assert.That(step1.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(step2.Accepted, Is.True);
+            Assert.That(step2.State, Is.EqualTo(AutomationRunnerState.Paused));
+            Assert.That(service.CurrentVirtualTicks, Is.EqualTo(TimeSpan.FromMilliseconds(100).Ticks));
+        }
+
+        await service.CancelAsync().ConfigureAwait(false);
+    }
+
+    [Test]
+    public static async Task PlaybackPacer_OversizedScaledDelay_ChunksWithoutOverflowAndInterruptsOnCancel()
+    {
+        var pacer = new AutomationPlaybackPacer();
+        pacer.SetSpeed(0.001);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(30));
+
+        await Assert.ThatAsync(
+            async () => await pacer.WaitForVirtualDeltaAsync(TimeSpan.FromDays(60), cts.Token).ConfigureAwait(false),
+            Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
     }
 
     [Test]

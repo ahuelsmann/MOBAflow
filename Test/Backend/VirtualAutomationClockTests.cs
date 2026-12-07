@@ -18,7 +18,8 @@ internal static class VirtualAutomationClockTests
         "descendant-0-microtask",
         "input-1",
         "descendant-1-sync",
-        "descendant-1-microtask"
+        "descendant-1-microtask",
+        "descendant-1-chained-microtask"
     ];
 
     [Test]
@@ -108,6 +109,11 @@ internal static class VirtualAutomationClockTests
                     events.Add($"descendant-{currentOrder}-sync");
                     await scheduler.DeferTurnAsync(ct);
                     events.Add($"descendant-{currentOrder}-microtask");
+                    if (currentOrder == 1)
+                    {
+                        await scheduler.DeferTurnAsync(ct);
+                        events.Add("descendant-1-chained-microtask");
+                    }
                 }, CancellationToken.None);
                 return true;
             }).ConfigureAwait(false);

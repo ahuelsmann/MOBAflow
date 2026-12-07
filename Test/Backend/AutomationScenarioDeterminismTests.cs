@@ -150,6 +150,77 @@ internal static class AutomationScenarioDeterminismTests
         }
     }
 
+    [Test]
+    public static async Task DelayedCoalescedWhistle_IgnoresInvalidRulesAndAttributesBothActiveContributors()
+    {
+        var loco = new Locomotive { Name = "BR 218", DigitalAddress = 7 };
+        var validRule1 = new LocomotiveWhistleRule
+        {
+            LocomotiveId = loco.Id,
+            InPort = 1,
+            FunctionIndex = 2,
+            DelayMilliseconds = 20,
+            ActiveDurationMilliseconds = 100,
+            Enabled = true
+        };
+        var validRule2 = new LocomotiveWhistleRule
+        {
+            LocomotiveId = loco.Id,
+            InPort = 2,
+            FunctionIndex = 2,
+            DelayMilliseconds = 0,
+            ActiveDurationMilliseconds = 150,
+            Enabled = true
+        };
+        var invalidZeroDurationRule = new LocomotiveWhistleRule
+        {
+            LocomotiveId = loco.Id,
+            InPort = 1,
+            FunctionIndex = 2,
+            DelayMilliseconds = 0,
+            ActiveDurationMilliseconds = 0,
+            Enabled = true
+        };
+
+        var project = new Project
+        {
+            Name = "DelayedWhistleProject",
+            Locomotives = [loco],
+            LocomotiveWhistleRules = [validRule1, validRule2, invalidZeroDurationRule]
+        };
+
+        var input1 = new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true };
+        var input2 = new FeedbackSyntheticInput { AtTicks = TimeSpan.FromMilliseconds(50).Ticks, Order = 0, InPort = 2, IsActive = true };
+
+        var scenario = new AutomationScenario { Name = "DelayedWhistleScenario" };
+        scenario.Inputs.Add(input1);
+        scenario.Inputs.Add(input2);
+
+        var result = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+
+        var whistleEffects = result.Trace.RecordedEffects
+            .Where(e => e.Kind == AutomationEffectKind.Whistle)
+            .ToArray();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Status, Is.EqualTo(AutomationRunStatus.CompletedWithoutExpectations));
+            Assert.That(whistleEffects, Has.Length.EqualTo(2));
+            Assert.That(whistleEffects[0].IsOn, Is.True);
+            Assert.That(whistleEffects[0].ContributingRuleIds, Is.EqualTo(new[] { validRule1.Id }));
+            Assert.That(whistleEffects[0].ContributingInputIds, Is.EqualTo(new[] { input1.Id }));
+            Assert.That(whistleEffects[1].IsOn, Is.False);
+            Assert.That(whistleEffects[1].ContributingRuleIds, Is.EqualTo(new[] { validRule1.Id, validRule2.Id }));
+            Assert.That(whistleEffects[1].ContributingInputIds, Is.EqualTo(new[] { input1.Id, input2.Id }));
+        }
+    }
+
     private static List<NormalizedTraceEntry> NormalizeTrace(AutomationTrace trace)
     {
         var correlationMap = new Dictionary<Guid, int>();

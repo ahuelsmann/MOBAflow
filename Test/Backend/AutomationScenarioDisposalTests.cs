@@ -2,10 +2,16 @@
 
 namespace Moba.Test.Backend;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Moba.Backend.Manager;
+using Moba.Backend.Service;
 using Moba.Backend.Service.AutomationTestbench;
 using Moba.Common.Configuration;
 using Moba.Domain;
 using Moba.Domain.Enum;
+
+using Moq;
 
 [TestFixture]
 internal static class AutomationScenarioDisposalTests
@@ -148,6 +154,58 @@ internal static class AutomationScenarioDisposalTests
             Assert.That(blockedPlay.ControlErrorCode, Is.EqualTo("testbench.drain_failed"));
             Assert.That(blockedStep.Accepted, Is.False);
             Assert.That(blockedStep.ControlErrorCode, Is.EqualTo("testbench.drain_failed"));
+        }
+    }
+
+    [Test]
+    public static async Task CancelAndDrainAsync_WhenJourneyManagerCancelPendingWorkThrows_MarksDrainFailureAndResolvesWaiters()
+    {
+        var clock = new VirtualAutomationClock();
+        var scheduler = new DeterministicAutomationWorkScheduler(clock);
+        var bus = new AutomationPrivateEventBus(_ => { });
+        using var feedback = new SyntheticFeedbackSource(bus, clock);
+        using var counters = new InPortCounterService(
+            feedback,
+            new AppSettings { Counter = { CountOfFeedbackPoints = 2, UseTimerFilter = false } },
+            clock,
+            NullLogger<InPortCounterService>.Instance,
+            InPortCounterPersistence.InMemory);
+        using var whistle = new LocomotiveWhistleAutomationService(
+            bus,
+            new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project()),
+            NullLogger<LocomotiveWhistleAutomationService>.Instance,
+            clock,
+            scheduler);
+        var failingManager = new Mock<IJourneyManager>();
+        failingManager.Setup(m => m.CancelPendingWork()).Throws(new InvalidOperationException("Manager cancel failed"));
+
+        var runtime = new IsolatedAutomationRuntime(
+            Guid.NewGuid(),
+            new Project(),
+            clock,
+            scheduler,
+            bus,
+            feedback,
+            counters,
+            failingManager.Object,
+            whistle,
+            new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project()),
+            new AutomationTraceRecorder(clock));
+        try
+        {
+            await runtime.CancelAndDrainAsync().ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(runtime.HasDrainFailure, Is.True);
+                Assert.That(runtime.IsDrained, Is.False);
+                Assert.That(runtime.SnapshotTrace().IsSealed, Is.True);
+                Assert.That(runtime.GetFaultDetails().ErrorCode, Is.EqualTo("testbench.drain_failed"));
+            }
+        }
+        finally
+        {
+            await runtime.DisposeAsync().ConfigureAwait(false);
         }
     }
 
