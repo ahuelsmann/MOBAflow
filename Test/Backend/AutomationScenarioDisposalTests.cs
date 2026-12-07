@@ -172,7 +172,7 @@ internal static class AutomationScenarioDisposalTests
             InPortCounterPersistence.InMemory);
         using var whistle = new LocomotiveWhistleAutomationService(
             bus,
-            new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project()),
+            new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project(), clock),
             NullLogger<LocomotiveWhistleAutomationService>.Instance,
             clock,
             scheduler);
@@ -189,7 +189,7 @@ internal static class AutomationScenarioDisposalTests
             counters,
             failingManager.Object,
             whistle,
-            new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project()),
+            new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project(), clock),
             new AutomationTraceRecorder(clock));
         try
         {

@@ -221,6 +221,78 @@ internal static class AutomationScenarioDeterminismTests
         }
     }
 
+    [Test]
+    public static async Task RecordingWhistleGateway_DelayedTriggerAcrossPulseOff_RetainsContributorForSubsequentOn()
+    {
+        var clock = new VirtualAutomationClock();
+        var recorder = new AutomationTraceRecorder(clock);
+        var loco = new Locomotive { Name = "BR 218", DigitalAddress = 7 };
+        var immediateRule = new LocomotiveWhistleRule
+        {
+            LocomotiveId = loco.Id,
+            InPort = 1,
+            FunctionIndex = 2,
+            DelayMilliseconds = 0,
+            ActiveDurationMilliseconds = 500,
+            Enabled = true
+        };
+        var delayedRule = new LocomotiveWhistleRule
+        {
+            LocomotiveId = loco.Id,
+            InPort = 2,
+            FunctionIndex = 2,
+            DelayMilliseconds = 1_000,
+            ActiveDurationMilliseconds = 500,
+            Enabled = true
+        };
+        var project = new Project
+        {
+            Name = "DelayedWhistleIsolation",
+            Locomotives = [loco],
+            LocomotiveWhistleRules = [immediateRule, delayedRule]
+        };
+
+        var gateway = new RecordingLocomotiveFunctionCommandGateway(recorder, project, clock);
+        var input1 = Guid.NewGuid();
+        var input2 = Guid.NewGuid();
+
+        gateway.RecordFeedbackTrigger(input1, inPort: 1);
+        await gateway.SetFunctionAsync(7, 2, isOn: true).ConfigureAwait(false);
+
+        clock.AdvanceTo(VirtualAutomationClock.EpochUtc.AddMilliseconds(100));
+        gateway.RecordFeedbackTrigger(input2, inPort: 2);
+
+        clock.AdvanceTo(VirtualAutomationClock.EpochUtc.AddMilliseconds(500));
+        await gateway.SetFunctionAsync(7, 2, isOn: false).ConfigureAwait(false);
+
+        clock.AdvanceTo(VirtualAutomationClock.EpochUtc.AddMilliseconds(1_100));
+        await gateway.SetFunctionAsync(7, 2, isOn: true).ConfigureAwait(false);
+
+        clock.AdvanceTo(VirtualAutomationClock.EpochUtc.AddMilliseconds(1_600));
+        await gateway.SetFunctionAsync(7, 2, isOn: false).ConfigureAwait(false);
+
+        var effects = recorder.Snapshot().RecordedEffects;
+        Assert.That(effects, Has.Count.EqualTo(4));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(effects[0].IsOn, Is.True);
+            Assert.That(effects[0].ContributingRuleIds, Is.EqualTo(new[] { immediateRule.Id }));
+            Assert.That(effects[0].ContributingInputIds, Is.EqualTo(new[] { input1 }));
+
+            Assert.That(effects[1].IsOn, Is.False);
+            Assert.That(effects[1].ContributingRuleIds, Is.EqualTo(new[] { immediateRule.Id }));
+            Assert.That(effects[1].ContributingInputIds, Is.EqualTo(new[] { input1 }));
+
+            Assert.That(effects[2].IsOn, Is.True);
+            Assert.That(effects[2].ContributingRuleIds, Is.EqualTo(new[] { delayedRule.Id }));
+            Assert.That(effects[2].ContributingInputIds, Is.EqualTo(new[] { input2 }));
+
+            Assert.That(effects[3].IsOn, Is.False);
+            Assert.That(effects[3].ContributingRuleIds, Is.EqualTo(new[] { delayedRule.Id }));
+            Assert.That(effects[3].ContributingInputIds, Is.EqualTo(new[] { input2 }));
+        }
+    }
+
     private static List<NormalizedTraceEntry> NormalizeTrace(AutomationTrace trace)
     {
         var correlationMap = new Dictionary<Guid, int>();
