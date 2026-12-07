@@ -11,8 +11,8 @@
 The backlog is based on integrated main `e7cc6f3232ffc6b22fe890dba054371642e901ec`. #241 was marked ready only after
 current-head required checks/Sonar passed with zero OPEN/CONFIRMED issues. T003 rechecks current source and backlog acceptance.
 
-**Status**: Phase 2 (T001-T015), Phase 3 (T016-T027, US1) and Phase 4 (T028-T037, US2) implemented (37 of 70 tasks).
-Comparisons, persistence and UI remain open. See [quickstart.md](quickstart.md)
+**Status**: Phase 2 (T001-T015), Phase 3 (T016-T027, US1), Phase 4 (T028-T037, US2), and Phase 5 (T038-T046, US3) implemented (46 of 70 tasks).
+Persistence and UI remain open. See [quickstart.md](quickstart.md)
 for local evidence and separate CI/manual gates; this is not complete feature acceptance.
 
 **Tests**: Meaningful regression tests are required by the feature/AGENTS.md and explicit acceptance scenarios.
@@ -84,15 +84,15 @@ Goal: play/pause/step/cancel/restart without timing drift. Independent test: two
 
 Goal: pure partial comparisons, complete safe trace and useful first mismatch. Independent test: deliberate payload/count/order failure identifies the first saved expectation and retains every outcome and available trace entry.
 
-- [ ] T038 [P] [US3] Add predicate/count/window tests in `Test/Backend/AutomationScenarioComparisonTests.cs`: unspecified fields/unrelated outputs, missing-window whole trace, inclusive bounds, positive default exact 1, Exact/Range, exceeded maximum and absence zero (FR-017).
-- [ ] T039 [P] [US3] Add initial/final/transition and ordered-group tests in `Test/Backend/AutomationScenarioOrderedComparisonTests.cs`: all matches disjoint, A(2),B(1) rejects A,B,A/passes A,A,B, zero slot is vacuous, independent assertions may reuse entries and repeated snapshots are not transitions (FR-017).
-- [ ] T040 [P] [US3] Add projection/error/trace-capacity tests in `Test/Backend/AutomationScenarioTraceTests.cs`: script argument/derivative redaction, lexical safe paths, safe error codes, no raw wall-clock events/exception data, retained partial evidence and no Passed after capture failure (FR-008, FR-016, FR-018, SC-004).
-- [ ] T041 [US3] Implement pure typed predicate/window/state matching in `Backend/Service/AutomationTestbench/AutomationScenarioComparer.cs`; legal selected fields only, inclusive virtual windows, whole trace when absent, initial/final evaluation once and transition-only occurrence matching (FR-017).
-- [ ] T042 [US3] Implement Exact/Range/absence and all-match ordered-group comparison in `Backend/Service/AutomationTestbench/AutomationScenarioComparer.cs`; bounds nonnegative with min <= max, disjoint sets, every earlier-slot match before every next nonempty slot and no greedy subset matching (FR-017).
-- [ ] T043 [US3] Implement `Backend/Service/AutomationTestbench/AutomationRunResult.cs` and completion integration in `AutomationTestbenchService.cs`; keep all comparison outcomes/trace and first mismatch in saved order; distinguish invalid, no-expectation completion, Passed, Mismatch, ExecutionFailed, Cancelled and TestbenchError (FR-018).
-- [ ] T044 [US3] Complete stable workflow/action/journey/whistle attribution and normalized comparison in `Backend/Service/AutomationTestbench/AutomationTrace.cs`; coalesced effects include every contributing input/rule and generated output contains only allow-listed safe fields, never raw script arguments/hash/sensitive absolute paths (FR-008, FR-016).
-- [ ] T045 [US3] Enforce complete capture or explicit failure in `Backend/Service/AutomationTestbench/AutomationTrace.cs`; do not reuse silently evicting production WorkflowTraceStore, hide subscriber/owned-task faults or classify incomplete trace as Passed (FR-016, FR-018).
-- [ ] T046 [US3] Run US3 comparison/trace fixtures in `Test/Backend/AutomationScenarioComparisonTests.cs`, `AutomationScenarioOrderedComparisonTests.cs` and `AutomationScenarioTraceTests.cs`, including run-result integration; record first-mismatch/full-outcome evidence in `specs/010-automation-testbench/quickstart.md` (SC-004).
+- [x] T038 [P] [US3] Add predicate/count/window tests in `Test/Backend/AutomationScenarioComparisonTests.cs`: unspecified fields/unrelated outputs, missing-window whole trace, inclusive bounds, positive default exact 1, Exact/Range, exceeded maximum and absence zero (FR-017).
+- [x] T039 [P] [US3] Add initial/final/transition and ordered-group tests in `Test/Backend/AutomationScenarioOrderedComparisonTests.cs`: all matches disjoint, A(2),B(1) rejects A,B,A/passes A,A,B, zero slot is vacuous, independent assertions may reuse entries and repeated snapshots are not transitions (FR-017).
+- [x] T040 [P] [US3] Add projection/error/trace-capacity tests in `Test/Backend/AutomationScenarioTraceTests.cs`: script argument/derivative redaction, lexical safe paths, safe error codes, no raw wall-clock events/exception data, retained partial evidence and no Passed after capture failure (FR-008, FR-016, FR-018, SC-004).
+- [x] T041 [US3] Implement pure typed predicate/window/state matching in `Backend/Service/AutomationTestbench/AutomationScenarioComparer.cs`; legal selected fields only, inclusive virtual windows, whole trace when absent, initial/final evaluation once and transition-only occurrence matching (FR-017).
+- [x] T042 [US3] Implement Exact/Range/absence and all-match ordered-group comparison in `Backend/Service/AutomationTestbench/AutomationScenarioComparer.cs`; bounds nonnegative with min <= max, disjoint sets, every earlier-slot match before every next nonempty slot and no greedy subset matching (FR-017).
+- [x] T043 [US3] Implement `Backend/Service/AutomationTestbench/AutomationRunResult.cs` and completion integration in `AutomationTestbenchService.cs`; keep all comparison outcomes/trace and first mismatch in saved order; distinguish invalid, no-expectation completion, Passed, Mismatch, ExecutionFailed, Cancelled and TestbenchError (FR-018).
+- [x] T044 [US3] Complete stable workflow/action/journey/whistle attribution and normalized comparison in `Backend/Service/AutomationTestbench/AutomationTrace.cs`; coalesced effects include every contributing input/rule and generated output contains only allow-listed safe fields, never raw script arguments/hash/sensitive absolute paths (FR-008, FR-016).
+- [x] T045 [US3] Enforce complete capture or explicit failure in `Backend/Service/AutomationTestbench/AutomationTrace.cs`; do not reuse silently evicting production WorkflowTraceStore, hide subscriber/owned-task faults or classify incomplete trace as Passed (FR-016, FR-018).
+- [x] T046 [US3] Run US3 comparison/trace fixtures in `Test/Backend/AutomationScenarioComparisonTests.cs`, `AutomationScenarioOrderedComparisonTests.cs` and `AutomationScenarioTraceTests.cs`, including run-result integration; record first-mismatch/full-outcome evidence in `specs/010-automation-testbench/quickstart.md` (SC-004).
 
 ## Phase 6: User Story 4 - Maintain reusable scenarios and integrate the desktop (P2)
 
