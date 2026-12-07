@@ -28,6 +28,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     private readonly Dictionary<Guid, (Guid InputId, uint InPort)> _inputInfoByCorrelation = [];
     private readonly Dictionary<Guid, (Guid? JourneyId, uint? InPort, Guid? InputId)> _executionAttribution = [];
     private readonly Dictionary<object, StepAttribution> _activeStepByWorkToken = [];
+    private readonly Dictionary<Guid, Guid?> _failedStepByExecution = [];
     private Task? _drainTask;
     private Func<Task>? _additionalDrainAsync;
     private bool _inputAdmissionClosed;
@@ -382,8 +383,16 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                 }
                 break;
 
-            case WorkflowLifecycleKind.StepCompleted or WorkflowLifecycleKind.StepFailed:
+            case WorkflowLifecycleKind.StepCompleted:
                 ClearActiveStepAttribution(evt.ExecutionId);
+                break;
+
+            case WorkflowLifecycleKind.StepFailed:
+                ClearActiveStepAttribution(evt.ExecutionId);
+                lock (_faultSync)
+                {
+                    _failedStepByExecution[evt.ExecutionId] = evt.StepId;
+                }
                 break;
 
             case WorkflowLifecycleKind.WorkflowStarted:
@@ -434,9 +443,11 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
             case WorkflowLifecycleKind.WorkflowFailed or WorkflowLifecycleKind.ValidationFailed:
                 var failAttribution = ResolveAndRemoveExecutionAttribution(evt.ExecutionId, evt.SourceCorrelationId);
                 ClearActiveStepAttribution(evt.ExecutionId);
-
+                Guid? failedStepId;
                 lock (_faultSync)
                 {
+                    _failedStepByExecution.Remove(evt.ExecutionId, out var recordedStepId);
+                    failedStepId = evt.StepId ?? recordedStepId;
                     if (!_hasExecutionFault)
                     {
                         _hasExecutionFault = true;
@@ -444,7 +455,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                             ? "execution.workflow_validation_failed"
                             : "execution.action_failed";
                         _failedWorkflowId = evt.WorkflowId;
-                        _failedActionId = evt.StepId;
+                        _failedActionId = failedStepId;
                         _failedCorrelationId = evt.SourceCorrelationId;
                     }
                 }
@@ -462,7 +473,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                         InPort = failAttribution.InPort,
                         JourneyId = failAttribution.JourneyId,
                         WorkflowId = evt.WorkflowId,
-                        ActionId = evt.StepId,
+                        ActionId = failedStepId,
                         WorkflowKind = evt.Kind
                     });
                 break;

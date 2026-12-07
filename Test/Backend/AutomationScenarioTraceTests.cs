@@ -4,6 +4,8 @@ namespace Moba.Test.Backend;
 
 using System.Text.Json;
 
+using Moba.Backend.Interface;
+using Moba.Backend.Service;
 using Moba.Backend.Service.AutomationTestbench;
 using Moba.Common.Configuration;
 using Moba.Domain;
@@ -58,8 +60,12 @@ internal static class AutomationScenarioTraceTests
         scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
         scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
         scenario.Expectations.Add(new EffectExpectation { Kind = AutomationEffectKind.Script, PathContains = "deploy.ps1" });
-        // Deliberate mismatch searching for the redacted directory must fail AND never expose the directory.
-        scenario.Expectations.Add(new EffectExpectation { Kind = AutomationEffectKind.Audio, PathContains = "wrong-leaf.wav" });
+        // Deliberate mismatch specifying a sensitive path must fail AND never echo that path into ExpectedSummary or serialized output.
+        scenario.Expectations.Add(new EffectExpectation
+        {
+            Kind = AutomationEffectKind.Audio,
+            PathContains = $@"C:\Users\{secretUser}\{secretDir}\wrong-leaf.wav"
+        });
 
         var result = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
         {
@@ -252,40 +258,69 @@ internal static class AutomationScenarioTraceTests
     [Test]
     public static async Task ExecutionFault_UsesSafeErrorCodeWithoutExceptionDumps()
     {
-        const string sensitiveActionDetail = "MissingSecretPayloadDetails";
+        const string sensitiveWorkflowName = "SecretWorkflowDisplayName";
+        const string sensitiveExceptionSecret = "SensitiveStepExceptionDetail_Secret999";
+        var action = new WorkflowAction
+        {
+            Name = "ValidCmd",
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { BytesBase64 = "AQID" }
+        };
         var failingWorkflow = new Workflow
         {
-            Name = sensitiveActionDetail,
-            Actions = [new WorkflowAction { Name = "BrokenCmd", Type = ActionType.Command, Command = null }]
+            Name = sensitiveWorkflowName,
+            Actions = [action]
         };
         var journey = new Journey { Name = "Main" };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = failingWorkflow.Id });
         var project = new Project { Name = "FaultProject", Workflows = [failingWorkflow], Journeys = [journey] };
 
         var scenario = new AutomationScenario { Name = "FaultScenario" };
+        scenario.SelectedJourneyIds.Add(journey.Id);
+        scenario.SelectedWorkflowIds.Add(failingWorkflow.Id);
         scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
         scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
 
-        var result = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
+        var service = new AutomationTestbenchService
+        {
+            RuntimeFactoryHook = (runId, captured, scen, maxTraceEntries) =>
+                IsolatedAutomationRuntimeFactory.Create(
+                    runId,
+                    captured,
+                    scen,
+                    maxTraceEntries,
+                    new ThrowingEffectAdapter(sensitiveExceptionSecret))
+        };
+
+        var control = await service.PlayAsync(new AutomationRunRequest
         {
             Project = project,
             Scenario = scenario,
             ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
             BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
         }).ConfigureAwait(false);
-
+        var result = control.RunResult!;
         var serialized = JsonSerializer.Serialize(result, JsonOptions.Compact);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.Status, Is.EqualTo(AutomationRunStatus.ExecutionFailed));
-            Assert.That(result.ErrorCode, Is.EqualTo("execution.workflow_validation_failed"));
+            Assert.That(result.ErrorCode, Is.EqualTo("execution.action_failed"));
             Assert.That(result.FailedWorkflowId, Is.EqualTo(failingWorkflow.Id));
+            Assert.That(result.FailedActionId, Is.EqualTo(action.Id));
+            Assert.That(result.FailedCorrelationId, Is.Not.Null.And.Not.EqualTo(Guid.Empty));
             Assert.That(result.Trace.Entries, Is.Not.Empty);
-            Assert.That(serialized, Does.Not.Contain(sensitiveActionDetail));
+            Assert.That(serialized, Does.Not.Contain(sensitiveWorkflowName));
+            Assert.That(serialized, Does.Not.Contain(sensitiveExceptionSecret));
             Assert.That(serialized, Does.Not.Contain("Exception"));
             Assert.That(serialized, Does.Not.Contain("StackTrace"));
         }
+    }
+
+    private sealed class ThrowingEffectAdapter(string exceptionMessage) : IWorkflowEffectAdapter
+    {
+        public Task ExecuteAsync(WorkflowEffectRequest request, ActionExecutionContext context, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException(exceptionMessage);
     }
 
     [Test]

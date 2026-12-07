@@ -163,7 +163,7 @@ internal sealed class RecordingWorkflowEffectAdapter(
             Speed = decodedSpeed,
             Direction = decodedDirection,
             CommandByteCount = cmd.Bytes.Length,
-            ContributingLocomotiveIds = matchingLocos
+            ContributingLocomotiveIds = locomotiveId is { } id ? [id] : []
         };
     }
 

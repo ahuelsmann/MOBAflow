@@ -137,15 +137,16 @@ public static class AutomationScenarioComparer
         }
 
         var matched = MatchEffectEntries(effect, effect.TimeWindow, entries);
-        var actualDetail = matched.Count == 0
+        var (actualDetail, firstObservedSeq) = matched.Count == 0
             ? DescribeObservedEffectsOfKind(effect.Kind, effect.TimeWindow, entries)
-            : null;
+            : (null, null);
         return EvaluateCountResult(
             effect,
             effect.Count,
             DescribeEffectPredicate(effect, effect.TimeWindow),
             matched,
-            actualDetail);
+            actualDetail,
+            firstObservedSeq);
     }
 
     private static AutomationComparisonOutcome EvaluateInvocation(
@@ -566,9 +567,7 @@ public static class AutomationScenarioComparer
                 return false;
             }
 
-            if (predicate.LocomotiveId is { } locoId
-                && effect.LocomotiveId != locoId
-                && !effect.ContributingLocomotiveIds.Contains(locoId))
+            if (predicate.LocomotiveId is { } locoId && effect.LocomotiveId != locoId)
             {
                 return false;
             }
@@ -855,7 +854,8 @@ public static class AutomationScenarioComparer
         OccurrenceConstraint constraint,
         string predicateDescription,
         List<long> matchedSequences,
-        string? zeroMatchActualDetail = null)
+        string? zeroMatchActualDetail = null,
+        long? fallbackRelatedSequence = null)
     {
         var count = matchedSequences.Count;
         var passed = count >= constraint.MinCount && count <= constraint.MaxCount;
@@ -874,7 +874,7 @@ public static class AutomationScenarioComparer
             ExpectedSummary = $"{FormatConstraint(constraint)} of {predicateDescription}",
             ActualSummary = actualSummary,
             MatchedTraceSequences = matchedSequences,
-            FirstRelatedSequence = matchedSequences.Count > 0 ? matchedSequences[0] : null
+            FirstRelatedSequence = matchedSequences.Count > 0 ? matchedSequences[0] : fallbackRelatedSequence
         };
     }
 
@@ -1029,29 +1029,32 @@ public static class AutomationScenarioComparer
         if (effect.Direction is not null) fields.Add($"Direction={effect.Direction}");
         if (effect.FunctionIndex is { } fnIdx) fields.Add(string.Format(CultureInfo.InvariantCulture, "FunctionIndex={0}", fnIdx));
         if (effect.SignalAspect is { } aspect) fields.Add($"SignalAspect={aspect}");
-        if (effect.TextContains is not null) fields.Add($"TextContains='{effect.TextContains}'");
-        if (effect.PathContains is not null) fields.Add($"PathContains='{effect.PathContains}'");
+        if (effect.TextContains is not null) fields.Add("TextFilterSpecified");
+        if (effect.PathContains is not null) fields.Add("PathFilterSpecified");
         if (effect.DisplayDeviceId is { } displayId) fields.Add($"DisplayDeviceId={displayId}");
         if (effect.TargetStationId is { } stationId) fields.Add($"TargetStationId={stationId}");
         return $"Effect({string.Join(", ", fields)}) in {FormatWindow(window)}";
     }
 
-    private static string DescribeObservedEffectsOfKind(
+    private static (string Detail, long? FirstObservedSequence) DescribeObservedEffectsOfKind(
         AutomationEffectKind kind,
         AutomationTimeWindow? window,
         IReadOnlyList<AutomationTraceEntry> entries)
     {
-        var observed = entries
+        var observedEntries = entries
             .Where(e => e.Kind == AutomationTraceEntryKind.EffectRecorded
                 && e.Effect?.Kind == kind
                 && IsInWindow(e.VirtualTicks, window))
             .Take(3)
-            .Select(e => DescribeRecordedEffect(e.Effect!))
             .ToArray();
 
-        return observed.Length == 0
-            ? $"no {kind} effects in {FormatWindow(window)}"
-            : $"observed {kind} in {FormatWindow(window)}: [{string.Join("; ", observed)}]";
+        if (observedEntries.Length == 0)
+        {
+            return ($"no {kind} effects in {FormatWindow(window)}", null);
+        }
+
+        var observed = observedEntries.Select(e => DescribeRecordedEffect(e.Effect!)).ToArray();
+        return ($"observed {kind} in {FormatWindow(window)}: [{string.Join("; ", observed)}]", observedEntries[0].Sequence);
     }
 
     private static string DescribeRecordedEffect(AutomationRecordedEffect effect)

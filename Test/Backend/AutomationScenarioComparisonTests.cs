@@ -312,8 +312,63 @@ internal static class AutomationScenarioComparisonTests
             Assert.That(runResult.FirstMismatch, Is.SameAs(runResult.ComparisonOutcomes[1]));
             Assert.That(runResult.FirstMismatch!.ExpectedSummary, Does.Contain("Address=999"));
             Assert.That(runResult.FirstMismatch.ActualSummary, Does.Contain("Address=12"));
+            Assert.That(runResult.FirstMismatch.FirstRelatedSequence, Is.Not.Null);
             Assert.That(runResult.Trace.IsComplete, Is.True);
             Assert.That(runResult.Trace.Entries, Is.Not.Empty);
+        }
+    }
+
+    [Test]
+    public static async Task CommandToAmbiguousSharedLocoAddress_DoesNotPassLocomotiveSpecificExpectation()
+    {
+        var locoA = new Locomotive { Name = "LocoA", DigitalAddress = 12 };
+        var locoB = new Locomotive { Name = "LocoB", DigitalAddress = 12 };
+        var workflow = new Workflow
+        {
+            Name = "SharedAddrCmd",
+            Actions =
+            [
+                new WorkflowAction
+                {
+                    Name = "Drive12",
+                    Type = ActionType.Command,
+                    Command = new CommandActionPayload
+                    {
+                        BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(12, 40, forward: true))
+                    }
+                }
+            ]
+        };
+        var journey = new Journey { Name = "Main" };
+        journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = workflow.Id });
+        var project = new Project
+        {
+            Name = "AmbiguousLocoProject",
+            Locomotives = [locoA, locoB],
+            Workflows = [workflow],
+            Journeys = [journey]
+        };
+
+        var scenario = new AutomationScenario { Name = "AmbiguousLoco" };
+        scenario.SelectedJourneyIds.Add(journey.Id);
+        scenario.SelectedWorkflowIds.Add(workflow.Id);
+        scenario.InitialState.JourneyStates.Add(new JourneyInitialState { JourneyId = journey.Id, IsActive = true });
+        scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = 0, Order = 0, InPort = 1, IsActive = true });
+        scenario.Expectations.Add(new EffectExpectation { Kind = AutomationEffectKind.Command, LocomotiveId = locoA.Id });
+
+        var result = await new AutomationTestbenchService().RunAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            BaseSettings = new AppSettings { Counter = { UseTimerFilter = false } }
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Status, Is.EqualTo(AutomationRunStatus.Mismatch));
+            Assert.That(result.Trace.RecordedEffects.Single().Address, Is.EqualTo(12));
+            Assert.That(result.Trace.RecordedEffects.Single().LocomotiveId, Is.Null);
         }
     }
 
