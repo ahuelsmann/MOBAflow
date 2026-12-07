@@ -42,7 +42,7 @@ public sealed class WorkflowEffectPlanner : IWorkflowEffectPlanner
             return Invalid("command", "Command action requires a command payload.");
 
         var hasBytes = WorkflowActionParameterBinding.TryGetCommandBytes(action, out var bytes);
-        var isDrive = payload.Address.HasValue || (hasBytes && Z21Command.TryParseSetLocoDrive(bytes, out _, out _, out _, out _));
+        var isDrive = payload.Address.HasValue || (hasBytes && Z21Command.HasSetLocoDriveFrameShape(bytes));
         if (isDrive)
             return PlanDriveCommand(action, payload);
 
@@ -72,12 +72,12 @@ public sealed class WorkflowEffectPlanner : IWorkflowEffectPlanner
             return Invalid("command.speed", "Drive command requires a speed step from 0 to 126.");
 
         bool forward;
-        if (payload.Direction == null || string.Equals(payload.Direction, "Forward", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(payload.Direction, "Forward", StringComparison.OrdinalIgnoreCase))
             forward = true;
         else if (string.Equals(payload.Direction, "Backward", StringComparison.OrdinalIgnoreCase))
             forward = false;
         else
-            return Invalid("command.direction", "Drive command direction must be Forward or Backward.");
+            return Invalid("command.direction", "Drive command requires the direction Forward or Backward.");
 
         var bytes = Z21Command.BuildSetLocoDrive(address, step, forward);
         return Valid(

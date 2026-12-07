@@ -163,13 +163,43 @@ internal sealed class WorkflowEffectPlannerTests
     }
 
     [Test]
-    public void Plan_DriveWithSpecEncoding_IgnoresStoredBytesAndDefaultsMissingSpeedAndDirection()
+    public void Plan_DriveWithSpecEncoding_IgnoresStoredBytesAndDefaultsMissingSpeedToZero()
     {
         var stale = Convert.ToBase64String(DriveBytes(3, 50, false));
 
-        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = 3, BytesBase64 = stale }));
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = 3, Direction = "Forward", BytesBase64 = stale }));
 
         Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(DriveBytes(3, 0, true)));
+    }
+
+    [Test]
+    public void Plan_DriveWithSpecEncodingAndNoDirection_IsInvalidInsteadOfInventingForward()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = 3, Speed = 10 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.direction"));
+        }
+    }
+
+    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "Plan_HeaderShapedDriveFrameWithAddressZero_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 13 27 10 80 40", TestName = "Plan_HeaderShapedDriveFrameWithAddress10000_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 00", TestName = "Plan_HeaderShapedDriveFrameWithBadChecksum_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 12 00 03 B3 46", TestName = "Plan_HeaderShapedDriveFrameWith28StepMode_IsBlocked")]
+    public void Plan_HeaderShapedDriveFrameWithoutAddressField_IsBlockedAndNothingIsSent(string hex)
+    {
+        var frame = hex.Split(' ').Select(part => Convert.ToByte(part, 16)).ToArray();
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(frame) }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+        }
     }
 
     [TestCase(0, 0, "Forward", "command.address")]
