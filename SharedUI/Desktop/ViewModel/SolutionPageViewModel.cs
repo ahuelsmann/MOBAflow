@@ -155,14 +155,13 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
     private async Task AddProjectAsync()
     {
         TransitionErrorMessage = null;
-        if (_runGuard is not null)
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                TransitionErrorMessage = drain.ControlErrorMessage ?? "Isolated testbench drain failed.";
-                return;
-            }
+            TransitionErrorMessage = transition.ControlResult.ControlErrorMessage ?? "Isolated testbench drain failed.";
+            return;
         }
 
         _session.AddProject(new Project { Name = "New Project" });
@@ -189,20 +188,24 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
         if (!confirmed) return;
 
         TransitionErrorMessage = null;
-        if (_runGuard is not null)
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                TransitionErrorMessage = drain.ControlErrorMessage ?? "Isolated testbench drain failed.";
-                return;
-            }
+            TransitionErrorMessage = transition.ControlResult.ControlErrorMessage ?? "Isolated testbench drain failed.";
+            return;
+        }
+
+        // Clear the detail selections first so no page shows stale data from the deleted project.
+        // If selection clearing itself rejects the transition, keep Backup/SelectedJourney/Projects intact.
+        if (!await _session.SelectProjectAsync(null).ConfigureAwait(true))
+        {
+            TransitionErrorMessage = _runGuard?.LastDrainFailure?.ControlErrorMessage ?? "Project deletion blocked because isolated testbench drain failed.";
+            return;
         }
 
         BackUpSolutionFile();
-
-        // Clear the detail selections first so no page shows stale data from the deleted project.
-        await _session.SelectProjectAsync(null).ConfigureAwait(true);
         _session.SelectedJourney = null;
 
         // Removes the project and selects the first remaining one.

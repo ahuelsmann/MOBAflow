@@ -73,6 +73,34 @@ public sealed class AutomationControlResult
 }
 
 /// <summary>
+/// Outcome of draining and reserving the isolated testbench across a guarded context transition.
+/// Disposing the result releases the transition reservation and allows new isolated runs again.
+/// </summary>
+public sealed class AutomationTransitionDrainResult(AutomationControlResult controlResult) : IDisposable
+{
+    private AutomationTestbenchService? _owner;
+    private int _disposed;
+
+    internal AutomationTransitionDrainResult(AutomationControlResult controlResult, AutomationTestbenchService? owner)
+        : this(controlResult)
+    {
+        _owner = owner;
+    }
+
+    /// <summary>Gets the underlying drain control outcome.</summary>
+    public AutomationControlResult ControlResult { get; } = controlResult ?? throw new ArgumentNullException(nameof(controlResult));
+
+    /// <summary>Releases any active transition reservation so new isolated runs may start.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            Interlocked.Exchange(ref _owner, null)?.ReleaseTransitionReservation();
+        }
+    }
+}
+
+/// <summary>
 /// Event payload raised when <see cref="AutomationTestbenchService.State"/> transitions.
 /// </summary>
 public sealed class AutomationRunnerStateChangedEventArgs : EventArgs
@@ -108,6 +136,7 @@ public sealed class AutomationTestbenchService
     private AutomationRunResult? _currentResult;
     private ActiveRunSession? _activeSession;
     private IsolatedAutomationRuntime? _retainedUndrainedRuntime;
+    private int _activeTransitionCount;
 
     /// <summary>Initializes a new <see cref="AutomationTestbenchService"/>.</summary>
     public AutomationTestbenchService()
@@ -384,6 +413,11 @@ public sealed class AutomationTestbenchService
                 return Task.FromResult(BuildDrainBlockedResult());
             }
 
+            if (_activeTransitionCount > 0)
+            {
+                return Task.FromResult(RejectTransitionInProgress());
+            }
+
             if (_state == AutomationRunnerState.Paused && _activeSession is { } pausedSession)
             {
                 if (pausedSession.ScenarioId != request.Scenario.Id)
@@ -434,6 +468,11 @@ public sealed class AutomationTestbenchService
             if (_retainedUndrainedRuntime is not null)
             {
                 return Task.FromResult(BuildDrainBlockedResult());
+            }
+
+            if (_activeTransitionCount > 0)
+            {
+                return Task.FromResult(RejectTransitionInProgress());
             }
 
             if (_state != AutomationRunnerState.Paused || _activeSession is not { } session)
@@ -513,6 +552,11 @@ public sealed class AutomationTestbenchService
                 return Task.FromResult(BuildDrainBlockedResult());
             }
 
+            if (_activeTransitionCount > 0)
+            {
+                return Task.FromResult(RejectTransitionInProgress());
+            }
+
             if (_state == AutomationRunnerState.Paused && _activeSession is { } pausedSession)
             {
                 if (pausedSession.ScenarioId != request.Scenario.Id)
@@ -562,6 +606,11 @@ public sealed class AutomationTestbenchService
             if (_retainedUndrainedRuntime is not null)
             {
                 return Task.FromResult(BuildDrainBlockedResult());
+            }
+
+            if (_activeTransitionCount > 0)
+            {
+                return Task.FromResult(RejectTransitionInProgress());
             }
 
             if (_state != AutomationRunnerState.Paused || _activeSession is not { } session)
@@ -677,6 +726,11 @@ public sealed class AutomationTestbenchService
                 return BuildDrainBlockedResult();
             }
 
+            if (_activeTransitionCount > 0)
+            {
+                return RejectTransitionInProgress();
+            }
+
             if (_state is AutomationRunnerState.Validating or AutomationRunnerState.Running or AutomationRunnerState.Paused or AutomationRunnerState.Cancelling)
             {
                 if (_activeSession is { IsFinalizingNonCancelledOutcome: true } active)
@@ -751,6 +805,38 @@ public sealed class AutomationTestbenchService
             State = State,
             RunResult = CurrentResult
         };
+    }
+
+    /// <summary>
+    /// Reserves a guarded context transition, cancels and drains any active isolated run, and holds
+    /// new run admission until the returned reservation is disposed (releasing immediately on failure).
+    /// </summary>
+    public async Task<AutomationTransitionDrainResult> BeginTransitionDrainAsync()
+    {
+        lock (_sync)
+        {
+            _activeTransitionCount++;
+        }
+
+        AutomationControlResult result;
+        try
+        {
+            result = await CancelIfActiveAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            ReleaseTransitionReservation();
+            throw;
+        }
+
+        if (!result.Accepted || HasRetainedDrainFailure)
+        {
+            ReleaseTransitionReservation();
+            var failure = result.Accepted ? BuildDrainBlockedResult() : result;
+            return new AutomationTransitionDrainResult(failure);
+        }
+
+        return CreateTransitionDrainSuccess(result);
     }
 
     /// <summary>
@@ -869,6 +955,12 @@ public sealed class AutomationTestbenchService
             {
                 session.ReleaseCancellationSources();
                 return BuildDrainBlockedResult();
+            }
+
+            if (_activeTransitionCount > 0)
+            {
+                session.ReleaseCancellationSources();
+                return RejectTransitionInProgress();
             }
 
             if (!IsIdleOrTerminal(_state))
@@ -1801,6 +1893,25 @@ public sealed class AutomationTestbenchService
         public void ReleaseCancellationSources()
         {
             RunCancelCts.Dispose();
+        }
+    }
+
+    private AutomationTransitionDrainResult CreateTransitionDrainSuccess(AutomationControlResult result) =>
+        new(result, this);
+
+    private AutomationControlResult RejectTransitionInProgress() =>
+        RejectInvalidControl(
+            "testbench.transition_in_progress",
+            "Cannot start an isolated testbench run while a guarded context transition is in progress.");
+
+    internal void ReleaseTransitionReservation()
+    {
+        lock (_sync)
+        {
+            if (_activeTransitionCount > 0)
+            {
+                _activeTransitionCount--;
+            }
         }
     }
 }

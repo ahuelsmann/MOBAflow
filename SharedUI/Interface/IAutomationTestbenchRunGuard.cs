@@ -42,4 +42,10 @@ public interface IAutomationTestbenchRunGuard
     /// or cleanly drained; returns <c>false</c> when drainage fails and ownership is retained.
     /// </summary>
     Task<AutomationControlResult> EnsureDrainedAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cancels and awaits complete drainage of any active isolated run while holding a transition reservation
+    /// until the returned <see cref="AutomationTransitionDrainResult"/> is disposed after committing the transition.
+    /// </summary>
+    Task<AutomationTransitionDrainResult> BeginTransitionAsync(CancellationToken cancellationToken = default);
 }

@@ -196,13 +196,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return true;
         }
 
-        if (_runGuard is not null)
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync(cancellationToken).ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync(cancellationToken).ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                return false;
-            }
+            return false;
         }
 
         CommitSelectedProject(project);
@@ -300,14 +299,13 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return;
         }
 
-        if (_runGuard is not null)
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                throw new InvalidOperationException(
-                    drain.ControlErrorMessage ?? "New solution blocked because isolated testbench drain failed.");
-            }
+            throw new InvalidOperationException(
+                transition.ControlResult.ControlErrorMessage ?? "New solution blocked because isolated testbench drain failed.");
         }
 
         using (SuppressAutoSave())
@@ -654,17 +652,31 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return;
         }
 
-        if (_runGuard is not null)
+        var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(false)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(false);
-            if (!drain.Accepted)
-            {
-                throw new InvalidOperationException(
-                    drain.ControlErrorMessage ?? "Loading solution blocked because isolated testbench drain failed.");
-            }
+            var failureMessage = transition.ControlResult.ControlErrorMessage ?? "Loading solution blocked because isolated testbench drain failed.";
+            transition.Dispose();
+            throw new InvalidOperationException(failureMessage);
         }
 
-        _uiDispatcher.InvokeOnUi(() => ApplyLoadedSolution(loadedSolution, path));
+        try
+        {
+            _uiDispatcher.InvokeOnUi(() =>
+            {
+                using (transition)
+                {
+                    ApplyLoadedSolution(loadedSolution, path);
+                }
+            });
+        }
+        catch
+        {
+            transition?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Single source of truth for applying a loaded solution.</summary>

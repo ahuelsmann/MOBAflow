@@ -35,6 +35,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private readonly IDialogService _dialogService;
     private readonly IAutomationTestbenchRunGuard? _runGuard;
+    private readonly IUiDispatcher? _uiDispatcher;
     private readonly List<Guid> _eventBusSubscriptions = [];
 
     private bool _isShuttingDown;
@@ -62,6 +63,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// Asks before new or opened solutions stop connected runtimes, and whether to save before closing.
     /// </param>
     /// <param name="runGuard">Optional isolated automation testbench run guard awaited before context transitions.</param>
+    /// <param name="uiDispatcher">Optional UI dispatcher for marshalling guard error notifications.</param>
     public MainWindowViewModel(
         IRuntimeSnapshotProvider runtimeSnapshots,
         IConnectionRuntime runtimeConnection,
@@ -76,7 +78,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ISolutionSession solutionSession,
         ILogger<MainWindowViewModel> logger,
         IDialogService dialogService,
-        IAutomationTestbenchRunGuard? runGuard = null)
+        IAutomationTestbenchRunGuard? runGuard = null,
+        IUiDispatcher? uiDispatcher = null)
     {
         ArgumentNullException.ThrowIfNull(runtimeSnapshots);
         ArgumentNullException.ThrowIfNull(runtimeConnection);
@@ -107,6 +110,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _logger = logger;
         _dialogService = dialogService;
         _runGuard = runGuard;
+        _uiDispatcher = uiDispatcher;
         if (_runGuard is not null)
         {
             _runGuard.DrainFailed += OnTestbenchDrainFailed;
@@ -202,14 +206,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
-        if (_runGuard is not null)
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(false)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(false);
-            if (!drain.Accepted)
-            {
-                ReportDrainFailure(drain);
-                return false;
-            }
+            ReportDrainFailure(transition.ControlResult);
+            return false;
         }
 
         if (!TryBeginShutdown())

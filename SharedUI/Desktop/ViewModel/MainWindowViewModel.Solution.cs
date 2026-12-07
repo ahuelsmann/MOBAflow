@@ -190,14 +190,13 @@ public partial class MainWindowViewModel
         }
 
         TransitionErrorMessage = null;
-        if (_runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true })
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                ReportDrainFailure(drain);
-                return;
-            }
+            ReportDrainFailure(transition.ControlResult);
+            return;
         }
 
         try
@@ -219,14 +218,13 @@ public partial class MainWindowViewModel
         }
 
         TransitionErrorMessage = null;
-        if (_runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true })
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                ReportDrainFailure(drain);
-                return;
-            }
+            ReportDrainFailure(transition.ControlResult);
+            return;
         }
 
         try
@@ -248,7 +246,15 @@ public partial class MainWindowViewModel
     private void ReportDrainFailure(AutomationControlResult failure, Exception? exception = null)
     {
         _ = exception;
-        TransitionErrorMessage = failure.ControlErrorMessage ?? "Isolated testbench drain failed; current context is preserved.";
+        var message = failure.ControlErrorMessage ?? "Isolated testbench drain failed; current context is preserved.";
+        if (_uiDispatcher is not null)
+        {
+            _uiDispatcher.InvokeOnUi(() => TransitionErrorMessage = message);
+        }
+        else
+        {
+            TransitionErrorMessage = message;
+        }
     }
 
     /// <summary>

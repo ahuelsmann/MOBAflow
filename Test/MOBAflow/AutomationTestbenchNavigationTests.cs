@@ -199,6 +199,12 @@ internal static class AutomationTestbenchNavigationTests
 
         public async Task<AutomationControlResult> EnsureDrainedAsync(CancellationToken cancellationToken = default)
         {
+            using var transition = await BeginTransitionAsync(cancellationToken).ConfigureAwait(false);
+            return transition.ControlResult;
+        }
+
+        public async Task<AutomationTransitionDrainResult> BeginTransitionAsync(CancellationToken cancellationToken = default)
+        {
             cancellationToken.ThrowIfCancellationRequested();
             InvocationCount++;
             _invoked?.TrySetResult(true);
@@ -219,16 +225,17 @@ internal static class AutomationTestbenchNavigationTests
                 };
                 LastDrainFailure = failed;
                 DrainFailed?.Invoke(this, new AutomationTestbenchDrainFailedEventArgs(failed));
-                return failed;
+                return new AutomationTransitionDrainResult(failed);
             }
 
             RequiresDrainBeforeTransition = false;
             LastDrainFailure = null;
-            return new AutomationControlResult
-            {
-                Accepted = true,
-                State = AutomationRunnerState.Cancelled
-            };
+            return new AutomationTransitionDrainResult(
+                new AutomationControlResult
+                {
+                    Accepted = true,
+                    State = AutomationRunnerState.Cancelled
+                });
         }
     }
 }

@@ -81,14 +81,13 @@ internal sealed partial class NavigationService : INavigationService
         {
             var page = ResolveAvailablePage(_pages, _settings.FeatureToggles, tag);
 
-            if (_runGuard is not null)
+            using var transition = _runGuard is not null
+                ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+                : null;
+            if (transition is { ControlResult.Accepted: false })
             {
-                var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-                if (!drain.Accepted)
-                {
-                    throw new InvalidOperationException(
-                        drain.ControlErrorMessage ?? "Navigation blocked because isolated testbench drain failed.");
-                }
+                throw new InvalidOperationException(
+                    transition.ControlResult.ControlErrorMessage ?? "Navigation blocked because isolated testbench drain failed.");
             }
 
             // Resolve Page from DI before mutating history or frame content.
@@ -147,14 +146,13 @@ internal sealed partial class NavigationService : INavigationService
             return false;
         }
 
-        if (_runGuard is not null)
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
         {
-            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
-            if (!drain.Accepted)
-            {
-                LogGoBackBlockedByDrainFailure(_logger, drain.ControlErrorCode ?? "testbench.drain_failed");
-                return false;
-            }
+            LogGoBackBlockedByDrainFailure(_logger, transition.ControlResult.ControlErrorCode ?? "testbench.drain_failed");
+            return false;
         }
 
         var page = PopNextAvailableHistoryPage(_navigationHistory, _pages, _settings.FeatureToggles);

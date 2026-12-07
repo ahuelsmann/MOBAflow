@@ -438,7 +438,8 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<ISolutionSession>(),
             sp.GetRequiredService<ILogger<MainWindowViewModel>>(),
             sp.GetRequiredService<IDialogService>(),
-            sp.GetRequiredService<IAutomationTestbenchRunGuard>()));
+            sp.GetRequiredService<IAutomationTestbenchRunGuard>(),
+            sp.GetRequiredService<IUiDispatcher>()));
 
         services.AddSingleton<IRecordingContextProvider, WinUiRecordingContextProvider>();
         services.AddTransient<InterlockingControlViewModel>();

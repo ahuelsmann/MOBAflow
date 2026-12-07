@@ -539,17 +539,13 @@ public sealed partial class AutomationTestbenchViewModel
     public void AddExpectation()
     {
         var label = string.IsNullOrWhiteSpace(DraftExpectationLabel) ? null : DraftExpectationLabel.Trim();
-        if (!TryBuildTimeWindow(out var window))
-        {
-            return;
-        }
 
         AutomationExpectation? created = DraftExpectationKindIndex switch
         {
-            0 => TryBuildEffectExpectation(label, window, includeCount: true),
-            1 => TryBuildInvocationExpectation(label, window, includeCount: true),
-            2 => TryBuildStateExpectation(label, window, forceTransitionScope: false),
-            3 => TryBuildAbsenceExpectation(label, window),
+            0 => TryBuildEffectExpectation(label, includeTimeWindow: true, includeCount: true),
+            1 => TryBuildInvocationExpectation(label, includeTimeWindow: true, includeCount: true),
+            2 => TryBuildStateExpectation(label, forceTransitionScope: false),
+            3 => TryBuildAbsenceExpectation(label),
             4 => TryBuildOrderedGroupExpectation(label),
             _ => null
         };
@@ -557,6 +553,38 @@ public sealed partial class AutomationTestbenchViewModel
         if (created is not null)
         {
             TryAddOrUpdateExpectation(created);
+        }
+    }
+
+    /// <summary>Moves an ordered-group slot candidate earlier in the drafted execution order.</summary>
+    [RelayCommand(CanExecute = nameof(CanEditScenario))]
+    public void MoveOrderedSlotUp(AutomationOrderedSlotOption? option)
+    {
+        if (option is null || IsEditingLocked)
+        {
+            return;
+        }
+
+        var index = OrderedGroupSlotOptions.IndexOf(option);
+        if (index > 0)
+        {
+            OrderedGroupSlotOptions.Move(index, index - 1);
+        }
+    }
+
+    /// <summary>Moves an ordered-group slot candidate later in the drafted execution order.</summary>
+    [RelayCommand(CanExecute = nameof(CanEditScenario))]
+    public void MoveOrderedSlotDown(AutomationOrderedSlotOption? option)
+    {
+        if (option is null || IsEditingLocked)
+        {
+            return;
+        }
+
+        var index = OrderedGroupSlotOptions.IndexOf(option);
+        if (index >= 0 && index < OrderedGroupSlotOptions.Count - 1)
+        {
+            OrderedGroupSlotOptions.Move(index, index + 1);
         }
     }
 
@@ -763,10 +791,9 @@ public sealed partial class AutomationTestbenchViewModel
 
     private void SyncOrderedGroupSlotOptions()
     {
-        var previouslyIncluded = OrderedGroupSlotOptions
-            .Where(item => item.IsIncluded)
-            .Select(item => item.ExpectationId)
-            .ToHashSet();
+        var previousOrder = OrderedGroupSlotOptions
+            .Select((item, index) => (item.ExpectationId, item.IsIncluded, index))
+            .ToDictionary(entry => entry.ExpectationId, entry => (entry.IsIncluded, entry.index));
 
         OrderedGroupSlotOptions.Clear();
         if (SelectedScenario is not { } selected)
@@ -774,15 +801,18 @@ public sealed partial class AutomationTestbenchViewModel
             return;
         }
 
-        foreach (var expectation in selected.Expectations)
+        var candidates = selected.Expectations
+            .Where(expectation => expectation.Model is EffectExpectation or InvocationExpectation or StateExpectation { Scope: AutomationStateScope.Transition })
+            .OrderBy(expectation => previousOrder.TryGetValue(expectation.Id, out var prev) ? prev.index : int.MaxValue)
+            .ToList();
+
+        foreach (var expectation in candidates)
         {
-            if (expectation.Model is EffectExpectation or InvocationExpectation or StateExpectation { Scope: AutomationStateScope.Transition })
-            {
-                OrderedGroupSlotOptions.Add(new AutomationOrderedSlotOption(
-                    expectation.Id,
-                    expectation.SummaryText,
-                    previouslyIncluded.Contains(expectation.Id)));
-            }
+            var isIncluded = previousOrder.TryGetValue(expectation.Id, out var prev) && prev.IsIncluded;
+            OrderedGroupSlotOptions.Add(new AutomationOrderedSlotOption(
+                expectation.Id,
+                expectation.SummaryText,
+                isIncluded));
         }
     }
 
@@ -795,6 +825,8 @@ public sealed partial class AutomationTestbenchViewModel
         RemoveFeedbackInputCommand.NotifyCanExecuteChanged();
         AddExpectationCommand.NotifyCanExecuteChanged();
         RemoveExpectationCommand.NotifyCanExecuteChanged();
+        MoveOrderedSlotUpCommand.NotifyCanExecuteChanged();
+        MoveOrderedSlotDownCommand.NotifyCanExecuteChanged();
     }
 
     private void NotifyProjectionCollectionFlags()
@@ -807,7 +839,7 @@ public sealed partial class AutomationTestbenchViewModel
         OnPropertyChanged(nameof(HasCurrentJourneys));
     }
 
-    private EffectExpectation? TryBuildEffectExpectation(string? label, AutomationTimeWindow? window, bool includeCount)
+    private EffectExpectation? TryBuildEffectExpectation(string? label, bool includeTimeWindow, bool includeCount)
     {
         if (!TryParseOptionalGuid(DraftExpectationActionIdText, "Action ID", out var actionId)
             || !TryParseOptionalPositiveUInt(DraftExpectationInPortText, "InPort", out var inPort)
@@ -815,6 +847,12 @@ public sealed partial class AutomationTestbenchViewModel
             || !TryParseOptionalInt(DraftExpectationFunctionIndexText, "Function index", out var functionIndex)
             || !TryParseOptionalInt(DraftExpectationSpeedText, "Speed", out var speed)
             || !TryParseOptionalGuid(DraftExpectationDisplayDeviceIdText, "Display device ID", out var displayId))
+        {
+            return null;
+        }
+
+        AutomationTimeWindow? window = null;
+        if (includeTimeWindow && !TryBuildTimeWindow(out window))
         {
             return null;
         }
@@ -865,9 +903,15 @@ public sealed partial class AutomationTestbenchViewModel
         };
     }
 
-    private InvocationExpectation? TryBuildInvocationExpectation(string? label, AutomationTimeWindow? window, bool includeCount)
+    private InvocationExpectation? TryBuildInvocationExpectation(string? label, bool includeTimeWindow, bool includeCount)
     {
         if (!TryParseOptionalPositiveUInt(DraftExpectationInPortText, "InPort", out var inPort))
+        {
+            return null;
+        }
+
+        AutomationTimeWindow? window = null;
+        if (includeTimeWindow && !TryBuildTimeWindow(out window))
         {
             return null;
         }
@@ -890,12 +934,18 @@ public sealed partial class AutomationTestbenchViewModel
         };
     }
 
-    private StateExpectation? TryBuildStateExpectation(string? label, AutomationTimeWindow? window, bool forceTransitionScope)
+    private StateExpectation? TryBuildStateExpectation(string? label, bool forceTransitionScope, bool includeTimeWindow = true)
     {
         var scopes = Enum.GetValues<AutomationStateScope>();
         var scope = forceTransitionScope
             ? AutomationStateScope.Transition
             : (DraftStateScopeIndex >= 0 && DraftStateScopeIndex < scopes.Length ? scopes[DraftStateScopeIndex] : AutomationStateScope.Final);
+
+        AutomationTimeWindow? window = null;
+        if (scope == AutomationStateScope.Transition && includeTimeWindow && !TryBuildTimeWindow(out window))
+        {
+            return null;
+        }
 
         var targets = Enum.GetValues<AutomationStateTargetKind>();
         var targetKind = DraftStateTargetKindIndex >= 0 && DraftStateTargetKindIndex < targets.Length
@@ -978,13 +1028,18 @@ public sealed partial class AutomationTestbenchViewModel
         };
     }
 
-    private AbsenceExpectation? TryBuildAbsenceExpectation(string? label, AutomationTimeWindow? window)
+    private AbsenceExpectation? TryBuildAbsenceExpectation(string? label)
     {
+        if (!TryBuildTimeWindow(out var window))
+        {
+            return null;
+        }
+
         AutomationExpectation? target = DraftAbsenceTargetKindIndex switch
         {
-            0 => TryBuildEffectExpectation(null, window, includeCount: false),
-            1 => TryBuildInvocationExpectation(null, window, includeCount: false),
-            2 => TryBuildStateExpectation(null, window, forceTransitionScope: true),
+            0 => TryBuildEffectExpectation(null, includeTimeWindow: false, includeCount: false),
+            1 => TryBuildInvocationExpectation(null, includeTimeWindow: false, includeCount: false),
+            2 => TryBuildStateExpectation(null, forceTransitionScope: true, includeTimeWindow: false),
             _ => null
         };
 

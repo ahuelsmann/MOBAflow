@@ -566,12 +566,19 @@
                                     Text="{x:Bind ViewModel.DraftExpectationLabel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                 <ComboBox
                                     Grid.Row="1"
-                                    Grid.ColumnSpan="2"
+                                    Grid.Column="0"
                                     HorizontalAlignment="Stretch"
                                     AutomationProperties.Name="Absence target predicate kind"
                                     Header="Absence target predicate"
                                     ItemsSource="{x:Bind ViewModel.AbsenceTargetKindNames}"
                                     SelectedIndex="{x:Bind ViewModel.DraftAbsenceTargetKindIndex, Mode=TwoWay}"
+                                    Visibility="{x:Bind ViewModel.IsAbsenceExpectationDraft, Mode=OneWay}" />
+                                <TextBox
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    AutomationProperties.Name="Absence forbidden count override"
+                                    Header="Forbidden count override (optional)"
+                                    Text="{x:Bind ViewModel.DraftAbsenceForbiddenCountText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     Visibility="{x:Bind ViewModel.IsAbsenceExpectationDraft, Mode=OneWay}" />
                             </Grid>
 
@@ -791,13 +798,34 @@
                             <StackPanel
                                 Spacing="4"
                                 Visibility="{x:Bind ViewModel.IsOrderedGroupExpectationDraft, Mode=OneWay}">
-                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Ordered slots (in saved order)" />
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Ordered slots (in execution sequence)" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.OrderedGroupSlotOptions, Mode=OneWay}">
                                     <ItemsRepeater.ItemTemplate>
                                         <DataTemplate x:DataType="vm:AutomationOrderedSlotOption">
-                                            <CheckBox
-                                                Content="{x:Bind SummaryText}"
-                                                IsChecked="{x:Bind IsIncluded, Mode=TwoWay}" />
+                                            <Grid ColumnSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <CheckBox
+                                                    Content="{x:Bind SummaryText}"
+                                                    IsChecked="{x:Bind IsIncluded, Mode=TwoWay}" />
+                                                <Button
+                                                    Grid.Column="1"
+                                                    AutomationProperties.Name="Move ordered slot earlier"
+                                                    Command="{Binding DataContext.MoveOrderedSlotUpCommand, ElementName=PageRoot}"
+                                                    CommandParameter="{x:Bind}"
+                                                    Content="Up"
+                                                    ToolTipService.ToolTip="Move earlier in sequence" />
+                                                <Button
+                                                    Grid.Column="2"
+                                                    AutomationProperties.Name="Move ordered slot later"
+                                                    Command="{Binding DataContext.MoveOrderedSlotDownCommand, ElementName=PageRoot}"
+                                                    CommandParameter="{x:Bind}"
+                                                    Content="Down"
+                                                    ToolTipService.ToolTip="Move later in sequence" />
+                                            </Grid>
                                         </DataTemplate>
                                     </ItemsRepeater.ItemTemplate>
                                 </ItemsRepeater>

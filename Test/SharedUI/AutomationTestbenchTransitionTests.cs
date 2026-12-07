@@ -322,6 +322,7 @@ internal static class AutomationTestbenchTransitionTests
         }
 
         // Successful DeleteProject awaits delayed guard before clearing selection.
+        guard.NextResult = new AutomationControlResult { Accepted = true, State = AutomationRunnerState.Cancelled };
         var deleteGate = guard.PrepareDelayedSuccess();
         var deleteTask = pageVm.DeleteProjectCommand.ExecuteAsync(null);
         await guard.WaitUntilInvokedAsync().ConfigureAwait(false);
@@ -531,6 +532,278 @@ internal static class AutomationTestbenchTransitionTests
         await vm.DeactivateAsync().ConfigureAwait(false);
     }
 
+    [Test]
+    public static async Task RunGuard_BlocksNewRunsBetweenDrainCompletionAndUiCommit()
+    {
+        var initialSolution = CreateTwoProjectSolution(out var projectA, out _);
+        var scenario = CreateLongRunningScenario(projectA);
+        var loadedSolution = new Solution { Name = "Next Solution", Projects = [new Project { Name = "Loaded" }] };
+
+        var service = new AutomationTestbenchService();
+        var guard = new AutomationTestbenchRunGuard(service);
+        var paused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.StateChanged += (_, args) =>
+        {
+            if (args.CurrentState == AutomationRunnerState.Paused)
+            {
+                paused.TrySetResult(true);
+            }
+        };
+
+        await service.SingleStepAsync(new AutomationRunRequest
+        {
+            Project = projectA,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            SiblingScenarios = (AutomationScenario[])[scenario]
+        }).ConfigureAwait(false);
+        await paused.Task.ConfigureAwait(false);
+
+        var uiCallbacks = new Queue<Action>();
+        var commitQueued = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new Mock<IUiDispatcher>();
+        dispatcher.Setup(value => value.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(action =>
+        {
+            uiCallbacks.Enqueue(action);
+            commitQueued.TrySetResult(true);
+        });
+
+        var io = new Mock<ISolutionIoService>();
+        io.SetupGet(value => value.CanPersist).Returns(true);
+        io.Setup(value => value.LoadFromPathAsync(It.IsAny<string>()))
+            .ReturnsAsync((loadedSolution, "C:\\temp\\next.moba", (string?)null));
+
+        var session = new SolutionSession(
+            initialSolution,
+            io.Object,
+            dispatcher.Object,
+            CreateRuntimeHostMock().Object,
+            NullLogger<SolutionSession>.Instance,
+            TestViewModelServices.Default,
+            new SolutionHistoryService(),
+            guard);
+
+        var loadTask = session.LoadSolutionFromPathAsync("C:\\temp\\next.moba");
+        await commitQueued.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var blockedPlay = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = projectA,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            SiblingScenarios = (AutomationScenario[])[scenario]
+        }).ConfigureAwait(false);
+        var blockedStep = await service.SingleStepAsync(new AutomationRunRequest
+        {
+            Project = projectA,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            SiblingScenarios = (AutomationScenario[])[scenario]
+        }).ConfigureAwait(false);
+        var blockedRestart = await service.RestartAsync(new AutomationRunRequest
+        {
+            Project = projectA,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            SiblingScenarios = (AutomationScenario[])[scenario]
+        }).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(blockedPlay.Accepted, Is.False);
+            Assert.That(blockedPlay.ControlErrorCode, Is.EqualTo("testbench.transition_in_progress"));
+            Assert.That(blockedStep.Accepted, Is.False);
+            Assert.That(blockedStep.ControlErrorCode, Is.EqualTo("testbench.transition_in_progress"));
+            Assert.That(blockedRestart.Accepted, Is.False);
+            Assert.That(blockedRestart.ControlErrorCode, Is.EqualTo("testbench.transition_in_progress"));
+        }
+
+        while (uiCallbacks.TryDequeue(out var callback))
+        {
+            callback();
+        }
+
+        await loadTask.ConfigureAwait(false);
+        Assert.That(session.Solution.Name, Is.EqualTo("Next Solution"));
+
+        var resumedAfterCommit = await service.PlayAsync(new AutomationRunRequest
+        {
+            Project = projectA,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            SiblingScenarios = (AutomationScenario[])[scenario]
+        }).ConfigureAwait(false);
+        Assert.That(resumedAfterCommit.Accepted, Is.True);
+    }
+
+    [Test]
+    public static async Task RunGuard_WithDispatcher_MarshalsDrainFailedThroughUiDispatcher()
+    {
+        var project = CreateTwoProjectSolution(out _, out _).Projects[0];
+        var scenario = CreateLongRunningScenario(project);
+        var service = new AutomationTestbenchService();
+        AttachDrainParticipantHook(
+            service,
+            () => Task.FromException(new InvalidOperationException("Simulated drain fault")));
+
+        await service.SingleStepAsync(new AutomationRunRequest
+        {
+            Project = project,
+            Scenario = scenario,
+            ExecutionTarget = AutomationExecutionTarget.IsolatedTestbench,
+            SiblingScenarios = (AutomationScenario[])[scenario]
+        }).ConfigureAwait(false);
+
+        var dispatched = false;
+        var dispatcher = new Mock<IUiDispatcher>();
+        dispatcher.Setup(value => value.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(action =>
+        {
+            dispatched = true;
+            action();
+        });
+
+        var guard = new AutomationTestbenchRunGuard(service, dispatcher.Object);
+        AutomationControlResult? received = null;
+        guard.DrainFailed += (_, args) => received = args.Failure;
+
+        var drainResult = await guard.EnsureDrainedAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(drainResult.Accepted, Is.False);
+            Assert.That(dispatched, Is.True);
+            Assert.That(received, Is.SameAs(drainResult));
+        }
+    }
+
+    [Test]
+    public static async Task SolutionPageViewModel_WhenDeleteSelectionClearRejects_PreservesSelectedJourneyAndProjects()
+    {
+        var solution = CreateTwoProjectSolution(out var projectA, out _);
+        var journey = new Journey { Name = "Active Journey" };
+        projectA.Journeys.Add(journey);
+
+        var dialogService = new Mock<IDialogService>();
+        dialogService.Setup(value => value.ShowConfirmationAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<bool>()))
+            .ReturnsAsync(true);
+
+        var solutionVm = new SolutionViewModel(solution, TestViewModelServices.Default);
+        var selectedProjectVm = solutionVm.Projects[0];
+        var selectedJourneyVm = selectedProjectVm.Journeys[0];
+
+        var sessionMock = new Mock<ISolutionSession>();
+        sessionMock.SetupGet(value => value.SolutionViewModel).Returns(solutionVm);
+        sessionMock.SetupGet(value => value.SelectedProject).Returns(selectedProjectVm);
+        sessionMock.SetupProperty(value => value.SelectedJourney, selectedJourneyVm);
+        sessionMock.Setup(value => value.GetConnectedProjectNames(It.IsAny<IReadOnlyCollection<Guid>?>())).Returns([]);
+        sessionMock.Setup(value => value.SelectProjectAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var settingsService = new Mock<ISettingsService>();
+        settingsService.Setup(value => value.GetSettings()).Returns(new UiSettings());
+        var guard = new ControllableRunGuard { RequiresDrainBeforeTransition = true };
+        using var pageVm = new SolutionPageViewModel(
+            sessionMock.Object,
+            dialogService.Object,
+            TestLayouts.Create(settingsService.Object),
+            NullLogger<SolutionPageViewModel>.Instance,
+            guard);
+
+        await pageVm.DeleteProjectCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(sessionMock.Object.SelectedJourney, Is.SameAs(selectedJourneyVm));
+            Assert.That(pageVm.TransitionErrorMessage, Is.Not.Null.And.Not.Empty);
+        }
+
+        sessionMock.Verify(value => value.RemoveProject(It.IsAny<ProjectViewModel>()), Times.Never);
+    }
+
+    [Test]
+    public static void AutomationTestbenchViewModel_EditorDrafts_IgnoreHiddenTimeWindowAndSupportCustomOrderedSlotSequence()
+    {
+        var workflow = new Workflow { Name = "Bell" };
+        workflow.Actions.Add(new WorkflowAction
+        {
+            Name = "Announce",
+            Type = ActionType.Announcement,
+            Announcement = new AnnouncementActionPayload { Message = "Ready" }
+        });
+        var project = new Project { Name = "Editor", Workflows = [workflow] };
+        var solution = new Solution { Name = "EditorSol", Projects = [project] };
+
+        var io = new Mock<ISolutionIoService>();
+        io.SetupGet(value => value.CanPersist).Returns(true);
+        io.Setup(value => value.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()))
+            .ReturnsAsync((true, "C:\\temp\\editor.moba", (string?)null));
+        var dispatcher = CreateImmediateDispatcher();
+        var session = new SolutionSession(
+            solution,
+            io.Object,
+            dispatcher,
+            CreateRuntimeHostMock().Object,
+            NullLogger<SolutionSession>.Instance,
+            TestViewModelServices.Default,
+            new SolutionHistoryService());
+        session.CurrentSolutionPath = "C:\\temp\\editor.moba";
+
+        using var vm = new AutomationTestbenchViewModel(
+            session,
+            Mock.Of<IDialogService>(),
+            dispatcher,
+            new AutomationTestbenchService(),
+            new AutomationScenarioValidator(),
+            NullLogger<AutomationTestbenchViewModel>.Instance);
+        vm.Activate();
+        vm.CreateScenarioCommand.Execute(null);
+
+        // Add two invocation expectations so we can customize their ordered sequence.
+        vm.DraftExpectationKindIndex = 1;
+        vm.DraftExpectationLabel = "FirstAdded";
+        vm.AddExpectationCommand.Execute(null);
+        vm.DraftExpectationLabel = "SecondAdded";
+        vm.AddExpectationCommand.Execute(null);
+
+        // Leave an invalid time-window string from an earlier Effect/Invocation edit; hidden time windows must not block State(Final) or OrderedGroup.
+        vm.DraftExpectationFromMsText = "not-a-number";
+        vm.DraftExpectationKindIndex = 2; // State
+        vm.DraftStateScopeIndex = 1; // Final (time window hidden)
+        vm.DraftStateTargetKindIndex = 0; // Counter
+        vm.DraftExpectationInPortText = "1";
+        vm.DraftStateExpectedCountText = "0";
+        vm.DraftExpectationLabel = "FinalCounter";
+        vm.AddExpectationCommand.Execute(null);
+        Assert.That(vm.SelectedScenario!.Expectations.Select(e => e.Model).OfType<StateExpectation>().Count(), Is.EqualTo(1));
+
+        // Absence forbidden count override is parsed into AbsenceExpectation.ForbiddenCount.
+        vm.DraftExpectationFromMsText = string.Empty;
+        vm.DraftExpectationKindIndex = 3; // Absence
+        vm.DraftAbsenceTargetKindIndex = 1; // Invocation
+        vm.DraftAbsenceForbiddenCountText = "2";
+        vm.DraftExpectationLabel = "NoTwoInvocations";
+        vm.AddExpectationCommand.Execute(null);
+        var absence = vm.SelectedScenario.Expectations.Select(e => e.Model).OfType<AbsenceExpectation>().Single();
+        Assert.That(absence.ForbiddenCount?.MinCount, Is.EqualTo(2));
+
+        // Invalid time window must not block OrderedGroup either, and slot reordering changes saved order.
+        vm.DraftExpectationFromMsText = "invalid";
+        vm.DraftExpectationKindIndex = 4; // OrderedGroup
+        vm.OrderedGroupSlotOptions[0].IsIncluded = true;
+        vm.OrderedGroupSlotOptions[1].IsIncluded = true;
+        var secondSlotId = vm.OrderedGroupSlotOptions[1].ExpectationId;
+        var firstSlotId = vm.OrderedGroupSlotOptions[0].ExpectationId;
+        vm.MoveOrderedSlotUpCommand.Execute(vm.OrderedGroupSlotOptions[1]);
+        vm.DraftExpectationLabel = "ReversedOrder";
+        vm.AddExpectationCommand.Execute(null);
+
+        var group = vm.SelectedScenario.Expectations.Select(e => e.Model).OfType<OrderedGroupExpectation>().Single();
+        Assert.That(group.SlotExpectationIds, Is.EqualTo((Guid[])[secondSlotId, firstSlotId]));
+    }
+
     private static Solution CreateTwoProjectSolution(out Project projectA, out Project projectB)
     {
         projectA = new Project { Name = "Project A" };
@@ -648,6 +921,12 @@ internal static class AutomationTestbenchTransitionTests
 
         public async Task<AutomationControlResult> EnsureDrainedAsync(CancellationToken cancellationToken = default)
         {
+            using var transition = await BeginTransitionAsync(cancellationToken).ConfigureAwait(false);
+            return transition.ControlResult;
+        }
+
+        public async Task<AutomationTransitionDrainResult> BeginTransitionAsync(CancellationToken cancellationToken = default)
+        {
             cancellationToken.ThrowIfCancellationRequested();
             InvocationCount++;
             _invokedSignal?.TrySetResult(true);
@@ -661,24 +940,25 @@ internal static class AutomationTestbenchTransitionTests
                     var failed = BuildDrainFailure();
                     LastDrainFailure = failed;
                     DrainFailed?.Invoke(this, new AutomationTestbenchDrainFailedEventArgs(failed));
-                    return failed;
+                    return new AutomationTransitionDrainResult(failed);
                 }
 
                 RequiresDrainBeforeTransition = false;
                 LastDrainFailure = null;
-                return new AutomationControlResult { Accepted = true, State = AutomationRunnerState.Cancelled };
+                return new AutomationTransitionDrainResult(
+                    new AutomationControlResult { Accepted = true, State = AutomationRunnerState.Cancelled });
             }
 
             if (!NextResult.Accepted)
             {
                 LastDrainFailure = NextResult;
                 DrainFailed?.Invoke(this, new AutomationTestbenchDrainFailedEventArgs(NextResult));
-                return NextResult;
+                return new AutomationTransitionDrainResult(NextResult);
             }
 
             RequiresDrainBeforeTransition = false;
             LastDrainFailure = null;
-            return NextResult;
+            return new AutomationTransitionDrainResult(NextResult);
         }
     }
 }
