@@ -230,6 +230,44 @@ internal sealed class WorkflowActionHandlersTests
     }
 
     [Test]
+    public async Task CommandHandler_DriveWithSpecEncoding_SendsSpecFrameThroughZ21()
+    {
+        var z21 = new Mock<IZ21>();
+        var handler = new CommandWorkflowActionHandler(NullLogger<CommandWorkflowActionHandler>.Instance, TestWorkflowServices.ProductionEffects());
+        var action = new WorkflowAction
+        {
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { Encoding = 2, Address = 3, Speed = 50, Direction = "Forward" }
+        };
+
+        await handler.ExecuteAsync(action, new ActionExecutionContext { Z21 = z21.Object }).ConfigureAwait(false);
+
+        var expected = new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0xB3, 0x47 };
+        z21.Verify(z => z.SendCommandAsync(expected, CancellationToken.None), Times.Once);
+        z21.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task CommandHandler_LegacyDriveWithoutEncoding_SendsNoPacket()
+    {
+        var z21 = new Mock<IZ21>();
+        var handler = new CommandWorkflowActionHandler(NullLogger<CommandWorkflowActionHandler>.Instance, TestWorkflowServices.ProductionEffects());
+        var legacyBytes = new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x33, 0xC7 };
+        var action = new WorkflowAction
+        {
+            Type = ActionType.Command,
+            Command = new CommandActionPayload
+            {
+                Address = 3, Speed = 50, Direction = "Forward", BytesBase64 = Convert.ToBase64String(legacyBytes)
+            }
+        };
+
+        await handler.ExecuteAsync(action, new ActionExecutionContext { Z21 = z21.Object }).ConfigureAwait(false);
+
+        z21.Verify(z => z.SendCommandAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Test]
     public async Task AudioHandler_WithExistingFile_PlaysThroughSoundPlayer()
     {
         const string path = @"C:\audio\horn.wav";

@@ -7,6 +7,8 @@ using Domain.Enum;
 
 using Interface;
 
+using Protocol;
+
 /// <summary>
 /// Provides pure payload validation and external-effect descriptions for Workflow 2.0 actions.
 /// </summary>
@@ -30,17 +32,58 @@ public sealed class WorkflowEffectPlanner : IWorkflowEffectPlanner
         };
     }
 
+    /// <summary>Encoding marker value for specification-conform drive commands built from the semantic fields.</summary>
+    private const int SpecDriveEncoding = 2;
+
     private static WorkflowActionPlan PlanCommand(WorkflowAction action)
     {
-        if (action.Command == null)
+        var payload = action.Command;
+        if (payload == null)
             return Invalid("command", "Command action requires a command payload.");
-        if (!WorkflowActionParameterBinding.TryGetCommandBytes(action, out var bytes))
+
+        var hasBytes = WorkflowActionParameterBinding.TryGetCommandBytes(action, out var bytes);
+        var isDrive = payload.Address.HasValue || (hasBytes && Z21Command.TryParseSetLocoDrive(bytes, out _, out _, out _, out _));
+        if (isDrive)
+            return PlanDriveCommand(action, payload);
+
+        if (!hasBytes)
             return Invalid("command.bytesBase64", "Command action requires non-empty Base64 command bytes.");
 
         return Valid(
             action.Type,
             WorkflowEffectCategory.CommandStation,
-            $"Send {bytes.Length} raw command byte(s) to the command station.",
+            $"Send {bytes!.Length} raw command byte(s) to the command station.",
+            "z21:command-station",
+            new WorkflowCommandEffectRequest(action.Id, action.Name, bytes));
+    }
+
+    private static WorkflowActionPlan PlanDriveCommand(WorkflowAction action, CommandActionPayload payload)
+    {
+        if (payload.Encoding == null)
+            return Invalid("command.encoding", "Saved with the old encoding, direction unconfirmed: open the action and confirm direction.");
+        if (payload.Encoding != SpecDriveEncoding)
+            return Invalid("command.encoding", $"Command encoding {payload.Encoding} is not supported.");
+
+        if (payload.Address is not { } address || address < 1 || address > 9999)
+            return Invalid("command.address", "Drive command requires a locomotive address from 1 to 9999.");
+
+        var step = payload.Speed ?? 0;
+        if (step < 0 || step > 126)
+            return Invalid("command.speed", "Drive command requires a speed step from 0 to 126.");
+
+        bool forward;
+        if (payload.Direction == null || string.Equals(payload.Direction, "Forward", StringComparison.OrdinalIgnoreCase))
+            forward = true;
+        else if (string.Equals(payload.Direction, "Backward", StringComparison.OrdinalIgnoreCase))
+            forward = false;
+        else
+            return Invalid("command.direction", "Drive command direction must be Forward or Backward.");
+
+        var bytes = Z21Command.BuildSetLocoDrive(address, step, forward);
+        return Valid(
+            action.Type,
+            WorkflowEffectCategory.CommandStation,
+            $"Drive locomotive {address} at speed step {step} {(forward ? "forward" : "backward")}.",
             "z21:command-station",
             new WorkflowCommandEffectRequest(action.Id, action.Name, bytes));
     }

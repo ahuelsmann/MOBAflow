@@ -41,6 +41,30 @@ internal sealed class WorkflowActionJsonConverterTests
     }
 
     [Test]
+    public void CommandPayload_Encoding_RoundTripsAndIsOmittedWhenNull()
+    {
+        var withEncoding = new WorkflowAction
+        {
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { Encoding = 2, Address = 3, Speed = 50, Direction = "Forward" }
+        };
+        var legacy = new WorkflowAction { Type = ActionType.Command, Command = new CommandActionPayload { Address = 3 } };
+
+        using var encodedDocument = JsonDocument.Parse(JsonSerializer.Serialize(withEncoding));
+        using var legacyDocument = JsonDocument.Parse(JsonSerializer.Serialize(legacy));
+        var roundTripped = JsonSerializer.Deserialize<WorkflowAction>(JsonSerializer.Serialize(withEncoding))!;
+        var legacyRoundTripped = JsonSerializer.Deserialize<WorkflowAction>(JsonSerializer.Serialize(legacy))!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(encodedDocument.RootElement.GetProperty("command").GetProperty("encoding").GetInt32(), Is.EqualTo(2));
+            Assert.That(legacyDocument.RootElement.GetProperty("command").TryGetProperty("encoding", out _), Is.False);
+            Assert.That(roundTripped.Command!.Encoding, Is.EqualTo(2));
+            Assert.That(legacyRoundTripped.Command!.Encoding, Is.Null);
+        }
+    }
+
+    [Test]
     public void DeserializeUnknownProperty_DoesNotOverwriteKnownMetadata()
     {
         const string json = """{"other":"Wrong","name":"Expected","number":42,"type":2}""";
