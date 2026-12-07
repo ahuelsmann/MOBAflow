@@ -555,8 +555,16 @@ public sealed partial class MainWindow
     // Narrator reads an ActionCompleted notification once; the InfoBar covers skipped and failed steps.
     private void OnHistoryAnnouncementRaised(object? sender, HistoryAnnouncementEventArgs e)
     {
-        var peer = FrameworkElementAutomationPeer.FromElement(RootGrid) ?? FrameworkElementAutomationPeer.CreatePeerForElement(RootGrid);
-        peer.RaiseNotificationEvent(
+        if (_isClosing || string.IsNullOrWhiteSpace(e.Text))
+        {
+            return;
+        }
+
+        // WinUI 3 Grid (RootGrid) has no AutomationPeer and returns null from CreatePeerForElement;
+        // MainNavigation (NavigationView) exposes a valid peer, and null-guarding prevents NRE when unloaded.
+        var peer = FrameworkElementAutomationPeer.FromElement(MainNavigation)
+            ?? FrameworkElementAutomationPeer.CreatePeerForElement(MainNavigation);
+        peer?.RaiseNotificationEvent(
             AutomationNotificationKind.ActionCompleted,
             AutomationNotificationProcessing.ImportantMostRecent,
             e.Text,
