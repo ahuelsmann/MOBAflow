@@ -394,6 +394,115 @@ internal static class AutomationScenarioEditingTests
     }
 
     [Test]
+    public static async Task StructuredNestedEdits_CreateSingleHistoryStep_SuppressRefreshDuplicates_AndValidateNames()
+    {
+        var stop = new Station { Name = "Stop 1" };
+        var journey = new Journey { Name = "Line 1", Stations = [stop] };
+        var workflow = new Workflow { Name = "Arrival" };
+        var primary = new AutomationScenario { Name = "Primary" };
+        var sibling = new AutomationScenario { Name = "Sibling" };
+        var project = new Project
+        {
+            Name = "Layout",
+            Journeys = [journey],
+            Workflows = [workflow],
+            AutomationScenarios = [primary, sibling]
+        };
+
+        var savedPayloads = new List<string>();
+        var io = CreateTempDiskSolutionIo(savedPayloads);
+        var tempDir = Directory.CreateTempSubdirectory("mobaflow-scenario-nested-");
+        var session = CreateSession(new Solution { Name = "Nested Solution", Projects = [project] }, io);
+        session.CurrentSolutionPath = Path.Combine(tempDir.FullName, "solution.json");
+
+        try
+        {
+            var primaryVm = session.SelectedProject!.AutomationScenarios[0];
+            var historyBefore = session.History.UndoCount;
+            var savesBefore = savedPayloads.Count;
+
+            // 1. Scalar mutation via ApplyScenarioMutation produces exactly 1 history entry & 1 save (no duplicate Refresh save).
+            var applied = AutomationScenarioEditingService.ApplyScenarioMutation(
+                session,
+                project,
+                primaryVm,
+                "Bulk scalar update",
+                m =>
+                {
+                    m.Name = "Primary Updated";
+                    m.PlaybackSpeed = 1.5;
+                });
+
+            await WaitUntilAsync(() => savedPayloads.Count > savesBefore).ConfigureAwait(false);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(applied, Is.True);
+                Assert.That(session.History.UndoCount, Is.EqualTo(historyBefore + 1));
+                Assert.That(savedPayloads, Has.Count.EqualTo(savesBefore + 1));
+            }
+
+            // 2. Direct Refresh() triggers zero history entries and zero saves.
+            primaryVm.Refresh();
+            await Task.Delay(30).ConfigureAwait(false);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(session.History.UndoCount, Is.EqualTo(historyBefore + 1));
+                Assert.That(savedPayloads, Has.Count.EqualTo(savesBefore + 1));
+            }
+
+            // 3. Name uniqueness check (case-insensitive, trimmed, excludes own scenario ID).
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(AutomationScenarioEditingService.IsNameInvalidOrDuplicate(project, "  sibling  ", primary.Id), Is.True);
+                Assert.That(AutomationScenarioEditingService.IsNameInvalidOrDuplicate(project, "   ", primary.Id), Is.True);
+                Assert.That(AutomationScenarioEditingService.IsNameInvalidOrDuplicate(project, "Primary Updated", primary.Id), Is.False);
+                Assert.That(AutomationScenarioEditingService.IsNameInvalidOrDuplicate(project, "Unique Name", primary.Id), Is.False);
+            }
+
+            // 4. Nested CRUD helpers are each undoable, redoable, and keep read-only wrapper projections synchronized.
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(AutomationScenarioEditingService.SetJourneySelected(session, project, primaryVm, journey.Id, true), Is.True);
+                Assert.That(primaryVm.SelectedJourneyIds, Is.EqualTo(new[] { journey.Id }));
+                Assert.That(AutomationScenarioEditingService.SetWorkflowSelected(session, project, primaryVm, workflow.Id, true), Is.True);
+                Assert.That(primaryVm.SelectedWorkflowIds, Is.EqualTo(new[] { workflow.Id }));
+
+                Assert.That(AutomationScenarioEditingService.SetCounterSeed(session, project, primaryVm, 5, 42), Is.True);
+                Assert.That(primaryVm.CounterSeeds.Single().Count, Is.EqualTo(42UL));
+                Assert.That(AutomationScenarioEditingService.SetCounterSeed(session, project, primaryVm, 5, 99), Is.True);
+                Assert.That(primaryVm.CounterSeeds.Single().Count, Is.EqualTo(99UL));
+                Assert.That(AutomationScenarioEditingService.RemoveCounterSeed(session, project, primaryVm, 5), Is.True);
+                Assert.That(primaryVm.CounterSeeds, Is.Empty);
+
+                Assert.That(AutomationScenarioEditingService.SetJourneyInitialState(session, project, primaryVm, journey.Id, true, stop.Id, 0), Is.True);
+                Assert.That(primaryVm.JourneyStates.Single().IsActive, Is.True);
+
+                var input = new FeedbackSyntheticInput { AtTicks = 250 * TimeSpan.TicksPerMillisecond, Order = 0, InPort = 2, IsActive = true };
+                Assert.That(AutomationScenarioEditingService.AddOrUpdateFeedbackInput(session, project, primaryVm, input), Is.True);
+                Assert.That(primaryVm.Inputs.Single().AtMilliseconds, Is.EqualTo(250.0));
+                Assert.That(AutomationScenarioEditingService.RemoveInput(session, project, primaryVm, input.Id), Is.True);
+                Assert.That(primaryVm.Inputs, Is.Empty);
+
+                var expectation = new InvocationExpectation { Label = "Arrive", WorkflowId = workflow.Id };
+                Assert.That(AutomationScenarioEditingService.AddOrUpdateExpectation(session, project, primaryVm, expectation), Is.True);
+                Assert.That(primaryVm.Expectations.Single().Label, Is.EqualTo("Arrive"));
+                Assert.That(AutomationScenarioEditingService.RemoveExpectation(session, project, primaryVm, expectation.Id), Is.True);
+                Assert.That(primaryVm.Expectations, Is.Empty);
+
+                // Undo expectation removal and verify restoration.
+                Assert.That(session.History.Undo(), Is.True);
+                Assert.That(primaryVm.Expectations.Single().Id, Is.EqualTo(expectation.Id));
+                Assert.That(session.History.Redo(), Is.True);
+                Assert.That(primaryVm.Expectations, Is.Empty);
+            }
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public static void ReconcileInitialState_UpdatesMissingRemovedAndStaleJourneysOnlyWhenInvoked()
     {
         var stop1 = new Station { Name = "Stop 1" };

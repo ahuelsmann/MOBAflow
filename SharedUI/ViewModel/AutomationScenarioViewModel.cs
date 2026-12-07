@@ -9,15 +9,16 @@ using Domain;
 using Interface;
 
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.Globalization;
 
 /// <summary>
-/// Editable wrapper for a single <see cref="AutomationCounterSeed"/> entry.
+/// Read-only wrapper for a single <see cref="AutomationCounterSeed"/> entry.
+/// Mutations must go through <see cref="Service.AutomationScenarioEditingService"/> so edits are undoable,
+/// lock-guarded, and persisted cleanly.
 /// </summary>
 public sealed class AutomationCounterSeedViewModel : ObservableObject, IViewModelWrapper<AutomationCounterSeed>
 {
-    /// <summary>Initializes a new wrapper around <paramref name="model"/>.</summary>
+    /// <summary>Initializes a new read-only wrapper around <paramref name="model"/>.</summary>
     public AutomationCounterSeedViewModel(AutomationCounterSeed model)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -27,27 +28,27 @@ public sealed class AutomationCounterSeedViewModel : ObservableObject, IViewMode
     /// <inheritdoc />
     public AutomationCounterSeed Model { get; }
 
-    /// <summary>Gets or sets the one-based feedback input port.</summary>
-    public uint InPort
-    {
-        get => Model.InPort;
-        set => SetProperty(Model.InPort, value, Model, static (m, v) => m.InPort = v);
-    }
+    /// <summary>Gets the one-based feedback input port.</summary>
+    public uint InPort => Model.InPort;
 
-    /// <summary>Gets or sets the isolated initial counter value.</summary>
-    public ulong Count
+    /// <summary>Gets the isolated initial counter value.</summary>
+    public ulong Count => Model.Count;
+
+    /// <summary>Notifies bindings after the underlying model snapshot changes.</summary>
+    public void Refresh()
     {
-        get => Model.Count;
-        set => SetProperty(Model.Count, value, Model, static (m, v) => m.Count = v);
+        OnPropertyChanged(nameof(InPort));
+        OnPropertyChanged(nameof(Count));
     }
 }
 
 /// <summary>
-/// Editable wrapper for a single <see cref="JourneyInitialState"/> entry.
+/// Read-only wrapper for a single <see cref="JourneyInitialState"/> entry.
+/// Mutations must go through <see cref="Service.AutomationScenarioEditingService"/>.
 /// </summary>
 public sealed class JourneyInitialStateViewModel : ObservableObject, IViewModelWrapper<JourneyInitialState>
 {
-    /// <summary>Initializes a new wrapper around <paramref name="model"/>.</summary>
+    /// <summary>Initializes a new read-only wrapper around <paramref name="model"/>.</summary>
     public JourneyInitialStateViewModel(JourneyInitialState model)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -57,41 +58,35 @@ public sealed class JourneyInitialStateViewModel : ObservableObject, IViewModelW
     /// <inheritdoc />
     public JourneyInitialState Model { get; }
 
-    /// <summary>Gets or sets the referenced journey identifier.</summary>
-    public Guid JourneyId
-    {
-        get => Model.JourneyId;
-        set => SetProperty(Model.JourneyId, value, Model, static (m, v) => m.JourneyId = v);
-    }
+    /// <summary>Gets the referenced journey identifier.</summary>
+    public Guid JourneyId => Model.JourneyId;
 
-    /// <summary>Gets or sets whether the journey starts active.</summary>
-    public bool IsActive
-    {
-        get => Model.IsActive;
-        set => SetProperty(Model.IsActive, value, Model, static (m, v) => m.IsActive = v);
-    }
+    /// <summary>Gets whether the journey starts active.</summary>
+    public bool IsActive => Model.IsActive;
 
-    /// <summary>Gets or sets the initial current stop identifier, or <c>null</c> for an empty journey.</summary>
-    public Guid? CurrentStopId
-    {
-        get => Model.CurrentStopId;
-        set => SetProperty(Model.CurrentStopId, value, Model, static (m, v) => m.CurrentStopId = v);
-    }
+    /// <summary>Gets the initial current stop identifier, or <c>null</c> for an empty journey.</summary>
+    public Guid? CurrentStopId => Model.CurrentStopId;
 
-    /// <summary>Gets or sets the initial zero-based stop index, or <c>null</c> for an empty journey.</summary>
-    public int? CurrentStopIndex
+    /// <summary>Gets the initial zero-based stop index, or <c>null</c> for an empty journey.</summary>
+    public int? CurrentStopIndex => Model.CurrentStopIndex;
+
+    /// <summary>Notifies bindings after the underlying model snapshot changes.</summary>
+    public void Refresh()
     {
-        get => Model.CurrentStopIndex;
-        set => SetProperty(Model.CurrentStopIndex, value, Model, static (m, v) => m.CurrentStopIndex = v);
+        OnPropertyChanged(nameof(JourneyId));
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(CurrentStopId));
+        OnPropertyChanged(nameof(CurrentStopIndex));
     }
 }
 
 /// <summary>
-/// Editable wrapper for a scheduled <see cref="FeedbackSyntheticInput"/> entry.
+/// Read-only wrapper for a scheduled <see cref="FeedbackSyntheticInput"/> entry.
+/// Mutations must go through <see cref="Service.AutomationScenarioEditingService"/>.
 /// </summary>
 public sealed class SyntheticInputViewModel : ObservableObject, IViewModelWrapper<FeedbackSyntheticInput>
 {
-    /// <summary>Initializes a new wrapper around <paramref name="model"/>.</summary>
+    /// <summary>Initializes a new read-only wrapper around <paramref name="model"/>.</summary>
     public SyntheticInputViewModel(FeedbackSyntheticInput model)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -104,79 +99,20 @@ public sealed class SyntheticInputViewModel : ObservableObject, IViewModelWrappe
     /// <summary>Gets the scenario-owned input identifier.</summary>
     public Guid Id => Model.Id;
 
-    /// <summary>Gets or sets the scheduled virtual time offset in 100-nanosecond ticks.</summary>
-    public long AtTicks
-    {
-        get => Model.AtTicks;
-        set
-        {
-            if (SetProperty(Model.AtTicks, value, Model, static (m, v) => m.AtTicks = v))
-            {
-                OnPropertyChanged(nameof(AtMilliseconds));
-                OnPropertyChanged(nameof(SummaryText));
-            }
-        }
-    }
+    /// <summary>Gets the scheduled virtual time offset in 100-nanosecond ticks.</summary>
+    public long AtTicks => Model.AtTicks;
 
-    /// <summary>Gets or sets the readable millisecond presentation backed by integer <see cref="AtTicks"/>.</summary>
-    public double AtMilliseconds
-    {
-        get => (double)Model.AtTicks / TimeSpan.TicksPerMillisecond;
-        set
-        {
-            if (!double.IsFinite(value))
-            {
-                return;
-            }
+    /// <summary>Gets the readable millisecond presentation backed by integer <see cref="AtTicks"/>.</summary>
+    public double AtMilliseconds => (double)Model.AtTicks / TimeSpan.TicksPerMillisecond;
 
-            var scaled = value * TimeSpan.TicksPerMillisecond;
-            if (scaled < long.MinValue || scaled > long.MaxValue)
-            {
-                return;
-            }
+    /// <summary>Gets the deterministic tie-breaker order for inputs at the same virtual tick.</summary>
+    public int Order => Model.Order;
 
-            AtTicks = (long)Math.Round(scaled, MidpointRounding.AwayFromZero);
-        }
-    }
+    /// <summary>Gets the one-based feedback input port.</summary>
+    public uint InPort => Model.InPort;
 
-    /// <summary>Gets or sets the deterministic tie-breaker order for inputs at the same virtual tick.</summary>
-    public int Order
-    {
-        get => Model.Order;
-        set
-        {
-            if (SetProperty(Model.Order, value, Model, static (m, v) => m.Order = v))
-            {
-                OnPropertyChanged(nameof(SummaryText));
-            }
-        }
-    }
-
-    /// <summary>Gets or sets the one-based feedback input port.</summary>
-    public uint InPort
-    {
-        get => Model.InPort;
-        set
-        {
-            if (SetProperty(Model.InPort, value, Model, static (m, v) => m.InPort = v))
-            {
-                OnPropertyChanged(nameof(SummaryText));
-            }
-        }
-    }
-
-    /// <summary>Gets or sets whether the synthetic feedback transitions to active (<c>true</c>) or inactive (<c>false</c>).</summary>
-    public bool IsActive
-    {
-        get => Model.IsActive;
-        set
-        {
-            if (SetProperty(Model.IsActive, value, Model, static (m, v) => m.IsActive = v))
-            {
-                OnPropertyChanged(nameof(SummaryText));
-            }
-        }
-    }
+    /// <summary>Gets whether the synthetic feedback transitions to active (<c>true</c>) or inactive (<c>false</c>).</summary>
+    public bool IsActive => Model.IsActive;
 
     /// <summary>Gets a concise readable summary for operator lists.</summary>
     public string SummaryText => string.Format(
@@ -186,14 +122,26 @@ public sealed class SyntheticInputViewModel : ObservableObject, IViewModelWrappe
         Order,
         InPort,
         IsActive ? "Active" : "Inactive");
+
+    /// <summary>Notifies bindings after the underlying model snapshot changes.</summary>
+    public void Refresh()
+    {
+        OnPropertyChanged(nameof(AtTicks));
+        OnPropertyChanged(nameof(AtMilliseconds));
+        OnPropertyChanged(nameof(Order));
+        OnPropertyChanged(nameof(InPort));
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(SummaryText));
+    }
 }
 
 /// <summary>
-/// Presentation and label wrapper for a typed <see cref="AutomationExpectation"/> definition.
+/// Read-only presentation wrapper for a typed <see cref="AutomationExpectation"/> definition.
+/// Mutations must go through <see cref="Service.AutomationScenarioEditingService"/>.
 /// </summary>
 public sealed class AutomationExpectationViewModel : ObservableObject, IViewModelWrapper<AutomationExpectation>
 {
-    /// <summary>Initializes a new wrapper around <paramref name="model"/>.</summary>
+    /// <summary>Initializes a new read-only wrapper around <paramref name="model"/>.</summary>
     public AutomationExpectationViewModel(AutomationExpectation model)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -206,18 +154,8 @@ public sealed class AutomationExpectationViewModel : ObservableObject, IViewMode
     /// <summary>Gets the scenario-owned expectation identifier.</summary>
     public Guid Id => Model.Id;
 
-    /// <summary>Gets or sets the optional operator label.</summary>
-    public string? Label
-    {
-        get => Model.Label;
-        set
-        {
-            if (SetProperty(Model.Label, value, Model, static (m, v) => m.Label = v))
-            {
-                OnPropertyChanged(nameof(SummaryText));
-            }
-        }
-    }
+    /// <summary>Gets the optional operator label.</summary>
+    public string? Label => Model.Label;
 
     /// <summary>Gets the typed expectation category name.</summary>
     public string KindName => Model switch
@@ -241,6 +179,14 @@ public sealed class AutomationExpectationViewModel : ObservableObject, IViewMode
         _ => $"{LabelPrefix}{KindName}"
     };
 
+    /// <summary>Notifies bindings after the underlying model snapshot changes.</summary>
+    public void Refresh()
+    {
+        OnPropertyChanged(nameof(Label));
+        OnPropertyChanged(nameof(KindName));
+        OnPropertyChanged(nameof(SummaryText));
+    }
+
     private string LabelPrefix => string.IsNullOrWhiteSpace(Model.Label) ? string.Empty : $"{Model.Label}: ";
 
     private static string FormatCount(OccurrenceConstraint count) =>
@@ -255,7 +201,13 @@ public sealed class AutomationExpectationViewModel : ObservableObject, IViewMode
 /// </summary>
 public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWrapper<AutomationScenario>
 {
-    private bool _isSyncing;
+    private readonly ObservableCollection<Guid> _selectedJourneyIds = [];
+    private readonly ObservableCollection<Guid> _selectedWorkflowIds = [];
+    private readonly ObservableCollection<AutomationCounterSeedViewModel> _counterSeeds = [];
+    private readonly ObservableCollection<JourneyInitialStateViewModel> _journeyStates = [];
+    private readonly ObservableCollection<SyntheticInputViewModel> _inputs = [];
+    private readonly ObservableCollection<AutomationExpectationViewModel> _expectations = [];
+
     private string _lastName;
     private double _lastPlaybackSpeed;
     private AutomationInitialState _lastInitialState;
@@ -269,12 +221,12 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
         _lastPlaybackSpeed = model.PlaybackSpeed;
         _lastInitialState = model.InitialState;
 
-        SelectedJourneyIds.CollectionChanged += OnSelectedJourneysChanged;
-        SelectedWorkflowIds.CollectionChanged += OnSelectedWorkflowsChanged;
-        CounterSeeds.CollectionChanged += OnCounterSeedsChanged;
-        JourneyStates.CollectionChanged += OnJourneyStatesChanged;
-        Inputs.CollectionChanged += OnInputsChanged;
-        Expectations.CollectionChanged += OnExpectationsChanged;
+        SelectedJourneyIds = new ReadOnlyObservableCollection<Guid>(_selectedJourneyIds);
+        SelectedWorkflowIds = new ReadOnlyObservableCollection<Guid>(_selectedWorkflowIds);
+        CounterSeeds = new ReadOnlyObservableCollection<AutomationCounterSeedViewModel>(_counterSeeds);
+        JourneyStates = new ReadOnlyObservableCollection<JourneyInitialStateViewModel>(_journeyStates);
+        Inputs = new ReadOnlyObservableCollection<SyntheticInputViewModel>(_inputs);
+        Expectations = new ReadOnlyObservableCollection<AutomationExpectationViewModel>(_expectations);
 
         Refresh();
     }
@@ -285,15 +237,45 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
     /// <summary>Gets the stable scenario identifier.</summary>
     public Guid Id => Model.Id;
 
-    /// <summary>Gets or sets the scenario name (unique within its containing project).</summary>
+    internal Func<bool>? EditLockPredicate { get; set; }
+
+    internal Func<string, bool>? NameRejectionPredicate { get; set; }
+
+    internal Action<string, string>? EditBlockedCallback { get; set; }
+
+    internal Func<IDisposable>? SuppressTrackingScopeFactory { get; set; }
+
+    /// <summary>Gets or sets the scenario name (trimmed, non-empty, unique within its containing project).</summary>
     public string Name
     {
         get => Model.Name;
         set
         {
-            if (SetProperty(Model.Name, value, Model, static (m, v) => m.Name = v))
+            if (EditLockPredicate?.Invoke() == true)
             {
-                _lastName = value;
+                EditBlockedCallback?.Invoke("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+                SnapBackBinding(nameof(Name));
+                return;
+            }
+
+            var trimmed = value?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(trimmed))
+            {
+                EditBlockedCallback?.Invoke("scenario.invalid_name", "Scenario name must not be empty.");
+                SnapBackBinding(nameof(Name));
+                return;
+            }
+
+            if (NameRejectionPredicate?.Invoke(trimmed) == true)
+            {
+                EditBlockedCallback?.Invoke("scenario.duplicate_name", $"Scenario name '{trimmed}' already exists in this project.");
+                SnapBackBinding(nameof(Name));
+                return;
+            }
+
+            if (SetProperty(Model.Name, trimmed, Model, static (m, v) => m.Name = v))
+            {
+                _lastName = trimmed;
             }
         }
     }
@@ -304,6 +286,13 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
         get => Model.PlaybackSpeed;
         set
         {
+            if (EditLockPredicate?.Invoke() == true)
+            {
+                EditBlockedCallback?.Invoke("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+                SnapBackBinding(nameof(PlaybackSpeed));
+                return;
+            }
+
             if (SetProperty(Model.PlaybackSpeed, value, Model, static (m, v) => m.PlaybackSpeed = v))
             {
                 _lastPlaybackSpeed = value;
@@ -318,6 +307,13 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
         set
         {
             ArgumentNullException.ThrowIfNull(value);
+            if (EditLockPredicate?.Invoke() == true)
+            {
+                EditBlockedCallback?.Invoke("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+                SnapBackBinding(nameof(InitialState));
+                return;
+            }
+
             if (SetProperty(Model.InitialState, value, Model, static (m, v) => m.InitialState = v))
             {
                 _lastInitialState = value;
@@ -326,184 +322,96 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
         }
     }
 
-    /// <summary>Gets the selected target journey identifiers.</summary>
-    public ObservableCollection<Guid> SelectedJourneyIds { get; } = [];
+    /// <summary>Gets the read-only projection of selected target journey identifiers.</summary>
+    public ReadOnlyObservableCollection<Guid> SelectedJourneyIds { get; }
 
-    /// <summary>Gets the selected target workflow identifiers.</summary>
-    public ObservableCollection<Guid> SelectedWorkflowIds { get; } = [];
+    /// <summary>Gets the read-only projection of selected target workflow identifiers.</summary>
+    public ReadOnlyObservableCollection<Guid> SelectedWorkflowIds { get; }
 
-    /// <summary>Gets the explicit counter seed wrappers.</summary>
-    public ObservableCollection<AutomationCounterSeedViewModel> CounterSeeds { get; } = [];
+    /// <summary>Gets the read-only projection of explicit counter seed wrappers.</summary>
+    public ReadOnlyObservableCollection<AutomationCounterSeedViewModel> CounterSeeds { get; }
 
-    /// <summary>Gets the explicit journey initial-state wrappers.</summary>
-    public ObservableCollection<JourneyInitialStateViewModel> JourneyStates { get; } = [];
+    /// <summary>Gets the read-only projection of explicit journey initial-state wrappers.</summary>
+    public ReadOnlyObservableCollection<JourneyInitialStateViewModel> JourneyStates { get; }
 
-    /// <summary>Gets the synthetic input wrappers.</summary>
-    public ObservableCollection<SyntheticInputViewModel> Inputs { get; } = [];
+    /// <summary>Gets the read-only projection of synthetic input wrappers.</summary>
+    public ReadOnlyObservableCollection<SyntheticInputViewModel> Inputs { get; }
 
-    /// <summary>Gets the typed expectation wrappers.</summary>
-    public ObservableCollection<AutomationExpectationViewModel> Expectations { get; } = [];
+    /// <summary>Gets the read-only projection of typed expectation wrappers.</summary>
+    public ReadOnlyObservableCollection<AutomationExpectationViewModel> Expectations { get; }
 
     /// <summary>
-    /// Refreshes all scalar properties and child collections from <see cref="Model"/>.
+    /// Refreshes all scalar properties and read-only child projections from <see cref="Model"/>.
     /// </summary>
     public void Refresh()
     {
-        _isSyncing = true;
-        try
+        if (!string.Equals(_lastName, Model.Name, StringComparison.Ordinal))
         {
-            if (!string.Equals(_lastName, Model.Name, StringComparison.Ordinal))
-            {
-                _lastName = Model.Name;
-                OnPropertyChanged(nameof(Name));
-            }
-
-            if (!_lastPlaybackSpeed.Equals(Model.PlaybackSpeed))
-            {
-                _lastPlaybackSpeed = Model.PlaybackSpeed;
-                OnPropertyChanged(nameof(PlaybackSpeed));
-            }
-
-            if (!ReferenceEquals(_lastInitialState, Model.InitialState))
-            {
-                _lastInitialState = Model.InitialState;
-                OnPropertyChanged(nameof(InitialState));
-            }
-
-            SyncScalarCollection(SelectedJourneyIds, Model.SelectedJourneyIds);
-            SyncScalarCollection(SelectedWorkflowIds, Model.SelectedWorkflowIds);
-            SyncInitialStateCollectionsCore();
-            SyncWrapperCollection(
-                Inputs,
-                Model.Inputs.OfType<FeedbackSyntheticInput>(),
-                static vm => vm.Model,
-                static m => new SyntheticInputViewModel(m));
-            SyncWrapperCollection(
-                Expectations,
-                Model.Expectations,
-                static vm => vm.Model,
-                static m => new AutomationExpectationViewModel(m));
+            _lastName = Model.Name;
+            OnPropertyChanged(nameof(Name));
         }
-        finally
+
+        if (!_lastPlaybackSpeed.Equals(Model.PlaybackSpeed))
         {
-            _isSyncing = false;
+            _lastPlaybackSpeed = Model.PlaybackSpeed;
+            OnPropertyChanged(nameof(PlaybackSpeed));
+        }
+
+        if (!ReferenceEquals(_lastInitialState, Model.InitialState))
+        {
+            _lastInitialState = Model.InitialState;
+            OnPropertyChanged(nameof(InitialState));
+        }
+
+        SyncScalarCollection(_selectedJourneyIds, Model.SelectedJourneyIds);
+        SyncScalarCollection(_selectedWorkflowIds, Model.SelectedWorkflowIds);
+        SyncInitialStateCollections();
+        SyncWrapperCollection(
+            _inputs,
+            Model.Inputs.OfType<FeedbackSyntheticInput>(),
+            static vm => vm.Model,
+            static m => new SyntheticInputViewModel(m),
+            static vm => vm.Refresh());
+        SyncWrapperCollection(
+            _expectations,
+            Model.Expectations,
+            static vm => vm.Model,
+            static m => new AutomationExpectationViewModel(m),
+            static vm => vm.Refresh());
+    }
+
+    private void SnapBackBinding(string propertyName)
+    {
+        using (SuppressTrackingScopeFactory?.Invoke())
+        {
+            OnPropertyChanged(propertyName);
         }
     }
 
     private void SyncInitialStateCollections()
     {
-        _isSyncing = true;
-        try
-        {
-            SyncInitialStateCollectionsCore();
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-    }
-
-    private void SyncInitialStateCollectionsCore()
-    {
         var state = Model.InitialState ?? new AutomationInitialState();
         SyncWrapperCollection(
-            CounterSeeds,
+            _counterSeeds,
             state.CounterSeeds,
             static vm => vm.Model,
-            static m => new AutomationCounterSeedViewModel(m));
+            static m => new AutomationCounterSeedViewModel(m),
+            static vm => vm.Refresh());
         SyncWrapperCollection(
-            JourneyStates,
+            _journeyStates,
             state.JourneyStates,
             static vm => vm.Model,
-            static m => new JourneyInitialStateViewModel(m));
+            static m => new JourneyInitialStateViewModel(m),
+            static vm => vm.Refresh());
     }
 
-    private void OnSelectedJourneysChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private static void SyncScalarCollection(ObservableCollection<Guid> target, Collection<Guid> source)
     {
-        if (_isSyncing)
+        if (target.Count == source.Count && target.SequenceEqual(source))
         {
             return;
         }
 
-        Model.SelectedJourneyIds.Clear();
-        foreach (var id in SelectedJourneyIds)
-        {
-            Model.SelectedJourneyIds.Add(id);
-        }
-    }
-
-    private void OnSelectedWorkflowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncing)
-        {
-            return;
-        }
-
-        Model.SelectedWorkflowIds.Clear();
-        foreach (var id in SelectedWorkflowIds)
-        {
-            Model.SelectedWorkflowIds.Add(id);
-        }
-    }
-
-    private void OnCounterSeedsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncing)
-        {
-            return;
-        }
-
-        Model.InitialState.CounterSeeds.Clear();
-        foreach (var seed in CounterSeeds)
-        {
-            Model.InitialState.CounterSeeds.Add(seed.Model);
-        }
-    }
-
-    private void OnJourneyStatesChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncing)
-        {
-            return;
-        }
-
-        Model.InitialState.JourneyStates.Clear();
-        foreach (var state in JourneyStates)
-        {
-            Model.InitialState.JourneyStates.Add(state.Model);
-        }
-    }
-
-    private void OnInputsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncing)
-        {
-            return;
-        }
-
-        Model.Inputs.Clear();
-        foreach (var input in Inputs)
-        {
-            Model.Inputs.Add(input.Model);
-        }
-    }
-
-    private void OnExpectationsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncing)
-        {
-            return;
-        }
-
-        Model.Expectations.Clear();
-        foreach (var expectation in Expectations)
-        {
-            Model.Expectations.Add(expectation.Model);
-        }
-    }
-
-    private static void SyncScalarCollection<T>(ObservableCollection<T> target, IEnumerable<T> source)
-    {
         target.Clear();
         foreach (var item in source)
         {
@@ -515,16 +423,26 @@ public sealed class AutomationScenarioViewModel : ObservableObject, IViewModelWr
         ObservableCollection<TViewModel> target,
         IEnumerable<TModel> source,
         Func<TViewModel, TModel> modelSelector,
-        Func<TModel, TViewModel> factory)
+        Func<TModel, TViewModel> factory,
+        Action<TViewModel> refreshItem)
         where TViewModel : class
         where TModel : class
     {
+        var sourceList = source.ToList();
         var existing = target.ToList();
         target.Clear();
-        foreach (var model in source)
+        foreach (var model in sourceList)
         {
             var reused = existing.FirstOrDefault(vm => ReferenceEquals(modelSelector(vm), model));
-            target.Add(reused ?? factory(model));
+            if (reused is not null)
+            {
+                refreshItem(reused);
+                target.Add(reused);
+            }
+            else
+            {
+                target.Add(factory(model));
+            }
         }
     }
 }

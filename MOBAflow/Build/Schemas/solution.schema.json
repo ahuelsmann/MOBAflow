@@ -571,12 +571,22 @@
         "functionIndex": { "type": ["integer", "null"], "minimum": 0 },
         "speed": { "type": ["integer", "null"] },
         "direction": { "type": ["string", "null"] },
-        "signalAspect": { "$ref": "#/definitions/signalAspect" },
+        "signalAspect": {
+          "oneOf": [
+            { "$ref": "#/definitions/signalAspect" },
+            { "type": "null" }
+          ]
+        },
         "textContains": { "type": ["string", "null"] },
         "pathContains": { "type": ["string", "null"] },
         "displayDeviceId": { "type": ["string", "null"], "format": "uuid" },
         "targetStationId": { "type": ["string", "null"], "format": "uuid" },
-        "timeWindow": { "$ref": "#/definitions/automationTimeWindow" },
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
         "count": { "$ref": "#/definitions/occurrenceConstraint" }
       }
     },
@@ -591,7 +601,12 @@
         "workflowId": { "type": ["string", "null"], "format": "uuid" },
         "journeyId": { "type": ["string", "null"], "format": "uuid" },
         "inPort": { "type": ["integer", "null"], "minimum": 1 },
-        "timeWindow": { "$ref": "#/definitions/automationTimeWindow" },
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
         "count": { "$ref": "#/definitions/occurrenceConstraint" }
       }
     },
@@ -611,8 +626,18 @@
         "expectedIsActive": { "type": ["boolean", "null"] },
         "expectedCurrentStopId": { "type": ["string", "null"], "format": "uuid" },
         "expectedCurrentStopIndex": { "type": ["integer", "null"], "minimum": 0 },
-        "timeWindow": { "$ref": "#/definitions/automationTimeWindow" },
-        "count": { "$ref": "#/definitions/occurrenceConstraint" }
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
+        "count": {
+          "oneOf": [
+            { "$ref": "#/definitions/occurrenceConstraint" },
+            { "type": "null" }
+          ]
+        }
       }
     },
     "absenceExpectation": {
@@ -630,8 +655,18 @@
             { "$ref": "#/definitions/stateExpectation" }
           ]
         },
-        "timeWindow": { "$ref": "#/definitions/automationTimeWindow" },
-        "forbiddenCount": { "$ref": "#/definitions/occurrenceConstraint" }
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
+        "forbiddenCount": {
+          "oneOf": [
+            { "$ref": "#/definitions/occurrenceConstraint" },
+            { "type": "null" }
+          ]
+        }
       }
     },
     "orderedGroupExpectation": {

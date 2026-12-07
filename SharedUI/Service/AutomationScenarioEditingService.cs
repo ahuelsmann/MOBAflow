@@ -16,7 +16,7 @@ using ViewModel;
 
 /// <summary>
 /// Provides scenario creation, deep duplication (renewing owned IDs and remapping internal references),
-/// explicit initial-state reconciliation, and undoable solution-history CRUD operations.
+/// explicit initial-state reconciliation, and undoable solution-history CRUD and nested definition mutations.
 /// </summary>
 public sealed class AutomationScenarioEditingService
 {
@@ -43,12 +43,7 @@ public sealed class AutomationScenarioEditingService
         ArgumentNullException.ThrowIfNull(siblingScenarios);
 
         var trimmedBase = string.IsNullOrWhiteSpace(baseName) ? "New Scenario" : baseName.Trim();
-        var usedNames = new HashSet<string>(
-            siblingScenarios
-                .Where(s => s is not null && (!excludedScenarioId.HasValue || s.Id != excludedScenarioId.Value))
-                .Select(s => s.Name?.Trim() ?? string.Empty)
-                .Where(n => !string.IsNullOrWhiteSpace(n)),
-            StringComparer.OrdinalIgnoreCase);
+        var usedNames = BuildUsedNameSet(siblingScenarios, excludedScenarioId);
 
         if (!usedNames.Contains(trimmedBase))
         {
@@ -64,6 +59,22 @@ public sealed class AutomationScenarioEditingService
                 return candidate;
             }
         }
+    }
+
+    /// <summary>
+    /// Returns whether <paramref name="candidateName"/> conflicts with another scenario in <paramref name="project"/>
+    /// (case-insensitive ordinal comparison after trimming) or is blank.
+    /// </summary>
+    public static bool IsNameInvalidOrDuplicate(Project project, string? candidateName, Guid excludedScenarioId)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var trimmed = candidateName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return true;
+        }
+
+        return BuildUsedNameSet(project.AutomationScenarios, excludedScenarioId).Contains(trimmed);
     }
 
     /// <summary>
@@ -307,8 +318,253 @@ public sealed class AutomationScenarioEditingService
             onSaveFailed: onSaveFailed);
     }
 
+    /// <summary>Updates whether <paramref name="journeyId"/> is selected in the scenario as one undoable step.</summary>
+    public static bool SetJourneySelected(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        Guid journeyId,
+        bool isSelected,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            isSelected ? "Select scenario journey" : "Deselect scenario journey",
+            model => SetGuidSelection(model.SelectedJourneyIds, journeyId, isSelected),
+            onSaveFailed: onSaveFailed);
+
+    /// <summary>Updates whether <paramref name="workflowId"/> is selected in the scenario as one undoable step.</summary>
+    public static bool SetWorkflowSelected(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        Guid workflowId,
+        bool isSelected,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            isSelected ? "Select scenario workflow" : "Deselect scenario workflow",
+            model => SetGuidSelection(model.SelectedWorkflowIds, workflowId, isSelected),
+            onSaveFailed: onSaveFailed);
+
+    /// <summary>Adds or updates a counter seed for <paramref name="inPort"/> as one undoable step.</summary>
+    public static bool SetCounterSeed(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        uint inPort,
+        ulong count,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            $"Set counter seed InPort {inPort}",
+            model =>
+            {
+                var existing = model.InitialState.CounterSeeds.FirstOrDefault(s => s.InPort == inPort);
+                if (existing is not null)
+                {
+                    existing.Count = count;
+                }
+                else
+                {
+                    model.InitialState.CounterSeeds.Add(new AutomationCounterSeed { InPort = inPort, Count = count });
+                }
+            },
+            onSaveFailed: onSaveFailed);
+
+    /// <summary>Removes the counter seed for <paramref name="inPort"/> as one undoable step.</summary>
+    public static bool RemoveCounterSeed(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        uint inPort,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            $"Remove counter seed InPort {inPort}",
+            model =>
+            {
+                for (var i = model.InitialState.CounterSeeds.Count - 1; i >= 0; i--)
+                {
+                    if (model.InitialState.CounterSeeds[i].InPort == inPort)
+                    {
+                        model.InitialState.CounterSeeds.RemoveAt(i);
+                    }
+                }
+            },
+            onSaveFailed: onSaveFailed);
+
+    /// <summary>Adds or updates the initial activation and stop state of <paramref name="journeyId"/> as one undoable step.</summary>
+    public static bool SetJourneyInitialState(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        Guid journeyId,
+        bool isActive,
+        Guid? currentStopId,
+        int? currentStopIndex,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            "Update journey initial state",
+            model =>
+            {
+                var existing = model.InitialState.JourneyStates.FirstOrDefault(s => s.JourneyId == journeyId);
+                if (existing is not null)
+                {
+                    existing.IsActive = isActive;
+                    existing.CurrentStopId = currentStopId;
+                    existing.CurrentStopIndex = currentStopIndex;
+                }
+                else
+                {
+                    model.InitialState.JourneyStates.Add(new JourneyInitialState
+                    {
+                        JourneyId = journeyId,
+                        IsActive = isActive,
+                        CurrentStopId = currentStopId,
+                        CurrentStopIndex = currentStopIndex
+                    });
+                }
+            },
+            onSaveFailed: onSaveFailed);
+
+    /// <summary>Adds or updates a <see cref="FeedbackSyntheticInput"/> as one undoable step.</summary>
+    public static bool AddOrUpdateFeedbackInput(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        FeedbackSyntheticInput input,
+        Action<Exception>? onSaveFailed = null)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            "Update synthetic input",
+            model =>
+            {
+                var index = -1;
+                for (var i = 0; i < model.Inputs.Count; i++)
+                {
+                    if (model.Inputs[i].Id == input.Id)
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+
+                if (index >= 0)
+                {
+                    model.Inputs[index] = input;
+                }
+                else
+                {
+                    model.Inputs.Add(input);
+                }
+            },
+            onSaveFailed: onSaveFailed);
+    }
+
+    /// <summary>Removes the synthetic input identified by <paramref name="inputId"/> as one undoable step.</summary>
+    public static bool RemoveInput(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        Guid inputId,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            "Remove synthetic input",
+            model =>
+            {
+                for (var i = model.Inputs.Count - 1; i >= 0; i--)
+                {
+                    if (model.Inputs[i].Id == inputId)
+                    {
+                        model.Inputs.RemoveAt(i);
+                    }
+                }
+            },
+            onSaveFailed: onSaveFailed);
+
+    /// <summary>Adds or updates an <see cref="AutomationExpectation"/> as one undoable step.</summary>
+    public static bool AddOrUpdateExpectation(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        AutomationExpectation expectation,
+        Action<Exception>? onSaveFailed = null)
+    {
+        ArgumentNullException.ThrowIfNull(expectation);
+        return ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            "Update scenario expectation",
+            model =>
+            {
+                var index = -1;
+                for (var i = 0; i < model.Expectations.Count; i++)
+                {
+                    if (model.Expectations[i].Id == expectation.Id)
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+
+                if (index >= 0)
+                {
+                    model.Expectations[index] = expectation;
+                }
+                else
+                {
+                    model.Expectations.Add(expectation);
+                }
+            },
+            onSaveFailed: onSaveFailed);
+    }
+
+    /// <summary>Removes the expectation identified by <paramref name="expectationId"/> as one undoable step.</summary>
+    public static bool RemoveExpectation(
+        ISolutionSession session,
+        Project project,
+        AutomationScenarioViewModel scenarioViewModel,
+        Guid expectationId,
+        Action<Exception>? onSaveFailed = null) =>
+        ApplyScenarioMutation(
+            session,
+            project,
+            scenarioViewModel,
+            "Remove scenario expectation",
+            model =>
+            {
+                for (var i = model.Expectations.Count - 1; i >= 0; i--)
+                {
+                    if (model.Expectations[i].Id == expectationId)
+                    {
+                        model.Expectations.RemoveAt(i);
+                    }
+                }
+            },
+            onSaveFailed: onSaveFailed);
+
     /// <summary>
-    /// Applies a structured mutation to <paramref name="scenarioViewModel"/> as one undoable history step and saves once.
+    /// Applies a structured mutation to <paramref name="scenarioViewModel"/> as exactly one undoable history step
+    /// and triggers exactly one save, suppressing duplicate session property-tracking events during wrapper refresh.
     /// </summary>
     public static bool ApplyScenarioMutation(
         ISolutionSession session,
@@ -335,7 +591,12 @@ public sealed class AutomationScenarioEditingService
             return false;
         }
 
-        scenarioViewModel.Refresh();
+        // Suppress property-driven tracking while syncing the wrapper so Refresh updates bindings and
+        // tracked snapshots without recording a duplicate history step or triggering a second save.
+        using (session.SuppressAutoSave())
+        {
+            scenarioViewModel.Refresh();
+        }
 
         if (!session.History.IsApplyingHistory)
         {
@@ -364,6 +625,29 @@ public sealed class AutomationScenarioEditingService
 
         return true;
     }
+
+    private static void SetGuidSelection(System.Collections.ObjectModel.Collection<Guid> ids, Guid id, bool isSelected)
+    {
+        if (isSelected)
+        {
+            if (!ids.Contains(id))
+            {
+                ids.Add(id);
+            }
+        }
+        else
+        {
+            ids.Remove(id);
+        }
+    }
+
+    private static HashSet<string> BuildUsedNameSet(IEnumerable<AutomationScenario> scenarios, Guid? excludedScenarioId) =>
+        new(
+            scenarios
+                .Where(s => s is not null && (!excludedScenarioId.HasValue || s.Id != excludedScenarioId.Value))
+                .Select(s => s.Name?.Trim() ?? string.Empty)
+                .Where(n => !string.IsNullOrWhiteSpace(n)),
+            StringComparer.OrdinalIgnoreCase);
 
     private static JourneyInitialState CreateDefaultJourneyState(Journey journey) =>
         journey.Stations.Count > 0

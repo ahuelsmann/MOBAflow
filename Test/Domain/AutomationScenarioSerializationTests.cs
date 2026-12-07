@@ -11,6 +11,7 @@ internal static class AutomationScenarioSerializationTests
 {
     private static readonly string?[] ExpectedExpectationDiscriminators =
         ["effect", "invocation", "state", "absence", "orderedGroup"];
+
     [Test]
     public static void Project_MissingOrEmptyAutomationScenarios_DeserializesToEmptyCollection()
     {
@@ -30,7 +31,7 @@ internal static class AutomationScenarioSerializationTests
     }
 
     [Test]
-    public static async Task Solution_RoundTripInTemporaryDirectory_PreservesVersion4DefinitionsWithoutRunState()
+    public static async Task Solution_RoundTripInTemporaryDirectory_PreservesVersion4DefinitionsWithoutRunState_AndValidatesAgainstSchema()
     {
         var stop1 = new Station { Name = "Stop 1" };
         var stop2 = new Station { Name = "Stop 2" };
@@ -40,7 +41,8 @@ internal static class AutomationScenarioSerializationTests
         workflow.Actions.Add(action);
         var loco = new Locomotive { Name = "BR 101", DigitalAddress = 7 };
 
-        var effectId = Guid.NewGuid();
+        var commandEffectId = Guid.NewGuid();
+        var signalEffectId = Guid.NewGuid();
         var invocationId = Guid.NewGuid();
         var stateId = Guid.NewGuid();
         var absenceId = Guid.NewGuid();
@@ -84,9 +86,10 @@ internal static class AutomationScenarioSerializationTests
             },
             Expectations =
             {
+                // Effect WITHOUT signalAspect (nullable/omitted enum).
                 new EffectExpectation
                 {
-                    Id = effectId,
+                    Id = commandEffectId,
                     Label = "Command fires",
                     Kind = AutomationEffectKind.Command,
                     WorkflowId = workflow.Id,
@@ -96,13 +99,22 @@ internal static class AutomationScenarioSerializationTests
                     InPort = 3,
                     Address = 7,
                     DisplayDeviceId = displayDeviceId,
-                    SignalAspect = SignalAspect.Ks1,
+                    TargetStationId = stop2.Id,
+                    SignalAspect = null,
                     TimeWindow = new AutomationTimeWindow
                     {
                         FromTicks = 0,
                         ToTicks = TimeSpan.FromSeconds(5).Ticks
                     },
                     Count = OccurrenceConstraint.Range(1, 2)
+                },
+                // Effect WITH signalAspect.
+                new EffectExpectation
+                {
+                    Id = signalEffectId,
+                    Label = "Signal aspect set",
+                    Kind = AutomationEffectKind.SignalAspect,
+                    SignalAspect = SignalAspect.Ks1
                 },
                 new InvocationExpectation
                 {
@@ -137,7 +149,7 @@ internal static class AutomationScenarioSerializationTests
                 {
                     Id = orderedGroupId,
                     Label = "Invoke then command",
-                    SlotExpectationIds = { invocationId, effectId }
+                    SlotExpectationIds = { invocationId, commandEffectId }
                 }
             }
         };
@@ -168,7 +180,11 @@ internal static class AutomationScenarioSerializationTests
             var reloaded = new Solution();
             await reloaded.LoadAsync(filePath).ConfigureAwait(false);
 
+            var schemaPath = Path.Combine(FindRepositoryRoot(), "MOBAflow", "Build", "Schemas", "solution.schema.json");
+            using var schemaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(schemaPath).ConfigureAwait(false));
             using var document = JsonDocument.Parse(json);
+
+            var schemaErrors = ValidateAgainstSchema(document.RootElement, schemaDoc.RootElement, schemaDoc.RootElement);
             var scenarioJson = document.RootElement
                 .GetProperty("projects")[0]
                 .GetProperty("automationScenarios")[0];
@@ -178,6 +194,7 @@ internal static class AutomationScenarioSerializationTests
 
             using (Assert.EnterMultipleScope())
             {
+                Assert.That(schemaErrors, Is.Empty, "Serialized solution must validate cleanly against solution.schema.json.");
                 Assert.That(reloaded.SchemaVersion, Is.EqualTo(Solution.CurrentSchemaVersion));
                 Assert.That(Solution.CurrentSchemaVersion, Is.EqualTo(4));
 
@@ -200,13 +217,14 @@ internal static class AutomationScenarioSerializationTests
                 Assert.That(restoredScenario.InitialState.JourneyStates.Single().CurrentStopIndex, Is.EqualTo(1));
                 Assert.That(restoredScenario.Inputs.Single().Id, Is.EqualTo(inputId));
                 Assert.That(restoredScenario.Inputs.Single().AtTicks, Is.EqualTo(TimeSpan.FromMilliseconds(500).Ticks));
-                Assert.That(restoredScenario.Expectations, Has.Count.EqualTo(5));
-                Assert.That(((EffectExpectation)restoredScenario.Expectations[0]).SignalAspect, Is.EqualTo(SignalAspect.Ks1));
+                Assert.That(restoredScenario.Expectations, Has.Count.EqualTo(6));
+                Assert.That(((EffectExpectation)restoredScenario.Expectations[0]).SignalAspect, Is.Null);
                 Assert.That(((EffectExpectation)restoredScenario.Expectations[0]).DisplayDeviceId, Is.EqualTo(displayDeviceId));
-                Assert.That(((InvocationExpectation)restoredScenario.Expectations[1]).Id, Is.EqualTo(invocationId));
-                Assert.That(((StateExpectation)restoredScenario.Expectations[2]).ExpectedCount, Is.EqualTo(12UL));
-                Assert.That(((AbsenceExpectation)restoredScenario.Expectations[3]).Target!.Id, Is.EqualTo(absenceTargetId));
-                Assert.That(((OrderedGroupExpectation)restoredScenario.Expectations[4]).SlotExpectationIds, Is.EqualTo(new[] { invocationId, effectId }));
+                Assert.That(((EffectExpectation)restoredScenario.Expectations[1]).SignalAspect, Is.EqualTo(SignalAspect.Ks1));
+                Assert.That(((InvocationExpectation)restoredScenario.Expectations[2]).Id, Is.EqualTo(invocationId));
+                Assert.That(((StateExpectation)restoredScenario.Expectations[3]).ExpectedCount, Is.EqualTo(12UL));
+                Assert.That(((AbsenceExpectation)restoredScenario.Expectations[4]).Target!.Id, Is.EqualTo(absenceTargetId));
+                Assert.That(((OrderedGroupExpectation)restoredScenario.Expectations[5]).SlotExpectationIds, Is.EqualTo(new[] { invocationId, commandEffectId }));
                 Assert.That(restoredScenario.FindDefinitionIssues(restoredProject), Is.Empty);
             }
         }
@@ -217,7 +235,7 @@ internal static class AutomationScenarioSerializationTests
     }
 
     [Test]
-    public static void SolutionSchema_RetainsVersion4_AndDeclaresExplicitScenarioDefinitionVariantsWithoutRunFields()
+    public static void SolutionSchema_RetainsVersion4_DeclaresVariants_AndRejectsRunFieldsAndUnknownDiscriminators()
     {
         var schemaPath = Path.Combine(FindRepositoryRoot(), "MOBAflow", "Build", "Schemas", "solution.schema.json");
         using var document = JsonDocument.Parse(File.ReadAllText(schemaPath));
@@ -242,19 +260,252 @@ internal static class AutomationScenarioSerializationTests
             definitions.GetProperty("orderedGroupExpectation").GetProperty("properties").GetProperty("$type").GetProperty("const").GetString(),
         };
 
+        var scenarioWithRunFieldJson = $$"""
+            {
+              "id": "{{Guid.NewGuid()}}",
+              "name": "Invalid With Run Field",
+              "initialState": { "counterSeeds": [], "journeyStates": [] },
+              "runId": "{{Guid.NewGuid()}}"
+            }
+            """;
+        var scenarioWithBadInputJson = $$"""
+            {
+              "id": "{{Guid.NewGuid()}}",
+              "name": "Invalid Input Discriminator",
+              "initialState": { "counterSeeds": [], "journeyStates": [] },
+              "inputs": [ { "$type": "unknown", "id": "{{Guid.NewGuid()}}", "atTicks": 0, "order": 0 } ]
+            }
+            """;
+
+        using var badRunDoc = JsonDocument.Parse(scenarioWithRunFieldJson);
+        using var badInputDoc = JsonDocument.Parse(scenarioWithBadInputJson);
+        var scenarioDef = definitions.GetProperty("automationScenario");
+
+        var badRunErrors = ValidateAgainstSchema(badRunDoc.RootElement, scenarioDef, root);
+        var badInputErrors = ValidateAgainstSchema(badInputDoc.RootElement, scenarioDef, root);
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(schemaVersionConst, Is.EqualTo(4));
             Assert.That(projectProperties.TryGetProperty("automationScenarios", out _), Is.True);
             Assert.That(projectRequired, Does.Not.Contain("automationScenarios"));
-            Assert.That(definitions.GetProperty("automationScenario").GetProperty("additionalProperties").GetBoolean(), Is.False);
+            Assert.That(scenarioDef.GetProperty("additionalProperties").GetBoolean(), Is.False);
             Assert.That(scenarioProps.TryGetProperty("projectId", out _), Is.False);
             Assert.That(scenarioProps.TryGetProperty("runId", out _), Is.False);
             Assert.That(scenarioProps.TryGetProperty("trace", out _), Is.False);
             Assert.That(scenarioProps.TryGetProperty("status", out _), Is.False);
             Assert.That(feedbackDiscriminator, Is.EqualTo("feedback"));
             Assert.That(expectationDiscriminators, Is.EqualTo(ExpectedExpectationDiscriminators));
+            Assert.That(badRunErrors, Is.Not.Empty, "Schema must reject run-state properties on scenarios.");
+            Assert.That(badInputErrors, Is.Not.Empty, "Schema must reject unknown $type discriminators.");
         }
+    }
+
+    private static List<string> ValidateAgainstSchema(JsonElement instance, JsonElement schema, JsonElement root, string path = "$")
+    {
+        var errors = new List<string>();
+        ValidateNode(instance, schema, root, path, errors);
+        return errors;
+    }
+
+    private static void ValidateNode(JsonElement instance, JsonElement schema, JsonElement root, string path, List<string> errors)
+    {
+        if (schema.TryGetProperty("$ref", out var refProp))
+        {
+            var resolved = ResolveRef(refProp.GetString()!, root);
+            ValidateNode(instance, resolved, root, path, errors);
+            return;
+        }
+
+        if (schema.TryGetProperty("oneOf", out var oneOfProp))
+        {
+            var matchCount = 0;
+            foreach (var branch in oneOfProp.EnumerateArray())
+            {
+                var branchErrors = new List<string>();
+                ValidateNode(instance, branch, root, path, branchErrors);
+                if (branchErrors.Count == 0)
+                {
+                    matchCount++;
+                }
+            }
+
+            if (matchCount != 1)
+            {
+                errors.Add($"{path}: expected exactly 1 oneOf match, found {matchCount}.");
+            }
+
+            return;
+        }
+
+        if (schema.TryGetProperty("const", out var constProp)
+            && !JsonEquals(instance, constProp))
+        {
+            errors.Add($"{path}: expected const {constProp.GetRawText()}, got {instance.GetRawText()}.");
+        }
+
+        if (schema.TryGetProperty("enum", out var enumProp)
+            && !enumProp.EnumerateArray().Any(allowed => JsonEquals(instance, allowed)))
+        {
+            errors.Add($"{path}: value {instance.GetRawText()} is not in enum.");
+        }
+
+        if (schema.TryGetProperty("type", out var typeProp)
+            && !MatchesType(instance, typeProp))
+        {
+            errors.Add($"{path}: JSON kind {instance.ValueKind} does not match schema type {typeProp.GetRawText()}.");
+            return;
+        }
+
+        if (instance.ValueKind == JsonValueKind.String)
+        {
+            var str = instance.GetString() ?? string.Empty;
+            if (schema.TryGetProperty("minLength", out var minLen) && str.Length < minLen.GetInt32())
+            {
+                errors.Add($"{path}: string length {str.Length} < minLength {minLen.GetInt32()}.");
+            }
+
+            if (schema.TryGetProperty("maxLength", out var maxLen) && str.Length > maxLen.GetInt32())
+            {
+                errors.Add($"{path}: string length {str.Length} > maxLength {maxLen.GetInt32()}.");
+            }
+
+            if (schema.TryGetProperty("format", out var formatProp)
+                && string.Equals(formatProp.GetString(), "uuid", StringComparison.Ordinal)
+                && !Guid.TryParse(str, out _))
+            {
+                errors.Add($"{path}: invalid uuid '{str}'.");
+            }
+        }
+
+        if (instance.ValueKind == JsonValueKind.Number)
+        {
+            var number = instance.GetDouble();
+            if (schema.TryGetProperty("minimum", out var minProp) && number < minProp.GetDouble())
+            {
+                errors.Add($"{path}: {number} < minimum {minProp.GetDouble()}.");
+            }
+
+            if (schema.TryGetProperty("exclusiveMinimum", out var exMinProp) && number <= exMinProp.GetDouble())
+            {
+                errors.Add($"{path}: {number} <= exclusiveMinimum {exMinProp.GetDouble()}.");
+            }
+        }
+
+        if (instance.ValueKind == JsonValueKind.Array)
+        {
+            var count = instance.GetArrayLength();
+            if (schema.TryGetProperty("minItems", out var minItemsProp) && count < minItemsProp.GetInt32())
+            {
+                errors.Add($"{path}: array count {count} < minItems {minItemsProp.GetInt32()}.");
+            }
+
+            if (schema.TryGetProperty("items", out var itemsSchema))
+            {
+                var idx = 0;
+                foreach (var item in instance.EnumerateArray())
+                {
+                    ValidateNode(item, itemsSchema, root, $"{path}[{idx++}]", errors);
+                }
+            }
+        }
+
+        if (instance.ValueKind == JsonValueKind.Object)
+        {
+            if (schema.TryGetProperty("required", out var reqProp))
+            {
+                foreach (var req in reqProp.EnumerateArray())
+                {
+                    var reqName = req.GetString()!;
+                    if (!instance.TryGetProperty(reqName, out _))
+                    {
+                        errors.Add($"{path}: missing required property '{reqName}'.");
+                    }
+                }
+            }
+
+            var hasProps = schema.TryGetProperty("properties", out var propsSchema);
+            var disallowAdditional = schema.TryGetProperty("additionalProperties", out var addProp)
+                && addProp.ValueKind == JsonValueKind.False;
+
+            foreach (var property in instance.EnumerateObject())
+            {
+                if (hasProps && propsSchema.TryGetProperty(property.Name, out var propSchema))
+                {
+                    ValidateNode(property.Value, propSchema, root, $"{path}.{property.Name}", errors);
+                }
+                else if (disallowAdditional)
+                {
+                    errors.Add($"{path}: additional property '{property.Name}' is not allowed.");
+                }
+            }
+        }
+    }
+
+    private static JsonElement ResolveRef(string refValue, JsonElement root)
+    {
+        if (!refValue.StartsWith("#/", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Unsupported schema $ref '{refValue}'.");
+        }
+
+        var current = root;
+        foreach (var segment in refValue[2..].Split('/'))
+        {
+            if (!current.TryGetProperty(segment, out var next))
+            {
+                throw new InvalidOperationException($"Broken schema $ref '{refValue}' at segment '{segment}'.");
+            }
+
+            current = next;
+        }
+
+        return current;
+    }
+
+    private static bool MatchesType(JsonElement instance, JsonElement typeSchema)
+    {
+        if (typeSchema.ValueKind == JsonValueKind.String)
+        {
+            return MatchesSingleType(instance, typeSchema.GetString()!);
+        }
+
+        if (typeSchema.ValueKind == JsonValueKind.Array)
+        {
+            return typeSchema.EnumerateArray().Any(t => MatchesSingleType(instance, t.GetString()!));
+        }
+
+        return true;
+    }
+
+    private static bool MatchesSingleType(JsonElement instance, string schemaType) => schemaType switch
+    {
+        "object" => instance.ValueKind == JsonValueKind.Object,
+        "array" => instance.ValueKind == JsonValueKind.Array,
+        "string" => instance.ValueKind == JsonValueKind.String,
+        "boolean" => instance.ValueKind is JsonValueKind.True or JsonValueKind.False,
+        "null" => instance.ValueKind == JsonValueKind.Null,
+        "integer" => instance.ValueKind == JsonValueKind.Number && instance.TryGetInt64(out _),
+        "number" => instance.ValueKind == JsonValueKind.Number,
+        _ => true
+    };
+
+    private static bool JsonEquals(JsonElement a, JsonElement b)
+    {
+        if (a.ValueKind != b.ValueKind)
+        {
+            return false;
+        }
+
+        return a.ValueKind switch
+        {
+            JsonValueKind.String => string.Equals(a.GetString(), b.GetString(), StringComparison.Ordinal),
+            JsonValueKind.Number => a.TryGetDecimal(out var da) && b.TryGetDecimal(out var db)
+                ? da == db
+                : string.Equals(a.GetRawText(), b.GetRawText(), StringComparison.Ordinal),
+            JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null => true,
+            _ => string.Equals(a.GetRawText(), b.GetRawText(), StringComparison.Ordinal)
+        };
     }
 
     private static string FindRepositoryRoot()

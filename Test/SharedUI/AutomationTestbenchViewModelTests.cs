@@ -16,6 +16,8 @@ using Moba.Test.Helpers;
 using Moq;
 
 using System.Collections.Concurrent;
+using System.Linq.Expressions;
+using System.Reflection;
 
 [TestFixture]
 internal static class AutomationTestbenchViewModelTests
@@ -364,6 +366,152 @@ internal static class AutomationTestbenchViewModelTests
         await vm.DisposeAsync().ConfigureAwait(false);
     }
 
+    [Test]
+    public static async Task DirectWrapperSettersAndEditingMethods_RespectRunLockBeforeDispatcherFlush_AndEnforceUniqueNames()
+    {
+        var project = CreateLongScenarioProject(out var scenario);
+        var sibling = new AutomationScenario { Name = "Scenario B" };
+        project.AutomationScenarios.Add(sibling);
+
+        var dispatcher = new ControllableUiDispatcher();
+        var (vm, _, _, session) = CreateViewModel(project, out var io, dispatcher);
+        session.CurrentSolutionPath = "lock-before-flush.json";
+        vm.Activate();
+
+        // Start single step without flushing dispatcher: VM RunnerState is still Idle,
+        // while service has already transitioned through Validating/Running/Paused.
+        var stepTask = vm.SingleStepAsync();
+        await stepTask.ConfigureAwait(false);
+        await WaitUntilAsync(() => dispatcher.QueuedCount > 0).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.RunnerState, Is.EqualTo(AutomationRunnerState.Idle), "Dispatcher has not flushed yet.");
+            Assert.That(vm.IsEditingLocked, Is.True, "Service run state must still lock editing before UI dispatch catches up.");
+            Assert.That(vm.CreateScenarioCommand.CanExecute(null), Is.False);
+            Assert.That(vm.TryRenameSelectedScenario("Bypass"), Is.False);
+            Assert.That(vm.ControlErrorCode, Is.EqualTo("control.editing_locked"));
+            Assert.That(vm.TrySetCounterSeed(2, 5), Is.False);
+            Assert.That(vm.TrySetJourneySelected(project.Journeys[0].Id, false), Is.False);
+            Assert.That(vm.TryApplyDefinitionEdit("Blocked", m => m.Name = "Bypass"), Is.False);
+        }
+
+        // Direct wrapper setters must also honor the run lock and cause zero saves.
+        vm.SelectedScenario!.Name = "Direct Bypass";
+        Assert.That(vm.ControlErrorCode, Is.EqualTo("control.editing_locked"));
+        vm.SelectedScenario.PlaybackSpeed = 4.0;
+        Assert.That(vm.ControlErrorCode, Is.EqualTo("control.editing_locked"));
+        vm.SelectedScenario.InitialState = new AutomationInitialState();
+        await Task.Delay(30).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.ControlErrorCode, Is.EqualTo("control.editing_locked"));
+            Assert.That(scenario.Name, Is.EqualTo("Test Scenario"));
+            Assert.That(scenario.PlaybackSpeed, Is.EqualTo(1.0));
+            io.Verify(x => x.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
+        }
+
+        // Flush dispatcher and cancel cleanly to unlock editing.
+        dispatcher.FlushAll();
+        Assert.That(vm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused));
+        var cancelled = await vm.CancelAsync().ConfigureAwait(false);
+        dispatcher.FlushAll();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cancelled.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+            Assert.That(vm.IsEditingLocked, Is.False);
+        }
+
+        // Unique trimmed name enforcement on direct setter (no model mutation, no save).
+        vm.SelectedScenario.Name = "  scenario b ";
+        Assert.That(vm.ControlErrorCode, Is.EqualTo("scenario.duplicate_name"));
+        vm.SelectedScenario.Name = "   ";
+        Assert.That(vm.ControlErrorCode, Is.EqualTo("scenario.invalid_name"));
+        await Task.Delay(30).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scenario.Name, Is.EqualTo("Test Scenario"));
+            io.Verify(x => x.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
+        }
+
+        // Unlocked unique rename succeeds and saves normally.
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.TryRenameSelectedScenario("  Scenario A Renamed "), Is.True);
+            Assert.That(scenario.Name, Is.EqualTo("Scenario A Renamed"));
+        }
+        await WaitUntilAsync(() => io.Invocations.Any(i => i.Method.Name == nameof(ISolutionIoService.SaveAsync))).ConfigureAwait(false);
+        io.Verify(x => x.SaveAsync(It.IsAny<Solution>(), "lock-before-flush.json"), Times.Once);
+
+        await vm.DisposeAsync().ConfigureAwait(false);
+    }
+
+    [Test]
+    public static async Task DeactivateAsync_WaitsForBlockedDrainBeforeDetaching_AndRetainsOwnershipOnDrainFailure()
+    {
+        // Part 1: Delayed drain blocks DeactivateAsync and keeps subscriptions active until drain finishes.
+        var drainGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new ControllableUiDispatcher();
+        var (vm, service, _, _) = CreateViewModel(CreateLongScenarioProject(out _), dispatcher);
+        AttachDrainParticipantHook(service, () => drainGate.Task);
+        vm.Activate();
+
+        await vm.SingleStepAsync().ConfigureAwait(false);
+        dispatcher.FlushAll();
+        Assert.That(vm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused));
+
+        var deactivateTask = vm.DeactivateAsync();
+        await Task.Delay(50).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(deactivateTask.IsCompleted, Is.False, "DeactivateAsync must await runtime drainage.");
+            Assert.That(vm.IsActivated, Is.True, "Subscriptions remain active while drain is in flight.");
+        }
+
+        drainGate.SetResult();
+        var deactivateResult = await deactivateTask.ConfigureAwait(false);
+        dispatcher.FlushAll();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(deactivateResult.Accepted, Is.True);
+            Assert.That(vm.IsActivated, Is.False);
+            Assert.That(vm.HasRetainedDrainFailure, Is.False);
+        }
+
+        await vm.DisposeAsync().ConfigureAwait(false);
+
+        // Part 2: Failed drain rejects DeactivateAsync, retains ownership and subscriptions, and blocks replacement runs.
+        var (failingVm, failingService, _, _) = CreateViewModel(CreateLongScenarioProject(out _));
+        AttachDrainParticipantHook(failingService, () => Task.FromException(new InvalidOperationException("Simulated drain fault")));
+        failingVm.Activate();
+
+        await failingVm.SingleStepAsync().ConfigureAwait(false);
+        Assert.That(failingVm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused));
+
+        var failedResult = await failingVm.DeactivateAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(failedResult.Accepted, Is.False);
+            Assert.That(failedResult.ControlErrorCode, Is.EqualTo("testbench.drain_failed"));
+            Assert.That(failingVm.IsActivated, Is.True, "Failed drain must keep subscriptions attached.");
+            Assert.That(failingVm.HasRetainedDrainFailure, Is.True);
+            Assert.That(failingVm.ControlErrorCode, Is.EqualTo("testbench.drain_failed"));
+        }
+
+        var blockedRestart = await failingVm.PlayAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(blockedRestart.Accepted, Is.False);
+            Assert.That(blockedRestart.ControlErrorCode, Is.EqualTo("testbench.drain_failed"));
+        }
+
+        await failingVm.DisposeAsync().ConfigureAwait(false);
+        Assert.That(failingVm.IsActivated, Is.True, "DisposeAsync must not detach when drain failed and ownership is retained.");
+    }
+
     private static (AutomationTestbenchViewModel Vm, AutomationTestbenchService Service, Mock<IDialogService> Dialog, SolutionSession Session)
         CreateViewModel(
             Project project,
@@ -456,6 +604,24 @@ internal static class AutomationTestbenchViewModelTests
             IsActive = false
         });
         return project;
+    }
+
+    private static void AttachDrainParticipantHook(AutomationTestbenchService service, Func<Task> drainParticipant)
+    {
+        var hookProperty = typeof(AutomationTestbenchService).GetProperty(
+            "RuntimeCreatedHook",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var hookDelegateType = hookProperty.PropertyType;
+        var runtimeParam = Expression.Parameter(
+            hookDelegateType.GetMethod("Invoke")!.GetParameters()[0].ParameterType,
+            "runtime");
+        var registerMethod = runtimeParam.Type.GetMethod(
+            "RegisterDrainParticipant",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var call = Expression.Call(runtimeParam, registerMethod, Expression.Constant(drainParticipant));
+        hookProperty.SetValue(
+            service,
+            Expression.Lambda(hookDelegateType, call, runtimeParam).Compile());
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
