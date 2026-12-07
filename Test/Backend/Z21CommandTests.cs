@@ -234,10 +234,28 @@ internal sealed class Z21CommandTests
 
     [TestCase("0A 00 40 00 E4 10 00 03 B3 44")]
     [TestCase("0A 00 40 00 E4 12 00 03 B3 46")]
-    public void TryParseSetLocoDrive_AcceptsOtherSpeedStepModes(string hex)
+    public void TryParseSetLocoDrive_RejectsNon128StepModes_BecauseTheSpeedRuleDiffers(string hex)
     {
-        var ok = Z21Command.TryParseSetLocoDrive(Hex(hex), out var address, out _, out _, out _);
-        Assert.That((ok, address), Is.EqualTo((true, 3)));
+        var frame = Hex(hex);
+
+        Assert.That(Z21Command.TryParseSetLocoDrive(frame, out _, out _, out _, out _), Is.False);
+    }
+
+    [TestCase("0A 00 40 00 E4 10 00 03 B3 44", true)]
+    [TestCase("0A 00 40 00 E4 12 00 03 B3 46", true)]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 47", true)]
+    [TestCase("0A 00 40 00 E4 13 00 00 80 77", true)]
+    [TestCase("0A 00 40 00 E4 13 27 10 80 C4", true)]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 00", true)]
+    [TestCase("0A 00 40 00 E4 11 00 03 B3 45", false)]
+    [TestCase("0A 00 40 00 E4 F8 00 03 41 B2", false)]
+    [TestCase("0A 00 40 00 E3 13 00 03 B3 47", false)]
+    [TestCase("0A 00 41 00 E4 13 00 03 B3 47", false)]
+    [TestCase("0B 00 40 00 E4 13 00 03 B3 47 00", false)]
+    [TestCase("03 00 01", false)]
+    public void HasSetLocoDriveFrameShape_RecognisesDriveFramesByHeaderAlone(string hex, bool expected)
+    {
+        Assert.That(Z21Command.HasSetLocoDriveFrameShape(Hex(hex)), Is.EqualTo(expected));
     }
 
     [Test]
