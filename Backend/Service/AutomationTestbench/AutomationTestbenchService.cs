@@ -652,6 +652,7 @@ public sealed class AutomationTestbenchService
             waitInterruptCts = session.StepWaitInterruptCts;
             resumeGate = session.ResumeGate;
             session.ResumeGate = null;
+            session.Runtime?.CloseInputAdmission();
             virtualTicks = session.Runtime?.Clock.GetTimestamp() ?? 0L;
         }
 
@@ -945,11 +946,32 @@ public sealed class AutomationTestbenchService
                     await runtime.Scheduler.DrainCurrentInstantAsync().ConfigureAwait(false);
                 }
 
-                while (!session.CancelRequested
-                       && !runtime.HasTestbenchFault
-                       && !runtime.HasExecutionFault
-                       && (inputIndex < inputs.Length || runtime.Scheduler.HasPendingWork))
+                while (true)
                 {
+                    long? nextTick;
+                    lock (_sync)
+                    {
+                        if (session.CancelRequested || runtime.HasTestbenchFault || runtime.HasExecutionFault)
+                        {
+                            break;
+                        }
+
+                        if (session.PauseRequested)
+                        {
+                            // Fall through to pause handling below without advancing virtual time.
+                            nextTick = null;
+                        }
+                        else if (inputIndex >= inputs.Length && !runtime.Scheduler.HasPendingWork)
+                        {
+                            break;
+                        }
+                        else
+                        {
+                            long? nextInputTick = inputIndex < inputs.Length ? inputs[inputIndex].AtTicks : null;
+                            nextTick = runtime.Scheduler.GetNextInstantTicks(nextInputTick);
+                        }
+                    }
+
                     if (session.PauseRequested)
                     {
                         var resumed = await EnterPausedAndWaitAsync(session, runtime).ConfigureAwait(false);
@@ -961,8 +983,6 @@ public sealed class AutomationTestbenchService
                         continue;
                     }
 
-                    long? nextInputTick = inputIndex < inputs.Length ? inputs[inputIndex].AtTicks : null;
-                    var nextTick = runtime.Scheduler.GetNextInstantTicks(nextInputTick);
                     if (nextTick is null)
                     {
                         await runtime.Scheduler.DrainCurrentInstantAsync().ConfigureAwait(false);
@@ -983,7 +1003,13 @@ public sealed class AutomationTestbenchService
 
                             try
                             {
-                                if (!session.PauseRequested && !session.CancelRequested)
+                                bool shouldWait;
+                                lock (_sync)
+                                {
+                                    shouldWait = !session.PauseRequested && !session.CancelRequested;
+                                }
+
+                                if (shouldWait)
                                 {
                                     await _pacer.WaitForVirtualDeltaAsync(virtualDelta, linkedWaitCts.Token).ConfigureAwait(false);
                                 }
@@ -1002,47 +1028,84 @@ public sealed class AutomationTestbenchService
                                     }
                                 }
                             }
-
-                            if (session.CancelRequested)
-                            {
-                                break;
-                            }
-
-                            if (session.PauseRequested)
-                            {
-                                var resumed = await EnterPausedAndWaitAsync(session, runtime).ConfigureAwait(false);
-                                if (!resumed)
-                                {
-                                    break;
-                                }
-
-                                continue;
-                            }
                         }
                     }
 
-                    await runtime.Scheduler.ProcessInstantAsync(
-                        nextTick.Value,
-                        () => !session.CancelRequested && !runtime.HasTestbenchFault && !runtime.HasExecutionFault,
-                        tick =>
+                    // Atomically check control flags before committing the virtual instant.
+                    bool pauseBeforeCommit;
+                    bool cancelBeforeCommit;
+                    lock (_sync)
+                    {
+                        cancelBeforeCommit = session.CancelRequested || runtime.HasTestbenchFault || runtime.HasExecutionFault;
+                        pauseBeforeCommit = !cancelBeforeCommit && session.PauseRequested;
+                        if (!cancelBeforeCommit && !pauseBeforeCommit)
                         {
-                            if (inputIndex < inputs.Length && inputs[inputIndex].AtTicks == tick)
-                            {
-                                runtime.DeliverInput(inputs[inputIndex]);
-                                inputIndex++;
-                                return true;
-                            }
+                            session.IsExecutingInstant = true;
+                        }
+                    }
 
-                            return false;
-                        }).ConfigureAwait(false);
-
-                    if (session.CancelRequested || runtime.HasTestbenchFault || runtime.HasExecutionFault)
+                    if (cancelBeforeCommit)
                     {
                         break;
                     }
 
-                    var hasRemaining = inputIndex < inputs.Length || runtime.Scheduler.HasPendingWork;
-                    if (hasRemaining && (session.StepOnceRequested || session.PauseRequested))
+                    if (pauseBeforeCommit)
+                    {
+                        var resumed = await EnterPausedAndWaitAsync(session, runtime).ConfigureAwait(false);
+                        if (!resumed)
+                        {
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    try
+                    {
+                        await runtime.Scheduler.ProcessInstantAsync(
+                            nextTick.Value,
+                            () => ShouldContinueInstant(session, runtime),
+                            tick =>
+                            {
+                                if (!ShouldContinueInstant(session, runtime))
+                                {
+                                    return false;
+                                }
+
+                                if (inputIndex < inputs.Length && inputs[inputIndex].AtTicks == tick)
+                                {
+                                    runtime.DeliverInput(inputs[inputIndex]);
+                                    inputIndex++;
+                                    return true;
+                                }
+
+                                return false;
+                            }).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        lock (_sync)
+                        {
+                            session.IsExecutingInstant = false;
+                        }
+                    }
+
+                    bool hasRemaining;
+                    bool shouldPauseAfterInstant;
+                    bool abortAfterInstant;
+                    lock (_sync)
+                    {
+                        abortAfterInstant = session.CancelRequested || runtime.HasTestbenchFault || runtime.HasExecutionFault;
+                        hasRemaining = inputIndex < inputs.Length || runtime.Scheduler.HasPendingWork;
+                        shouldPauseAfterInstant = !abortAfterInstant && hasRemaining && (session.StepOnceRequested || session.PauseRequested);
+                    }
+
+                    if (abortAfterInstant)
+                    {
+                        break;
+                    }
+
+                    if (shouldPauseAfterInstant)
                     {
                         var resumed = await EnterPausedAndWaitAsync(session, runtime).ConfigureAwait(false);
                         if (!resumed)
@@ -1068,47 +1131,58 @@ public sealed class AutomationTestbenchService
 
             AutomationRunStatus terminalStatus;
             string? explicitErrorCode = null;
-            if (session.CancelRequested)
+            try
             {
-                await runtime.CancelAndDrainAsync().ConfigureAwait(false);
-                if (runtime.HasDrainFailure)
+                if (session.CancelRequested)
                 {
+                    await runtime.CancelAndDrainAsync().ConfigureAwait(false);
+                    if (runtime.HasDrainFailure)
+                    {
+                        terminalStatus = AutomationRunStatus.TestbenchError;
+                    }
+                    else
+                    {
+                        terminalStatus = AutomationRunStatus.Cancelled;
+                        explicitErrorCode = "execution.cancelled";
+                    }
+                }
+                else if (runtime.HasTestbenchFault)
+                {
+                    await runtime.CancelAndDrainAsync().ConfigureAwait(false);
                     terminalStatus = AutomationRunStatus.TestbenchError;
+                }
+                else if (runtime.HasExecutionFault)
+                {
+                    await runtime.CancelAndDrainAsync().ConfigureAwait(false);
+                    terminalStatus = runtime.HasDrainFailure
+                        ? AutomationRunStatus.TestbenchError
+                        : AutomationRunStatus.ExecutionFailed;
                 }
                 else
                 {
-                    terminalStatus = AutomationRunStatus.Cancelled;
-                    explicitErrorCode = "execution.cancelled";
+                    runtime.CompleteAndSeal();
+                    terminalStatus = AutomationRunStatus.CompletedWithoutExpectations;
+                }
+
+                if (!runtime.HasDrainFailure)
+                {
+                    await runtime.DisposeAsync().ConfigureAwait(false);
+                    if (runtime.HasDrainFailure)
+                    {
+                        terminalStatus = AutomationRunStatus.TestbenchError;
+                        explicitErrorCode = "testbench.drain_failed";
+                    }
                 }
             }
-            else if (runtime.HasTestbenchFault)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                await runtime.CancelAndDrainAsync().ConfigureAwait(false);
+                runtime.RecordTestbenchFault("testbench.drain_failed");
                 terminalStatus = AutomationRunStatus.TestbenchError;
-            }
-            else if (runtime.HasExecutionFault)
-            {
-                await runtime.CancelAndDrainAsync().ConfigureAwait(false);
-                terminalStatus = runtime.HasDrainFailure
-                    ? AutomationRunStatus.TestbenchError
-                    : AutomationRunStatus.ExecutionFailed;
-            }
-            else
-            {
-                runtime.CompleteAndSeal();
-                terminalStatus = AutomationRunStatus.CompletedWithoutExpectations;
+                explicitErrorCode = "testbench.drain_failed";
+                _ = ex;
             }
 
             var terminalResult = BuildResult(session.RunId, terminalStatus, initialState, runtime, explicitErrorCode);
-            if (!runtime.HasDrainFailure)
-            {
-                await runtime.DisposeAsync().ConfigureAwait(false);
-                if (runtime.HasDrainFailure)
-                {
-                    terminalStatus = AutomationRunStatus.TestbenchError;
-                    terminalResult = BuildResult(session.RunId, terminalStatus, initialState, runtime, "testbench.drain_failed");
-                }
-            }
 
             var terminalRunnerState = MapTerminalState(terminalStatus);
             AutomationRunnerState previousState;
@@ -1149,7 +1223,52 @@ public sealed class AutomationTestbenchService
         finally
         {
             await runtime.DisposeAsync().ConfigureAwait(false);
+            AutomationRunnerState? fallbackPrevState = null;
+            AutomationRunResult? fallbackResult = null;
+            lock (_sync)
+            {
+                if (ReferenceEquals(_activeSession, session))
+                {
+                    fallbackPrevState = _state;
+                    _activeSession = null;
+                    if (runtime.HasDrainFailure)
+                    {
+                        _retainedUndrainedRuntime = runtime;
+                    }
+
+                    fallbackResult = BuildResult(
+                        session.RunId,
+                        AutomationRunStatus.TestbenchError,
+                        session.InitialState,
+                        runtime,
+                        runtime.HasDrainFailure ? "testbench.drain_failed" : "testbench.execution_error");
+                    _currentResult = fallbackResult;
+                    _state = AutomationRunnerState.TestbenchError;
+                }
+            }
+
+            if (fallbackPrevState is { } prev && fallbackResult is not null)
+            {
+                RaiseStateChanged(prev, AutomationRunnerState.TestbenchError, session.RunId, runtime.Clock.GetTimestamp(), fallbackResult);
+                session.ResolveAllWaiters(new AutomationControlResult
+                {
+                    Accepted = false,
+                    State = AutomationRunnerState.TestbenchError,
+                    ControlErrorCode = fallbackResult.ErrorCode,
+                    ControlErrorMessage = "Isolated run failed during cleanup.",
+                    RunResult = fallbackResult
+                });
+            }
+
             session.ReleaseCancellationSources();
+        }
+    }
+
+    private bool ShouldContinueInstant(ActiveRunSession session, IsolatedAutomationRuntime runtime)
+    {
+        lock (_sync)
+        {
+            return !session.CancelRequested && !runtime.HasTestbenchFault && !runtime.HasExecutionFault;
         }
     }
 
@@ -1158,6 +1277,8 @@ public sealed class AutomationTestbenchService
         TaskCompletionSource<bool> resumeGate;
         AutomationRunnerState previousState;
         long currentTicks;
+        TaskCompletionSource<AutomationControlResult>? detachedEpochWaiter;
+        TaskCompletionSource<AutomationControlResult>? detachedPauseWaiter;
 
         lock (_sync)
         {
@@ -1173,17 +1294,24 @@ public sealed class AutomationTestbenchService
             previousState = _state;
             _state = AutomationRunnerState.Paused;
             currentTicks = runtime.Clock.GetTimestamp();
+            (detachedEpochWaiter, detachedPauseWaiter) = session.DetachStepAndPauseWaiters();
         }
 
-        RaiseStateChanged(previousState, AutomationRunnerState.Paused, session.RunId, currentTicks, null);
-        session.ResolveStepAndPauseWaiters(new AutomationControlResult
+        var pausedControlResult = new AutomationControlResult
         {
             Accepted = true,
             State = AutomationRunnerState.Paused
-        });
+        };
+        detachedEpochWaiter?.TrySetResult(pausedControlResult);
+        detachedPauseWaiter?.TrySetResult(pausedControlResult);
+
+        RaiseStateChanged(previousState, AutomationRunnerState.Paused, session.RunId, currentTicks, null);
 
         var shouldContinue = await resumeGate.Task.ConfigureAwait(false);
-        return shouldContinue && !session.CancelRequested;
+        lock (_sync)
+        {
+            return shouldContinue && !session.CancelRequested;
+        }
     }
 
     private async Task<AutomationControlResult> AwaitWithCancellationAsync(
@@ -1367,6 +1495,7 @@ public sealed class AutomationTestbenchService
         public bool PauseRequested { get; set; }
         public bool StepOnceRequested { get; set; }
         public bool CancelRequested { get; set; }
+        public bool IsExecutingInstant { get; set; }
 
         public TaskCompletionSource<AutomationControlResult> SetEpochWaiter()
         {
@@ -1385,12 +1514,13 @@ public sealed class AutomationTestbenchService
             return DrainWaiter ??= new TaskCompletionSource<AutomationControlResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        public void ResolveStepAndPauseWaiters(AutomationControlResult result)
+        public (TaskCompletionSource<AutomationControlResult>? Epoch, TaskCompletionSource<AutomationControlResult>? Pause) DetachStepAndPauseWaiters()
         {
-            EpochWaiter?.TrySetResult(result);
+            var epoch = EpochWaiter;
             EpochWaiter = null;
-            PauseWaiter?.TrySetResult(result);
+            var pause = PauseWaiter;
             PauseWaiter = null;
+            return (epoch, pause);
         }
 
         public void ResolveAllWaiters(AutomationControlResult result)

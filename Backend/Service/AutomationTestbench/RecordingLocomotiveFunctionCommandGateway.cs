@@ -33,7 +33,7 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
         }
 
         var matchingRules = _project.LocomotiveWhistleRules
-            .Where(r => r.Enabled && r.InPort == inPort)
+            .Where(r => r.Enabled && r.InPort == inPort && r.FindIssues().Count == 0)
             .Join(
                 _project.Locomotives.Where(l => l.DigitalAddress is not null),
                 rule => rule.LocomotiveId,

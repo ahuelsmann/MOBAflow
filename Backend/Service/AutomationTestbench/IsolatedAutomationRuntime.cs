@@ -192,6 +192,14 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
 
     public AutomationTrace SnapshotTrace() => _recorder.Snapshot();
 
+    public void CloseInputAdmission()
+    {
+        lock (_faultSync)
+        {
+            _inputAdmissionClosed = true;
+        }
+    }
+
     public void CompleteAndSeal()
     {
         lock (_faultSync)
@@ -221,8 +229,25 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
     {
         try
         {
-            _journeyManager.CancelPendingWork();
-            _whistle.Dispose();
+            try
+            {
+                _journeyManager.CancelPendingWork();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MarkDrainFailed();
+                _ = ex;
+            }
+
+            try
+            {
+                _whistle.Dispose();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MarkDrainFailed();
+                _ = ex;
+            }
 
             try
             {

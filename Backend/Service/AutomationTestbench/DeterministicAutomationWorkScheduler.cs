@@ -224,8 +224,18 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
         ArgumentNullException.ThrowIfNull(shouldContinue);
         ArgumentNullException.ThrowIfNull(tryDeliverNextInputForTick);
 
+        if (!shouldContinue())
+        {
+            return;
+        }
+
         var targetUtc = VirtualAutomationClock.EpochUtc + TimeSpan.FromTicks(targetTicks);
         _clock.AdvanceTo(targetUtc);
+
+        if (!shouldContinue())
+        {
+            return;
+        }
 
         await DrainCurrentInstantAsync().ConfigureAwait(false);
 

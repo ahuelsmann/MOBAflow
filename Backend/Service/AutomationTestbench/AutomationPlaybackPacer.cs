@@ -10,6 +10,7 @@ namespace Moba.Backend.Service.AutomationTestbench;
 /// <param name="delayAsync">Optional wall-time delay delegate used by deterministic tests.</param>
 internal sealed class AutomationPlaybackPacer(Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
 {
+    private static readonly TimeSpan MaxDelayChunk = TimeSpan.FromDays(20);
     private readonly Lock _sync = new();
     private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync = delayAsync ?? DefaultDelayAsync;
     private double _speed = 1.0;
@@ -72,17 +73,17 @@ internal sealed class AutomationPlaybackPacer(Func<TimeSpan, CancellationToken, 
 
     /// <summary>
     /// Waits in wall time for <paramref name="virtualDelta"/> scaled by the active playback speed,
-    /// interrupting immediately when <paramref name="cancellationToken"/> is signalled (Pause or Cancel).
+    /// chunking oversized intervals safely and interrupting immediately when <paramref name="cancellationToken"/> is signalled (Pause or Cancel).
     /// </summary>
     public async Task WaitForVirtualDeltaAsync(TimeSpan virtualDelta, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var wallDelay = ComputeWallDelay(virtualDelta, Speed);
-        if (wallDelay <= TimeSpan.Zero)
+        var remaining = ComputeWallDelay(virtualDelta, Speed);
+        while (remaining > TimeSpan.Zero)
         {
-            return;
+            cancellationToken.ThrowIfCancellationRequested();
+            var chunk = remaining > MaxDelayChunk ? MaxDelayChunk : remaining;
+            await _delayAsync(chunk, cancellationToken).ConfigureAwait(false);
+            remaining -= chunk;
         }
-
-        await _delayAsync(wallDelay, cancellationToken).ConfigureAwait(false);
     }
 }
