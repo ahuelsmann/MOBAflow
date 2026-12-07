@@ -124,6 +124,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         _session.History.StepApplied += OnHistoryStepApplied;
 
         AttachProject(_session.SelectedProject);
+        SyncEditorState();
     }
 
     /// <summary>Gets the persistent operator label identifying isolated test execution.</summary>
@@ -821,6 +822,10 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         ClearControlError();
         var changed = action(project, selected);
         ValidateSelectedScenario();
+        if (changed)
+        {
+            SyncEditorState();
+        }
         return changed;
     }
 
@@ -844,6 +849,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         RestartCommand.NotifyCanExecuteChanged();
 
         ValidateSelectedScenario();
+        SyncEditorState();
     }
 
     private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -860,6 +866,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         _ = sender;
         _ = e;
         AttachProject(_session.SelectedProject);
+        SyncEditorState();
     }
 
     private void OnHistoryStepApplied(object? sender, HistoryAppliedEventArgs e)
@@ -873,6 +880,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         }
 
         ValidateSelectedScenario();
+        SyncEditorState();
     }
 
     private void AttachProject(ProjectViewModel? project)
@@ -905,6 +913,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         CreateScenarioCommand.NotifyCanExecuteChanged();
 
         SelectedScenario = _attachedProject?.AutomationScenarios.FirstOrDefault();
+        SyncEditorState();
     }
 
     private void DetachProject()
@@ -1009,6 +1018,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         }
 
         ValidateSelectedScenario();
+        SyncEditorState();
     }
 
     private void OnRunnerStateChanged(object? sender, AutomationRunnerStateChangedEventArgs e)
@@ -1052,6 +1062,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             FinalJourneySnapshots.Clear();
             CurrentCounterSnapshots.Clear();
             CurrentJourneySnapshots.Clear();
+            NotifyProjectionCollectionFlags();
             return;
         }
 
@@ -1064,6 +1075,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             ReplaceCollection(TraceEntries, trace.Entries);
             ReplaceCollection(CurrentCounterSnapshots, stateSnapshot.Counters);
             ReplaceCollection(CurrentJourneySnapshots, stateSnapshot.Journeys);
+            NotifyProjectionCollectionFlags();
         }
     }
 
@@ -1104,6 +1116,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         DuplicateSelectedScenarioCommand.NotifyCanExecuteChanged();
         DeleteSelectedScenarioCommand.NotifyCanExecuteChanged();
         ReconcileInitialStateCommand.NotifyCanExecuteChanged();
+        NotifyEditorEditLockCommandsChanged();
     }
 
     private void SyncFromServiceSnapshot()
@@ -1137,6 +1150,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         ReplaceCollection(FinalJourneySnapshots, result.FinalState.Journeys);
         ReplaceCollection(CurrentCounterSnapshots, result.FinalState.Counters);
         ReplaceCollection(CurrentJourneySnapshots, result.FinalState.Journeys);
+        NotifyProjectionCollectionFlags();
     }
 
     private AutomationControlResult RejectLocally(string code, string message)

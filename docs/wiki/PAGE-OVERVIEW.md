@@ -61,6 +61,7 @@ Train Control and Journeys are shown in bold.
 | --- | --- |
 | **Monitor** | Follow Z21 traffic and runtime activity as it happens. |
 | **Recorder** | Record runtime events and operator commands with markers and notes, export or import a recording, and replay it without touching the layout. |
+| **Automation Testbench** | Test project automation workflows and journeys in an isolated virtual-time graph using synthetic feedback and typed expectations. |
 
 ### Help and settings
 

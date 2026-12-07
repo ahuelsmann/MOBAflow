@@ -70,6 +70,10 @@ internal sealed partial class NavigationItemFactoryTests
         };
 
         var trainControlToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.TrainControl);
+        var trackPlanToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.TrackPlanEditor);
+        var signalBoxToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.SignalBox);
+        var displayToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.Display);
+        var matrixToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.Matrix);
         var monitorToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.Monitor);
         var recorderToggle = viewModel.FeatureToggleItems.Single(item => item.FeatureToggleKey == FeatureTogglePages.Recorder);
 
@@ -84,7 +88,7 @@ internal sealed partial class NavigationItemFactoryTests
             Assert.That(latestVisibility.SeparatorVisibility[1], Is.True);
         }
 
-        // Disable all pages in Monitoring category: separator before Monitoring collapses while separator before Help stays visible.
+        // Disable toggleable pages in Monitoring category: Monitoring retains always-available AutomationTestbench so its separator stays visible.
         monitorToggle.IsChecked = false;
         recorderToggle.IsChecked = false;
         using (Assert.EnterMultipleScope())
@@ -92,7 +96,21 @@ internal sealed partial class NavigationItemFactoryTests
             Assert.That(notificationCount, Is.EqualTo(3));
             Assert.That(latestVisibility!.PageVisibilityByTag["monitor"], Is.False);
             Assert.That(latestVisibility.PageVisibilityByTag["recorder"], Is.False);
-            Assert.That(latestVisibility.SeparatorVisibility[4], Is.False);
+            Assert.That(latestVisibility.PageVisibilityByTag["automationtestbench"], Is.True);
+            Assert.That(latestVisibility.SeparatorVisibility[4], Is.True);
+            Assert.That(latestVisibility.SeparatorVisibility[5], Is.True);
+        }
+
+        // Disable all pages in TrackManagement category: separator before TrackManagement collapses while Monitoring and Help stay visible.
+        trackPlanToggle.IsChecked = false;
+        signalBoxToggle.IsChecked = false;
+        displayToggle.IsChecked = false;
+        matrixToggle.IsChecked = false;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(notificationCount, Is.EqualTo(7));
+            Assert.That(latestVisibility!.SeparatorVisibility[3], Is.False);
+            Assert.That(latestVisibility.SeparatorVisibility[4], Is.True);
             Assert.That(latestVisibility.SeparatorVisibility[5], Is.True);
         }
 
@@ -100,7 +118,7 @@ internal sealed partial class NavigationItemFactoryTests
         trainControlToggle.IsChecked = true;
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(notificationCount, Is.EqualTo(4));
+            Assert.That(notificationCount, Is.EqualTo(8));
             Assert.That(latestVisibility!.PageVisibilityByTag["traincontrol"], Is.True);
             Assert.That(latestVisibility.SeparatorVisibility[0], Is.True);
         }
@@ -109,9 +127,10 @@ internal sealed partial class NavigationItemFactoryTests
         await viewModel.ResetToDefaultsCommand.ExecuteAsync(null).ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(notificationCount, Is.EqualTo(5));
+            Assert.That(notificationCount, Is.EqualTo(9));
             Assert.That(latestVisibility!.PageVisibilityByTag["monitor"], Is.True);
             Assert.That(latestVisibility.PageVisibilityByTag["recorder"], Is.True);
+            Assert.That(latestVisibility.PageVisibilityByTag["trackplaneditor"], Is.True);
             Assert.That(latestVisibility.SeparatorVisibility.All(visible => visible), Is.True);
         }
     }

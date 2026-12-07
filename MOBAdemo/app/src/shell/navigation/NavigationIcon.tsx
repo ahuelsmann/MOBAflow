@@ -16,6 +16,7 @@ const paths: Readonly<Partial<Record<string, string>>> = {
   '\uE7F4': 'M3 5h18v12H3V5Zm9 12v3m-4 0h8', // ESP32 Display / Monitor
   '\uE8A9': 'M4 4h16v16H4V4Zm0 5h16M4 15h16M9 4v16m6-16v16', // Matrix Images
   '\uE7C8': 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-6 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z', // Recorder
+  '\uE9D9': 'M5 4h14v16H5V4Zm3 4h8m-8 4h5m-5 4h8', // Automation Testbench
   '\uE897': 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM10 9a2 2 0 1 1 3 2l-1 2m0 3h.01', // Help
   '\uE946': 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-8-1v5m0-8h.01', // Info
   '\uE115': 'M4 7h3m4 0h9M4 12h9m4 0h3M4 17h3m4 0h9M7 5v4m10 1v4M7 15v4', // Settings
