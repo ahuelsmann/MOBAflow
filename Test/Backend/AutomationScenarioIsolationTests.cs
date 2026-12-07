@@ -183,6 +183,7 @@ internal static class AutomationScenarioIsolationTests
     {
         var (project, scenario) = CreateSimpleScenarioProject(throwInAction: false);
         scenario.Inputs.Add(new FeedbackSyntheticInput { AtTicks = TimeSpan.FromMilliseconds(10).Ticks, Order = 0, InPort = 1, IsActive = true });
+        project.AutomationScenarios.Add(scenario);
 
         var validator = new AutomationScenarioValidator();
         Assert.That(validator.Validate(project, scenario, AutomationExecutionTarget.IsolatedTestbench).IsValid, Is.True);
@@ -196,6 +197,7 @@ internal static class AutomationScenarioIsolationTests
 
         using (Assert.EnterMultipleScope())
         {
+            Assert.That(captured.ClonedProject.AutomationScenarios, Is.Empty);
             Assert.That(captured.ClonedProject.Journeys[0].IsActive, Is.True);
             Assert.That(captured.ClonedProject.Journeys[0].EventPlan.Events, Has.Count.EqualTo(1));
             Assert.That(captured.ClonedProject.Workflows[0].Actions, Has.Count.EqualTo(1));

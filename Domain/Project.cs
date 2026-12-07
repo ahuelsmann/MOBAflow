@@ -23,6 +23,7 @@ public class Project
         Stations = [];
         TimetableServices = [];
         LocomotiveWhistleRules = [];
+        AutomationScenarios = [];
         Interlocking = new InterlockingDefinition();
     }
 
@@ -94,6 +95,12 @@ public class Project
     /// Empty by default so projects created before the feature remain compatible.
     /// </summary>
     public List<LocomotiveWhistleRule> LocomotiveWhistleRules { get; set; }
+
+    /// <summary>
+    /// Optional reusable automation testbench scenario definitions for this project.
+    /// Empty by default so projects created before the feature remain compatible.
+    /// </summary>
+    public List<AutomationScenario> AutomationScenarios { get; set; }
 
     /// <summary>
     /// Gets or sets the shared operational definitions for turnout and signal control and block observations.
