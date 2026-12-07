@@ -146,8 +146,21 @@ public static class Z21Command
     }
 
     /// <summary>
+    /// Returns true when the bytes look like a LAN_X_SET_LOCO_DRIVE frame by header alone (length 0x0A,
+    /// 0A 00 40 00 E4, DB0 0x10/0x12/0x13), regardless of checksum, address or speed validity.
+    /// Used to keep malformed drive frames out of the raw-send path.
+    /// </summary>
+    public static bool HasSetLocoDriveFrameShape(ReadOnlySpan<byte> frame) =>
+        frame.Length == 0x0A &&
+        frame[0] == 0x0A && frame[1] == 0x00 &&
+        frame[2] == Z21Protocol.Header.LAN_X_HEADER && frame[3] == 0x00 &&
+        frame[4] == Z21Protocol.XHeader.X_SET_LOCO_DRIVE &&
+        (frame[5] == 0x10 || frame[5] == 0x12 || frame[5] == 0x13);
+
+    /// <summary>
     /// Strictly parses a complete LAN_X_SET_LOCO_DRIVE frame (length 0x0A, header 40 00, X-header 0xE4,
-    /// DB0 0x10/0x12/0x13, valid XOR). Fails closed on anything else.
+    /// DB0 0x13 = 128 steps, valid XOR). Fails closed on anything else, including 14/28-step frames whose speed
+    /// byte uses a different rule (see <see cref="HasSetLocoDriveFrameShape"/> for header-only recognition).
     /// </summary>
     /// <param name="frame">Complete frame including the LAN header.</param>
     /// <param name="address">Decoded address (14-bit mask 0x3FFF), 1-9999 when the result is true.</param>
@@ -166,7 +179,7 @@ public static class Z21Command
             frame[0] != 0x0A || frame[1] != 0x00 ||
             frame[2] != Z21Protocol.Header.LAN_X_HEADER || frame[3] != 0x00 ||
             frame[4] != Z21Protocol.XHeader.X_SET_LOCO_DRIVE ||
-            (frame[5] != 0x10 && frame[5] != 0x12 && frame[5] != 0x13))
+            frame[5] != 0x13)
         {
             return false;
         }
