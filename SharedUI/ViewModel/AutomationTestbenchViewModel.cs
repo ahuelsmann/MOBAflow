@@ -43,10 +43,12 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     private readonly ILogger<AutomationTestbenchViewModel> _logger;
 
     private ProjectViewModel? _attachedProject;
+    private ReadOnlyObservableCollection<AutomationScenarioViewModel>? _readonlyScenarios;
     private AutomationScenarioViewModel? _attachedScenario;
     private long _notificationGeneration;
     private long _runGeneration;
     private int _pendingRunStarts;
+    private Task<AutomationControlResult>? _pendingDisposeDrainTask;
     private bool _isActivated;
     private bool _disposed;
 
@@ -133,8 +135,8 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     /// <summary>Gets whether runner state notifications are currently attached.</summary>
     public bool IsActivated => _isActivated;
 
-    /// <summary>Gets the authoritative scenario wrappers owned by the currently selected project.</summary>
-    public ObservableCollection<AutomationScenarioViewModel>? Scenarios => _attachedProject?.AutomationScenarios;
+    /// <summary>Gets the read-only projection of scenario wrappers owned by the currently selected project.</summary>
+    public ReadOnlyObservableCollection<AutomationScenarioViewModel>? Scenarios => _readonlyScenarios;
 
     /// <summary>Gets whether a project is currently selected.</summary>
     public bool HasSelectedProject => _attachedProject is not null;
@@ -532,11 +534,13 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             return RejectLocally("testbench.drain_failed", "Previous isolated runtime drain failed; runtime ownership is retained and replacement is blocked.");
         }
 
+        var activationGen = Volatile.Read(ref _notificationGeneration);
+
         if (_testbenchService.State == AutomationRunnerState.Paused)
         {
             ClearControlError();
             var resumed = await _testbenchService.PlayAsync(cancellationToken).ConfigureAwait(true);
-            ApplyControlResult(resumed);
+            ApplyControlResult(resumed, activationGen);
             return resumed;
         }
 
@@ -557,7 +561,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         try
         {
             var result = await _testbenchService.PlayAsync(BuildRunRequest(project.Model, selected.Model), cancellationToken).ConfigureAwait(true);
-            ApplyControlResult(result);
+            ApplyControlResult(result, activationGen);
             return result;
         }
         finally
@@ -574,8 +578,9 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     [RelayCommand(CanExecute = nameof(CanPause))]
     public async Task<AutomationControlResult> PauseAsync()
     {
+        var activationGen = Volatile.Read(ref _notificationGeneration);
         var result = await _testbenchService.PauseAsync().ConfigureAwait(true);
-        ApplyControlResult(result);
+        ApplyControlResult(result, activationGen);
         return result;
     }
 
@@ -588,11 +593,13 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             return RejectLocally("testbench.drain_failed", "Previous isolated runtime drain failed; runtime ownership is retained and replacement is blocked.");
         }
 
+        var activationGen = Volatile.Read(ref _notificationGeneration);
+
         if (_testbenchService.State == AutomationRunnerState.Paused)
         {
             ClearControlError();
             var stepped = await _testbenchService.SingleStepAsync(cancellationToken).ConfigureAwait(true);
-            ApplyControlResult(stepped);
+            ApplyControlResult(stepped, activationGen);
             return stepped;
         }
 
@@ -613,7 +620,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         try
         {
             var result = await _testbenchService.SingleStepAsync(BuildRunRequest(project.Model, selected.Model), cancellationToken).ConfigureAwait(true);
-            ApplyControlResult(result);
+            ApplyControlResult(result, activationGen);
             return result;
         }
         finally
@@ -630,8 +637,9 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     [RelayCommand(CanExecute = nameof(CanCancel))]
     public async Task<AutomationControlResult> CancelAsync()
     {
+        var activationGen = Volatile.Read(ref _notificationGeneration);
         var result = await _testbenchService.CancelAsync().ConfigureAwait(true);
-        ApplyControlResult(result);
+        ApplyControlResult(result, activationGen);
         return result;
     }
 
@@ -649,10 +657,11 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             return RejectLocally("control.no_scenario", "Select a scenario before restarting.");
         }
 
+        var activationGen = Volatile.Read(ref _notificationGeneration);
         var drained = await _testbenchService.CancelIfActiveAsync().ConfigureAwait(true);
         if (!drained.Accepted || _testbenchService.HasRetainedDrainFailure)
         {
-            ApplyControlResult(drained);
+            ApplyControlResult(drained, activationGen);
             return drained;
         }
 
@@ -664,7 +673,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         try
         {
             var result = await _testbenchService.RestartAsync(BuildRunRequest(project.Model, selected.Model), cancellationToken).ConfigureAwait(true);
-            ApplyControlResult(result);
+            ApplyControlResult(result, activationGen);
             return result;
         }
         finally
@@ -680,10 +689,11 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     /// </summary>
     public AutomationControlResult SetPlaybackSpeed(double speed)
     {
+        var activationGen = Volatile.Read(ref _notificationGeneration);
         var result = _testbenchService.SetPlaybackSpeed(speed);
         if (!result.Accepted)
         {
-            ApplyControlResult(result);
+            ApplyControlResult(result, activationGen);
             return result;
         }
 
@@ -709,9 +719,9 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             return;
         }
 
-        if (_isActivated && IsExecutionStateLocked(_testbenchService.State))
+        if (IsExecutionStateLocked(_testbenchService.State))
         {
-            _ = _testbenchService.CancelIfActiveAsync();
+            _pendingDisposeDrainTask ??= _testbenchService.CancelIfActiveAsync();
         }
 
         CleanupSubscriptions();
@@ -723,6 +733,15 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
     {
         if (_disposed)
         {
+            if (_pendingDisposeDrainTask is { } pendingDrain)
+            {
+                await pendingDrain.ConfigureAwait(false);
+            }
+            else if (IsExecutionStateLocked(_testbenchService.State))
+            {
+                await _testbenchService.CancelIfActiveAsync().ConfigureAwait(false);
+            }
+
             return;
         }
 
@@ -868,11 +887,16 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
 
         if (_attachedProject is not null)
         {
+            _readonlyScenarios = new ReadOnlyObservableCollection<AutomationScenarioViewModel>(_attachedProject.AutomationScenarios);
             _attachedProject.AutomationScenarios.CollectionChanged += OnScenariosCollectionChanged;
             foreach (var scenarioVm in _attachedProject.AutomationScenarios)
             {
                 WireScenarioGuards(scenarioVm, _attachedProject.Model);
             }
+        }
+        else
+        {
+            _readonlyScenarios = null;
         }
 
         OnPropertyChanged(nameof(Scenarios));
@@ -894,6 +918,7 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
             }
 
             _attachedProject = null;
+            _readonlyScenarios = null;
         }
     }
 
@@ -1042,8 +1067,13 @@ public sealed partial class AutomationTestbenchViewModel : ObservableObject, IDi
         }
     }
 
-    private void ApplyControlResult(AutomationControlResult result)
+    private void ApplyControlResult(AutomationControlResult result, long activationGeneration)
     {
+        if (_disposed || activationGeneration != Volatile.Read(ref _notificationGeneration))
+        {
+            return;
+        }
+
         if (!result.Accepted)
         {
             SetControlError(

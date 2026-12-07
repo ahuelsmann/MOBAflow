@@ -10,6 +10,7 @@ using Moba.Domain;
 using Moba.Domain.Enum;
 using Moba.SharedUI.Desktop.Service;
 using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
 using Moba.SharedUI.ViewModel;
 using Moba.Test.Helpers;
 
@@ -512,6 +513,99 @@ internal static class AutomationTestbenchViewModelTests
         Assert.That(failingVm.IsActivated, Is.True, "DisposeAsync must not detach when drain failed and ownership is retained.");
     }
 
+    [Test]
+    public static async Task ReadOnlyScenariosAndServiceLock_BlockDirectServiceEdits_PreventMidFlightControlOverwrite_AndSupportSyncThenAsyncDispose()
+    {
+        // 1. Scenarios collection is read-only and direct EditingService calls obey the active run lock.
+        var project = CreateLongScenarioProject(out var scenario);
+        var (vm, _, _, session) = CreateViewModel(project, out var io);
+        session.CurrentSolutionPath = "service-lock-and-dispose.json";
+        vm.Activate();
+
+        Assert.That(((ICollection<AutomationScenarioViewModel>)vm.Scenarios!).IsReadOnly, Is.True);
+
+        await vm.SingleStepAsync().ConfigureAwait(false);
+        Assert.That(vm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused));
+
+        var seedBlocked = AutomationScenarioEditingService.SetCounterSeed(session, project, vm.SelectedScenario!, 3, 77);
+        var deleteBlocked = AutomationScenarioEditingService.DeleteScenario(session, session.SelectedProject!, vm.SelectedScenario!);
+        await Task.Delay(30).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(seedBlocked, Is.False);
+            Assert.That(deleteBlocked, Is.False);
+            Assert.That(scenario.InitialState.CounterSeeds, Is.Empty);
+            Assert.That(project.AutomationScenarios, Has.Count.EqualTo(1));
+            io.Verify(x => x.SaveAsync(It.IsAny<Solution>(), It.IsAny<string>()), Times.Never);
+        }
+
+        // 2. Synchronous Dispose() starts cancellation on active run, and subsequent DisposeAsync() awaits drain completion.
+        var drainGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (syncVm, syncService, _, _) = CreateViewModel(CreateLongScenarioProject(out _));
+        AttachDrainParticipantHook(syncService, () => drainGate.Task);
+        syncVm.Activate();
+        await syncVm.SingleStepAsync().ConfigureAwait(false);
+        Assert.That(syncVm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused));
+
+        InvokeSyncDispose(syncVm);
+        var asyncDrainAfterSyncDispose = syncVm.DisposeAsync().AsTask();
+        await Task.Delay(40).ConfigureAwait(false);
+        Assert.That(asyncDrainAfterSyncDispose.IsCompleted, Is.False, "DisposeAsync after sync Dispose must await pending drain.");
+
+        drainGate.SetResult();
+        await asyncDrainAfterSyncDispose.ConfigureAwait(false);
+        Assert.That(syncService.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+
+        // 3. In-flight control continuation returning after DeactivateAsync() must not overwrite UI state or errors.
+        var midDispatcher = new ControllableUiDispatcher();
+        var (midVm, _, _, _) = CreateViewModel(CreateLongScenarioProject(out var midScenario), midDispatcher);
+        midScenario.Inputs[1].AtTicks = TimeSpan.FromMilliseconds(300).Ticks;
+        midVm.Activate();
+
+        // Step through tick 0 so the VM sits in Paused state before resuming across the 300 ms virtual gap.
+        await midVm.SingleStepAsync().ConfigureAwait(false);
+        midDispatcher.FlushAll();
+        Assert.That(midVm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused));
+
+        var previousSyncContext = SynchronizationContext.Current;
+        var manualSyncContext = new QueuedSynchronizationContext();
+        Task<AutomationControlResult> inFlightPlayTask;
+        SynchronizationContext.SetSynchronizationContext(manualSyncContext);
+        try
+        {
+            inFlightPlayTask = midVm.PlayAsync();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousSyncContext);
+        }
+
+        Assert.That(inFlightPlayTask.IsCompleted, Is.False, "PlayAsync should be waiting across the 300 ms virtual gap.");
+
+        // DeactivateAsync cancels the running play, finishes drainage, sets _isActivated = false,
+        // and advances notification generation BEFORE we pump PlayAsync's ConfigureAwait(true) continuation.
+        var deactivated = await midVm.DeactivateAsync().ConfigureAwait(false);
+        midDispatcher.FlushAll();
+        await WaitUntilAsync(() => manualSyncContext.Count > 0).ConfigureAwait(false);
+
+        // Now pump PlayAsync's continuation; ApplyControlResult must recognize stale generation and NOT overwrite state.
+        manualSyncContext.DrainAll();
+        var playResult = await inFlightPlayTask.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(deactivated.Accepted, Is.True);
+            Assert.That(playResult.State, Is.EqualTo(AutomationRunnerState.Cancelled));
+            Assert.That(midVm.IsActivated, Is.False);
+            Assert.That(midVm.RunnerState, Is.EqualTo(AutomationRunnerState.Paused), "Stale control continuation must not overwrite UI state after DeactivateAsync.");
+            Assert.That(midVm.ControlErrorCode, Is.Null);
+        }
+
+        await vm.DisposeAsync().ConfigureAwait(false);
+        await midVm.DisposeAsync().ConfigureAwait(false);
+    }
+
     private static (AutomationTestbenchViewModel Vm, AutomationTestbenchService Service, Mock<IDialogService> Dialog, SolutionSession Session)
         CreateViewModel(
             Project project,
@@ -624,6 +718,8 @@ internal static class AutomationTestbenchViewModelTests
             Expression.Lambda(hookDelegateType, call, runtimeParam).Compile());
     }
 
+    private static void InvokeSyncDispose(AutomationTestbenchViewModel viewModel) => viewModel.Dispose();
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)
@@ -655,6 +751,23 @@ internal static class AutomationTestbenchViewModelTests
             while (_queue.TryDequeue(out var action))
             {
                 action();
+            }
+        }
+    }
+
+    private sealed class QueuedSynchronizationContext : SynchronizationContext
+    {
+        private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _posts = new();
+
+        public int Count => _posts.Count;
+
+        public override void Post(SendOrPostCallback d, object? state) => _posts.Enqueue((d, state));
+
+        public void DrainAll()
+        {
+            while (_posts.TryDequeue(out var item))
+            {
+                item.Callback(item.State);
             }
         }
     }

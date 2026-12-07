@@ -315,7 +315,7 @@ internal static class AutomationScenarioEditingTests
             scenarioVm.InitialState = updatedInitialState;
             session.History.CommitCoalescing();
 
-            await WaitUntilAsync(() => savedPayloads.Count >= 3).ConfigureAwait(false);
+            await WaitUntilAsync(() => GetSavedCount(savedPayloads) >= 3).ConfigureAwait(false);
 
             using (Assert.EnterMultipleScope())
             {
@@ -366,7 +366,7 @@ internal static class AutomationScenarioEditingTests
             }
 
             // Structured mutation for inputs & expectations is also undoable and triggers save.
-            var savesBeforeMutation = savedPayloads.Count;
+            var savesBeforeMutation = GetSavedCount(savedPayloads);
             AutomationScenarioEditingService.ApplyScenarioMutation(
                 session,
                 project,
@@ -380,7 +380,7 @@ internal static class AutomationScenarioEditingTests
                     IsActive = true
                 }));
 
-            await WaitUntilAsync(() => savedPayloads.Count > savesBeforeMutation).ConfigureAwait(false);
+            await WaitUntilAsync(() => GetSavedCount(savedPayloads) > savesBeforeMutation).ConfigureAwait(false);
             Assert.That(scenarioVm.Inputs.Single().AtMilliseconds, Is.EqualTo(150.0));
             session.History.Undo();
             Assert.That(scenarioVm.Inputs, Is.Empty);
@@ -433,12 +433,12 @@ internal static class AutomationScenarioEditingTests
                     m.PlaybackSpeed = 1.5;
                 });
 
-            await WaitUntilAsync(() => savedPayloads.Count > savesBefore).ConfigureAwait(false);
+            await WaitUntilAsync(() => GetSavedCount(savedPayloads) > savesBefore).ConfigureAwait(false);
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(applied, Is.True);
                 Assert.That(session.History.UndoCount, Is.EqualTo(historyBefore + 1));
-                Assert.That(savedPayloads, Has.Count.EqualTo(savesBefore + 1));
+                Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBefore + 1));
             }
 
             // 2. Direct Refresh() triggers zero history entries and zero saves.
@@ -447,7 +447,7 @@ internal static class AutomationScenarioEditingTests
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(session.History.UndoCount, Is.EqualTo(historyBefore + 1));
-                Assert.That(savedPayloads, Has.Count.EqualTo(savesBefore + 1));
+                Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBefore + 1));
             }
 
             // 3. Name uniqueness check (case-insensitive, trimmed, excludes own scenario ID).
@@ -495,9 +495,51 @@ internal static class AutomationScenarioEditingTests
                 Assert.That(session.History.Redo(), Is.True);
                 Assert.That(primaryVm.Expectations, Is.Empty);
             }
+
+            // Let pending Redo auto-save finish before baselining save counts for negative guard assertions.
+            await WaitUntilAsync(() => !session.HasUnsavedChanges).ConfigureAwait(false);
+            await Task.Delay(30).ConfigureAwait(false);
+
+            // 5. Validation & exception rollback inside ApplyScenarioMutation:
+            var undoBeforeGuards = session.History.UndoCount;
+            var savesBeforeGuards = GetSavedCount(savedPayloads);
+            var originalId = primary.Id;
+
+            var dupRejected = AutomationScenarioEditingService.ApplyScenarioMutation(
+                session, project, primaryVm, "Duplicate rename", m => m.Name = "  sibling ");
+            var blankRejected = AutomationScenarioEditingService.ApplyScenarioMutation(
+                session, project, primaryVm, "Blank rename", m => m.Name = "  ");
+            var idRejected = AutomationScenarioEditingService.ApplyScenarioMutation(
+                session, project, primaryVm, "Mutate ID", m => m.Id = Guid.NewGuid());
+            Assert.Throws<InvalidOperationException>(() =>
+                AutomationScenarioEditingService.ApplyScenarioMutation(
+                    session,
+                    project,
+                    primaryVm,
+                    "Partial fault",
+                    m =>
+                    {
+                        m.PlaybackSpeed = 9.0;
+                        throw new InvalidOperationException("Boom");
+                    }));
+
+            await Task.Delay(30).ConfigureAwait(false);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(dupRejected, Is.False);
+                Assert.That(blankRejected, Is.False);
+                Assert.That(idRejected, Is.False);
+                Assert.That(primary.Id, Is.EqualTo(originalId));
+                Assert.That(primary.Name, Is.EqualTo("Primary Updated"));
+                Assert.That(primary.PlaybackSpeed, Is.EqualTo(1.5));
+                Assert.That(session.History.UndoCount, Is.EqualTo(undoBeforeGuards));
+                Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBeforeGuards));
+            }
         }
         finally
         {
+            await WaitUntilAsync(() => GetSavedCount(savedPayloads) > 0).ConfigureAwait(false);
+            await Task.Delay(30).ConfigureAwait(false);
             tempDir.Delete(recursive: true);
         }
     }
@@ -586,6 +628,14 @@ internal static class AutomationScenarioEditingTests
                 return (true, path, (string?)null);
             });
         return io.Object;
+    }
+
+    private static int GetSavedCount(List<string> savedPayloads)
+    {
+        lock (savedPayloads)
+        {
+            return savedPayloads.Count;
+        }
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

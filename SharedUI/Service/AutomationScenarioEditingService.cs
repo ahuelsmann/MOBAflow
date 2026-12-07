@@ -264,6 +264,12 @@ public sealed class AutomationScenarioEditingService
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(scenario);
 
+        if (project.AutomationScenarios.FirstOrDefault(s => s.EditLockPredicate?.Invoke() == true) is { } lockedVm)
+        {
+            lockedVm.EditBlockedCallback?.Invoke("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            throw new InvalidOperationException("Scenario definitions are locked while a testbench run is active.");
+        }
+
         var viewModel = ProjectViewModel.CreateAutomationScenarioViewModel(scenario);
         SolutionHistoryEdits.Add(
             session,
@@ -306,6 +312,12 @@ public sealed class AutomationScenarioEditingService
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(scenarioViewModel);
+
+        if (scenarioViewModel.EditLockPredicate?.Invoke() == true)
+        {
+            scenarioViewModel.EditBlockedCallback?.Invoke("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            return false;
+        }
 
         return SolutionHistoryEdits.Remove(
             session,
@@ -581,9 +593,67 @@ public sealed class AutomationScenarioEditingService
         ArgumentException.ThrowIfNullOrWhiteSpace(description);
         ArgumentNullException.ThrowIfNull(mutate);
 
+        if (scenarioViewModel.EditLockPredicate?.Invoke() == true)
+        {
+            scenarioViewModel.EditBlockedCallback?.Invoke("control.editing_locked", "Scenario definitions are locked while a testbench run is active.");
+            return false;
+        }
+
         var target = scenarioViewModel.Model;
+        var originalId = target.Id;
+        var originalTrimmedName = target.Name?.Trim() ?? string.Empty;
         var beforeJson = JsonSerializer.Serialize(target, JsonOptions.Compact);
-        mutate(target);
+
+        try
+        {
+            mutate(target);
+        }
+        catch
+        {
+            RestoreFromSnapshot(target, beforeJson);
+            using (session.SuppressAutoSave())
+            {
+                scenarioViewModel.Refresh();
+            }
+
+            throw;
+        }
+
+        if (target.Id != originalId)
+        {
+            RestoreFromSnapshot(target, beforeJson);
+            using (session.SuppressAutoSave())
+            {
+                scenarioViewModel.Refresh();
+            }
+
+            scenarioViewModel.EditBlockedCallback?.Invoke("scenario.immutable_id", "Scenario identifier cannot be changed.");
+            return false;
+        }
+
+        var candidateTrimmedName = target.Name?.Trim() ?? string.Empty;
+        var nameChanged = !string.Equals(originalTrimmedName, candidateTrimmedName, StringComparison.Ordinal);
+        if (nameChanged)
+        {
+            if (IsNameInvalidOrDuplicate(project, candidateTrimmedName, originalId))
+            {
+                RestoreFromSnapshot(target, beforeJson);
+                using (session.SuppressAutoSave())
+                {
+                    scenarioViewModel.Refresh();
+                }
+
+                scenarioViewModel.EditBlockedCallback?.Invoke(
+                    string.IsNullOrWhiteSpace(candidateTrimmedName) ? "scenario.invalid_name" : "scenario.duplicate_name",
+                    string.IsNullOrWhiteSpace(candidateTrimmedName)
+                        ? "Scenario name must not be empty."
+                        : $"Scenario name '{candidateTrimmedName}' already exists in this project.");
+                return false;
+            }
+
+            target.Name = candidateTrimmedName;
+        }
+
         var afterJson = JsonSerializer.Serialize(target, JsonOptions.Compact);
 
         if (string.Equals(beforeJson, afterJson, StringComparison.Ordinal))
@@ -684,6 +754,7 @@ public sealed class AutomationScenarioEditingService
         var snapshot = JsonSerializer.Deserialize<AutomationScenario>(json, JsonOptions.Compact)
             ?? throw new InvalidOperationException("Failed to deserialize automation scenario snapshot.");
 
+        target.Id = snapshot.Id;
         target.Name = snapshot.Name;
         target.PlaybackSpeed = snapshot.PlaybackSpeed;
 

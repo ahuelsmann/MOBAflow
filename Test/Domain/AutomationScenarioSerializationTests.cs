@@ -61,7 +61,11 @@ internal static class AutomationScenarioSerializationTests
             SelectedWorkflowIds = { workflow.Id },
             InitialState = new AutomationInitialState
             {
-                CounterSeeds = { new AutomationCounterSeed { InPort = 3, Count = 10 } },
+                CounterSeeds =
+                {
+                    new AutomationCounterSeed { InPort = 3, Count = 10 },
+                    new AutomationCounterSeed { InPort = 4, Count = ulong.MaxValue }
+                },
                 JourneyStates =
                 {
                     new JourneyInitialState
@@ -211,8 +215,11 @@ internal static class AutomationScenarioSerializationTests
                 Assert.That(restoredScenario.PlaybackSpeed, Is.EqualTo(1.75));
                 Assert.That(restoredScenario.SelectedJourneyIds, Is.EqualTo(new[] { journey.Id }));
                 Assert.That(restoredScenario.SelectedWorkflowIds, Is.EqualTo(new[] { workflow.Id }));
-                Assert.That(restoredScenario.InitialState.CounterSeeds.Single().InPort, Is.EqualTo(3u));
-                Assert.That(restoredScenario.InitialState.CounterSeeds.Single().Count, Is.EqualTo(10UL));
+                Assert.That(restoredScenario.InitialState.CounterSeeds, Has.Count.EqualTo(2));
+                Assert.That(restoredScenario.InitialState.CounterSeeds[0].InPort, Is.EqualTo(3u));
+                Assert.That(restoredScenario.InitialState.CounterSeeds[0].Count, Is.EqualTo(10UL));
+                Assert.That(restoredScenario.InitialState.CounterSeeds[1].InPort, Is.EqualTo(4u));
+                Assert.That(restoredScenario.InitialState.CounterSeeds[1].Count, Is.EqualTo(ulong.MaxValue));
                 Assert.That(restoredScenario.InitialState.JourneyStates.Single().CurrentStopId, Is.EqualTo(stop2.Id));
                 Assert.That(restoredScenario.InitialState.JourneyStates.Single().CurrentStopIndex, Is.EqualTo(1));
                 Assert.That(restoredScenario.Inputs.Single().Id, Is.EqualTo(inputId));
@@ -485,7 +492,7 @@ internal static class AutomationScenarioSerializationTests
         "string" => instance.ValueKind == JsonValueKind.String,
         "boolean" => instance.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "null" => instance.ValueKind == JsonValueKind.Null,
-        "integer" => instance.ValueKind == JsonValueKind.Number && instance.TryGetInt64(out _),
+        "integer" => instance.ValueKind == JsonValueKind.Number && (instance.TryGetInt64(out _) || instance.TryGetUInt64(out _)),
         "number" => instance.ValueKind == JsonValueKind.Number,
         _ => true
     };
