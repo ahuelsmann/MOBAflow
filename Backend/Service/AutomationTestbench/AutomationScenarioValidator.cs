@@ -310,6 +310,26 @@ public sealed class AutomationScenarioValidator(IWorkflowValidator workflowValid
         {
             issues.Add(new AutomationValidationIssue("expectation.illegal_field", "expectations.targetStationId", $"TargetStationId field is invalid for effect kind '{effect.Kind}'."));
         }
+
+        if (effect.Address is not null
+            && effect.Kind is not (AutomationEffectKind.Command
+                or AutomationEffectKind.Drive
+                or AutomationEffectKind.Function
+                or AutomationEffectKind.Turnout
+                or AutomationEffectKind.SignalAspect
+                or AutomationEffectKind.Whistle))
+        {
+            issues.Add(new AutomationValidationIssue("expectation.illegal_field", "expectations.address", $"Address field is invalid for effect kind '{effect.Kind}'."));
+        }
+
+        if (effect.LocomotiveId is not null
+            && effect.Kind is not (AutomationEffectKind.Command
+                or AutomationEffectKind.Drive
+                or AutomationEffectKind.Function
+                or AutomationEffectKind.Whistle))
+        {
+            issues.Add(new AutomationValidationIssue("expectation.illegal_field", "expectations.locomotiveId", $"LocomotiveId field is invalid for effect kind '{effect.Kind}'."));
+        }
     }
 
     private static void ValidateInvocationExpectation(
@@ -334,7 +354,25 @@ public sealed class AutomationScenarioValidator(IWorkflowValidator workflowValid
         IReadOnlyDictionary<Guid, Journey> journeysById,
         List<AutomationValidationIssue> issues)
     {
-        if (state.TargetKind != AutomationStateTargetKind.Journey || state.JourneyId is not { } journeyId)
+        if (state.TargetKind == AutomationStateTargetKind.Counter)
+        {
+            if (state.JourneyId is not null
+                || state.ExpectedIsActive is not null
+                || state.ExpectedCurrentStopId is not null
+                || state.ExpectedCurrentStopIndex is not null)
+            {
+                issues.Add(new AutomationValidationIssue("expectation.illegal_field", "expectations.state", "Counter StateExpectation cannot specify journey state fields."));
+            }
+
+            return;
+        }
+
+        if (state.InPort is not null || state.ExpectedCount is not null)
+        {
+            issues.Add(new AutomationValidationIssue("expectation.illegal_field", "expectations.state", "Journey StateExpectation cannot specify counter state fields."));
+        }
+
+        if (state.JourneyId is not { } journeyId)
         {
             return;
         }

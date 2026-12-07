@@ -7,20 +7,6 @@ using Common.Configuration;
 using Domain;
 
 /// <summary>
-/// Terminal outcome category of one isolated automation testbench run.
-/// </summary>
-public enum AutomationRunStatus
-{
-    InvalidScenario,
-    CompletedWithoutExpectations,
-    Passed,
-    Mismatch,
-    ExecutionFailed,
-    Cancelled,
-    TestbenchError
-}
-
-/// <summary>
 /// Execution lifecycle state of the stateful <see cref="AutomationTestbenchService"/> runner.
 /// </summary>
 public enum AutomationRunnerState
@@ -61,45 +47,6 @@ public sealed class AutomationRunRequest
 
     /// <summary>Gets an optional non-silent trace entry capacity limit.</summary>
     public int? MaxTraceEntries { get; init; }
-}
-
-/// <summary>
-/// Safe terminal result, snapshots, and complete available trace of one isolated scenario execution.
-/// </summary>
-public sealed class AutomationRunResult
-{
-    /// <summary>Gets the opaque per-run identifier.</summary>
-    public required Guid RunId { get; init; }
-
-    /// <summary>Gets the terminal run outcome category.</summary>
-    public required AutomationRunStatus Status { get; init; }
-
-    /// <summary>Gets whether execution ran exclusively inside the isolated synthetic graph.</summary>
-    public bool IsIsolated { get; } = true;
-
-    /// <summary>Gets pre-run validation issues when <see cref="Status"/> is <see cref="AutomationRunStatus.InvalidScenario"/>.</summary>
-    public IReadOnlyList<AutomationValidationIssue> ValidationIssues { get; init; } = [];
-
-    /// <summary>Gets the complete safe trace captured up to completion, failure, or cancellation.</summary>
-    public AutomationTrace Trace { get; init; } = AutomationTrace.Empty;
-
-    /// <summary>Gets the boundary snapshot captured immediately after seeding and before any synthetic input.</summary>
-    public AutomationInitialStateSnapshot InitialState { get; init; } = AutomationInitialStateSnapshot.Empty;
-
-    /// <summary>Gets the boundary snapshot captured at run end.</summary>
-    public AutomationInitialStateSnapshot FinalState { get; init; } = AutomationInitialStateSnapshot.Empty;
-
-    /// <summary>Gets a safe non-sensitive failure code when <see cref="Status"/> is an error or cancellation.</summary>
-    public string? ErrorCode { get; init; }
-
-    /// <summary>Gets the failing workflow identifier when a workflow execution fault occurred.</summary>
-    public Guid? FailedWorkflowId { get; init; }
-
-    /// <summary>Gets the failing action identifier when a workflow execution fault occurred.</summary>
-    public Guid? FailedActionId { get; init; }
-
-    /// <summary>Gets the correlation identifier of the failing workflow invocation.</summary>
-    public Guid? FailedCorrelationId { get; init; }
 }
 
 /// <summary>
@@ -375,14 +322,34 @@ public sealed class AutomationTestbenchService
             var finalState = runtime.CaptureStateSnapshot();
             runtime.CompleteAndSeal();
             var trace = runtime.SnapshotTrace();
+            await runtime.DisposeAsync().ConfigureAwait(false);
+
+            if (runtime.HasDrainFailure || runtime.HasTestbenchFault || trace.HasCaptureFailure)
+            {
+                return BuildResult(
+                    runId,
+                    AutomationRunStatus.TestbenchError,
+                    initialState,
+                    runtime,
+                    trace.CaptureFailureCode ?? (runtime.HasDrainFailure ? "testbench.drain_failed" : null));
+            }
+
+            var comparison = AutomationScenarioComparer.Compare(request.Scenario, trace, initialState, finalState);
+            var terminalStatus = !comparison.HasExpectations
+                ? AutomationRunStatus.CompletedWithoutExpectations
+                : comparison.AllPassed
+                    ? AutomationRunStatus.Passed
+                    : AutomationRunStatus.Mismatch;
 
             return new AutomationRunResult
             {
                 RunId = runId,
-                Status = AutomationRunStatus.CompletedWithoutExpectations,
+                Status = terminalStatus,
                 InitialState = initialState,
                 FinalState = finalState,
-                Trace = trace
+                Trace = trace,
+                ComparisonOutcomes = comparison.Outcomes,
+                FirstMismatch = comparison.FirstMismatch
             };
         }
         finally
@@ -1364,6 +1331,8 @@ public sealed class AutomationTestbenchService
 
             AutomationRunStatus terminalStatus;
             string? explicitErrorCode = null;
+            AutomationComparisonResult? comparison = null;
+            AutomationInitialStateSnapshot? completedFinalState = null;
             try
             {
                 if (finalizeAsCancelled)
@@ -1393,8 +1362,27 @@ public sealed class AutomationTestbenchService
                 }
                 else
                 {
+                    completedFinalState = runtime.CaptureStateSnapshot();
                     runtime.CompleteAndSeal();
-                    terminalStatus = AutomationRunStatus.CompletedWithoutExpectations;
+                    var completedTrace = runtime.SnapshotTrace();
+                    if (runtime.HasTestbenchFault || completedTrace.HasCaptureFailure)
+                    {
+                        terminalStatus = AutomationRunStatus.TestbenchError;
+                        explicitErrorCode = completedTrace.CaptureFailureCode;
+                    }
+                    else
+                    {
+                        comparison = AutomationScenarioComparer.Compare(
+                            scenario,
+                            completedTrace,
+                            initialState,
+                            completedFinalState);
+                        terminalStatus = !comparison.HasExpectations
+                            ? AutomationRunStatus.CompletedWithoutExpectations
+                            : comparison.AllPassed
+                                ? AutomationRunStatus.Passed
+                                : AutomationRunStatus.Mismatch;
+                    }
                 }
 
                 if (!runtime.HasDrainFailure)
@@ -1404,6 +1392,7 @@ public sealed class AutomationTestbenchService
                     {
                         terminalStatus = AutomationRunStatus.TestbenchError;
                         explicitErrorCode = "testbench.drain_failed";
+                        comparison = null;
                     }
                 }
             }
@@ -1412,10 +1401,18 @@ public sealed class AutomationTestbenchService
                 runtime.RecordTestbenchFault("testbench.drain_failed");
                 terminalStatus = AutomationRunStatus.TestbenchError;
                 explicitErrorCode = "testbench.drain_failed";
+                comparison = null;
                 _ = ex;
             }
 
-            var terminalResult = BuildResult(session.RunId, terminalStatus, initialState, runtime, explicitErrorCode);
+            var terminalResult = BuildResult(
+                session.RunId,
+                terminalStatus,
+                initialState,
+                runtime,
+                explicitErrorCode,
+                completedFinalState,
+                comparison);
 
             var terminalRunnerState = MapTerminalState(terminalStatus);
             AutomationRunnerState previousState;
@@ -1708,7 +1705,9 @@ public sealed class AutomationTestbenchService
         AutomationRunStatus status,
         AutomationInitialStateSnapshot initialState,
         IsolatedAutomationRuntime runtime,
-        string? explicitErrorCode = null)
+        string? explicitErrorCode = null,
+        AutomationInitialStateSnapshot? finalState = null,
+        AutomationComparisonResult? comparison = null)
     {
         var (faultCode, workflowId, actionId, correlationId) = runtime.GetFaultDetails();
         return new AutomationRunResult
@@ -1716,8 +1715,10 @@ public sealed class AutomationTestbenchService
             RunId = runId,
             Status = status,
             InitialState = initialState,
-            FinalState = runtime.CaptureStateSnapshot(),
+            FinalState = finalState ?? runtime.CaptureStateSnapshot(),
             Trace = runtime.SnapshotTrace(),
+            ComparisonOutcomes = comparison?.Outcomes ?? [],
+            FirstMismatch = comparison?.FirstMismatch,
             ErrorCode = explicitErrorCode ?? faultCode,
             FailedWorkflowId = workflowId,
             FailedActionId = actionId,
