@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.SharedUI.Desktop.ViewModel;
 
+using Backend.Service.AutomationTestbench;
+
 using CommunityToolkit.Mvvm.Input;
 
 using Domain;
@@ -35,12 +37,76 @@ public partial class MainWindowViewModel
     /// <summary>Gets the view model of the loaded solution.</summary>
     public SolutionViewModel? SolutionViewModel => _session.SolutionViewModel;
 
-    /// <summary>Gets or sets the selected project.</summary>
+    private string? _transitionErrorMessage;
+
+    /// <summary>Gets the recoverable error message when an isolated testbench drain blocks a transition.</summary>
+    public string? TransitionErrorMessage
+    {
+        get => _transitionErrorMessage;
+        private set
+        {
+            if (SetProperty(ref _transitionErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasTransitionError));
+            }
+        }
+    }
+
+    /// <summary>Gets whether a guarded context transition was blocked by a failed testbench drain.</summary>
+    public bool HasTransitionError => !string.IsNullOrWhiteSpace(TransitionErrorMessage);
+
+    /// <summary>Gets or sets the selected project synchronously when no testbench drain is required.</summary>
     public ProjectViewModel? SelectedProject
     {
         get => _session.SelectedProject;
-        set => _session.SelectedProject = value;
+        set
+        {
+            if (ReferenceEquals(_session.SelectedProject, value))
+            {
+                return;
+            }
+
+            if (_runGuard is { RequiresDrainBeforeTransition: true })
+            {
+                throw new InvalidOperationException(
+                    "SelectedProject cannot be changed synchronously while an isolated automation testbench run requires drainage. Use SelectProjectCommand instead.");
+            }
+
+            _session.SelectedProject = value;
+        }
     }
+
+    /// <summary>Awaits any required isolated testbench drainage and commits <paramref name="project"/> as selected.</summary>
+    [RelayCommand]
+    public async Task<bool> SelectProjectAsync(ProjectViewModel? project, CancellationToken cancellationToken = default)
+    {
+        if (ReferenceEquals(_session.SelectedProject, project))
+        {
+            return true;
+        }
+
+        TransitionErrorMessage = null;
+
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync(cancellationToken).ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            ReportDrainFailure(transition.ControlResult);
+            return false;
+        }
+
+        var committed = await _session.SelectProjectAsync(project, cancellationToken).ConfigureAwait(true);
+        if (!committed && _runGuard?.LastDrainFailure is { } failure)
+        {
+            ReportDrainFailure(failure);
+        }
+
+        return committed;
+    }
+
+    [RelayCommand]
+    private void DismissTransitionError() => TransitionErrorMessage = null;
 
     /// <summary>Gets or sets the selected journey.</summary>
     public JourneyViewModel? SelectedJourney
@@ -117,18 +183,76 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private async Task NewSolutionAsync()
     {
-        if (await ConfirmStopTrainsAsync("Creating a new solution").ConfigureAwait(true))
+        if (!await ConfirmStopTrainsAsync("Creating a new solution").ConfigureAwait(true))
+        {
+            return;
+        }
+
+        TransitionErrorMessage = null;
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            ReportDrainFailure(transition.ControlResult);
+            return;
+        }
+
+        try
         {
             await _session.NewSolutionAsync().ConfigureAwait(true);
+        }
+        catch (InvalidOperationException ex) when (_runGuard?.LastDrainFailure is not null)
+        {
+            ReportDrainFailure(_runGuard.LastDrainFailure, ex);
         }
     }
 
     [RelayCommand]
     private async Task LoadSolutionAsync()
     {
-        if (await ConfirmStopTrainsAsync("Opening another solution").ConfigureAwait(true))
+        if (!await ConfirmStopTrainsAsync("Opening another solution").ConfigureAwait(true))
+        {
+            return;
+        }
+
+        TransitionErrorMessage = null;
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            ReportDrainFailure(transition.ControlResult);
+            return;
+        }
+
+        try
         {
             await _session.LoadSolutionAsync().ConfigureAwait(true);
+        }
+        catch (InvalidOperationException ex) when (_runGuard?.LastDrainFailure is not null)
+        {
+            ReportDrainFailure(_runGuard.LastDrainFailure, ex);
+        }
+    }
+
+    private void OnTestbenchDrainFailed(object? sender, AutomationTestbenchDrainFailedEventArgs args)
+    {
+        _ = sender;
+        ReportDrainFailure(args.Failure);
+    }
+
+    private void ReportDrainFailure(AutomationControlResult failure, Exception? exception = null)
+    {
+        _ = exception;
+        var message = failure.ControlErrorMessage ?? "Isolated testbench drain failed; current context is preserved.";
+        if (_uiDispatcher is not null)
+        {
+            _uiDispatcher.InvokeOnUi(() => TransitionErrorMessage = message);
+        }
+        else
+        {
+            TransitionErrorMessage = message;
         }
     }
 

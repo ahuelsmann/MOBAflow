@@ -12,25 +12,99 @@ using Interface;
 /// </summary>
 internal sealed class RecordingLocomotiveFunctionCommandGateway(
     AutomationTraceRecorder recorder,
-    Project project) : ILocomotiveFunctionCommandGateway
+    Project project,
+    VirtualAutomationClock clock) : ILocomotiveFunctionCommandGateway
 {
+    private readonly Lock _sync = new();
     private readonly AutomationTraceRecorder _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
     private readonly Project _project = project ?? throw new ArgumentNullException(nameof(project));
+    private readonly VirtualAutomationClock _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+    private readonly Dictionary<(int Address, int FunctionIndex), WhistleContributorBucket> _activeContributors = [];
 
     public bool IsConnected => true;
+
+    /// <summary>
+    /// Records an active synthetic feedback pulse against any enabled whistle rule for <paramref name="inPort"/>
+    /// so coalesced whistle effects preserve all contributing inputs and rules without leaking delayed triggers
+    /// into earlier pulses that end before the delay elapses.
+    /// </summary>
+    public void RecordFeedbackTrigger(Guid inputId, int inPort)
+    {
+        if (inPort <= 0)
+        {
+            return;
+        }
+
+        var nowTicks = _clock.GetTimestamp();
+        var matchingRules = _project.LocomotiveWhistleRules
+            .Where(r => r.Enabled && r.InPort == inPort && r.FindIssues().Count == 0)
+            .Join(
+                _project.Locomotives.Where(l => l.DigitalAddress is not null),
+                rule => rule.LocomotiveId,
+                loco => loco.Id,
+                (rule, loco) => (
+                    Address: checked((int)loco.DigitalAddress!.Value),
+                    rule.FunctionIndex,
+                    RuleId: rule.Id,
+                    rule.LocomotiveId,
+                    InPort: (uint)inPort,
+                    EffectiveAtTicks: nowTicks + TimeSpan.FromMilliseconds(rule.DelayMilliseconds).Ticks));
+
+        lock (_sync)
+        {
+            foreach (var (address, functionIndex, ruleId, locomotiveId, rulePort, effectiveAtTicks) in matchingRules)
+            {
+                var key = (address, functionIndex);
+                if (!_activeContributors.TryGetValue(key, out var bucket))
+                {
+                    bucket = new WhistleContributorBucket();
+                    _activeContributors.Add(key, bucket);
+                }
+
+                bucket.AddPending(ruleId, locomotiveId, rulePort, inputId, effectiveAtTicks);
+            }
+        }
+    }
 
     public Task SetFunctionAsync(int address, int functionIndex, bool isOn, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var matchingRules = _project.LocomotiveWhistleRules
-            .Where(r => r.Enabled && r.FunctionIndex == functionIndex)
-            .Join(
-                _project.Locomotives.Where(l => l.DigitalAddress == address),
-                rule => rule.LocomotiveId,
-                loco => loco.Id,
-                (rule, _) => rule.Id)
-            .ToArray();
+        var nowTicks = _clock.GetTimestamp();
+        Guid[] contributingRules = [];
+        Guid[] contributingInputs = [];
+        uint[] contributingPorts = [];
+        Guid[] contributingLocos = [];
+        AutomationWhistleContributor[] contributors = [];
+        lock (_sync)
+        {
+            var key = (address, functionIndex);
+            if (_activeContributors.TryGetValue(key, out var bucket))
+            {
+                bucket.PromoteDueTriggers(nowTicks);
+                if (bucket.ActiveContributors.Count > 0)
+                {
+                    contributors = [.. bucket.ActiveContributors];
+                    contributingRules = [.. bucket.ActiveRuleIds];
+                    contributingInputs = [.. bucket.ActiveInputIds];
+                    contributingPorts = [.. bucket.ActiveInPorts];
+                    contributingLocos = [.. bucket.ActiveLocomotiveIds];
+                }
+
+                if (!isOn)
+                {
+                    bucket.ClearActive();
+                    if (!bucket.HasPendingTriggers)
+                    {
+                        _activeContributors.Remove(key);
+                    }
+                }
+            }
+        }
+
+        uint? singlePort = contributingPorts.Length == 1 ? contributingPorts[0] : null;
+        Guid? singleLoco = contributingLocos.Length == 1 ? contributingLocos[0] : null;
+        Guid? singleInput = contributingInputs.Length == 1 ? contributingInputs[0] : null;
 
         _recorder.TryRecord(
             Guid.Empty,
@@ -41,16 +115,91 @@ internal sealed class RecordingLocomotiveFunctionCommandGateway(
                 TimestampUtc = ts,
                 CorrelationId = corr,
                 Kind = AutomationTraceEntryKind.EffectRecorded,
+                InputId = singleInput,
+                InPort = singlePort,
                 Effect = new AutomationRecordedEffect
                 {
                     Kind = AutomationEffectKind.Whistle,
+                    InPort = singlePort,
+                    LocomotiveId = singleLoco,
                     Address = address,
                     FunctionIndex = functionIndex,
                     IsOn = isOn,
-                    ContributingRuleIds = matchingRules
+                    ContributingRuleIds = contributingRules,
+                    ContributingInputIds = contributingInputs,
+                    ContributingInPorts = contributingPorts,
+                    ContributingLocomotiveIds = contributingLocos,
+                    WhistleContributors = contributors
                 }
             });
 
         return Task.CompletedTask;
+    }
+
+    private sealed class WhistleContributorBucket
+    {
+        private readonly List<(Guid RuleId, Guid LocomotiveId, uint InPort, Guid InputId, long EffectiveAtTicks)> _pending = [];
+
+        public List<AutomationWhistleContributor> ActiveContributors { get; } = [];
+        public List<Guid> ActiveRuleIds { get; } = [];
+        public List<Guid> ActiveInputIds { get; } = [];
+        public List<uint> ActiveInPorts { get; } = [];
+        public List<Guid> ActiveLocomotiveIds { get; } = [];
+        public bool HasPendingTriggers => _pending.Count > 0;
+
+        public void AddPending(Guid ruleId, Guid locomotiveId, uint inPort, Guid inputId, long effectiveAtTicks)
+        {
+            _pending.Add((ruleId, locomotiveId, inPort, inputId, effectiveAtTicks));
+        }
+
+        public void PromoteDueTriggers(long nowTicks)
+        {
+            for (var i = 0; i < _pending.Count;)
+            {
+                var entry = _pending[i];
+                if (entry.EffectiveAtTicks <= nowTicks)
+                {
+                    var contributor = new AutomationWhistleContributor(entry.RuleId, entry.InputId, entry.InPort, entry.LocomotiveId);
+                    if (!ActiveContributors.Contains(contributor))
+                    {
+                        ActiveContributors.Add(contributor);
+                    }
+
+                    if (!ActiveRuleIds.Contains(entry.RuleId))
+                    {
+                        ActiveRuleIds.Add(entry.RuleId);
+                    }
+
+                    if (entry.InputId != Guid.Empty && !ActiveInputIds.Contains(entry.InputId))
+                    {
+                        ActiveInputIds.Add(entry.InputId);
+                    }
+
+                    if (entry.InPort > 0 && !ActiveInPorts.Contains(entry.InPort))
+                    {
+                        ActiveInPorts.Add(entry.InPort);
+                    }
+
+                    if (entry.LocomotiveId != Guid.Empty && !ActiveLocomotiveIds.Contains(entry.LocomotiveId))
+                    {
+                        ActiveLocomotiveIds.Add(entry.LocomotiveId);
+                    }
+
+                    _pending.RemoveAt(i);
+                    continue;
+                }
+
+                i++;
+            }
+        }
+
+        public void ClearActive()
+        {
+            ActiveContributors.Clear();
+            ActiveRuleIds.Clear();
+            ActiveInputIds.Clear();
+            ActiveInPorts.Clear();
+            ActiveLocomotiveIds.Clear();
+        }
     }
 }

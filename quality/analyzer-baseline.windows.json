@@ -320,13 +320,6 @@
       "project": "MOBAflow",
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA1062",
-      "path": "MOBAflow/Controls/Matrix/ViewModel5x5.cs",
-      "count": 1
-    },
-    {
-      "project": "MOBAflow",
-      "targetFramework": "net10.0-windows10.0.22621.0",
-      "ruleId": "CA1062",
       "path": "MOBAflow/Converter/FunctionSymbolImageBehavior.cs",
       "count": 4
     },
@@ -1194,13 +1187,6 @@
     {
       "project": "MOBAflow",
       "targetFramework": "net10.0-windows10.0.22621.0",
-      "ruleId": "CA1848",
-      "path": "MOBAflow/ViewModel/MatrixPageViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "MOBAflow",
-      "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA1859",
       "path": "MOBAflow/Service/FeatureTogglePageProvider.cs",
       "count": 1
@@ -1371,7 +1357,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA2007",
       "path": "MOBAflow/Service/NavigationService.cs",
-      "count": 2
+      "count": 1
     },
     {
       "project": "MOBAflow",
@@ -2071,14 +2057,14 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "MVVMTK0045",
       "path": "MOBAflow/Controls/Matrix/ViewModel5x5.cs",
-      "count": 27
+      "count": 1
     },
     {
       "project": "MOBAflow",
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "MVVMTK0045",
       "path": "MOBAflow/ViewModel/MatrixPageViewModel.cs",
-      "count": 2
+      "count": 1
     },
     {
       "project": "MOBAflow",
@@ -2330,7 +2316,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA1707",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 10
+      "count": 9
     },
     {
       "project": "Test",
@@ -5277,7 +5263,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CA2007",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 6
+      "count": 5
     },
     {
       "project": "Test",
@@ -5354,7 +5340,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CsWinRT1028",
       "path": "Test/SharedUI/EventManagerEventPlanTests.cs",
-      "count": 2
+      "count": 1
     },
     {
       "project": "Test",
@@ -5368,13 +5354,6 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "CsWinRT1028",
       "path": "Test/SharedUI/TimetablePageViewModelTests.cs",
-      "count": 1
-    },
-    {
-      "project": "Test",
-      "targetFramework": "net10.0-windows10.0.22621.0",
-      "ruleId": "CsWinRT1028",
-      "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
       "count": 1
     },
     {
@@ -5501,7 +5480,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "IDE0007",
       "path": "Test/TrackPlanRenderer/TrackLayoutArchitectureTests.cs",
-      "count": 3
+      "count": 1
     },
     {
       "project": "Test",
@@ -5956,7 +5935,7 @@
       "targetFramework": "net10.0-windows10.0.22621.0",
       "ruleId": "NUnit2045",
       "path": "Test/TrackPlanRenderer/TrackLayoutArchitectureTests.cs",
-      "count": 8
+      "count": 7
     },
     {
       "project": "Test",

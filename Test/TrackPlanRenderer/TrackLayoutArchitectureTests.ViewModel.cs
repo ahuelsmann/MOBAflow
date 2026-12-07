@@ -4,6 +4,7 @@ namespace Moba.Test.TrackPlanRenderer;
 
 using global::Moba.SharedUI.Configuration;
 using global::Moba.SharedUI.Interface;
+using global::Moba.SharedUI.Service;
 using global::Moba.SharedUI.Desktop.Service;
 using global::Moba.SharedUI.Desktop.ViewModel;
 using global::Moba.TrackLibrary.PikoA;
@@ -49,8 +50,8 @@ internal sealed partial class TrackLayoutArchitectureTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(undoStatus, Is.EqualTo("Undo executed."));
-            Assert.That(viewModel.StatusText, Is.EqualTo("Redo executed."));
+            Assert.That(undoStatus, Is.EqualTo("Undid: Place track G231"));
+            Assert.That(viewModel.StatusText, Is.EqualTo("Redid: Place track G231"));
             Assert.That(plan.Segments, Has.Count.EqualTo(1));
         }
     }
@@ -87,32 +88,99 @@ internal sealed partial class TrackLayoutArchitectureTests
         }
     }
 
-    private static ViewModelTestContext CreateViewModel(
-        IDialogService? dialogService = null)
+    [Test]
+    public void UndoAndRedoCommands_Should_ExposeTooltipsAndReflectExternalSharedHistoryChanges()
     {
-        var plan = new EditableTrackPlan();
-        var editorService = new TrackPlanEditorService(
-            plan,
-            new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA),
-            TrackPlanTestGeometry.PikoA,
-            new SelectionService(),
-            new UndoRedoService<TrackPlanEditorDocument>());
-        var viewModel = new TrackPlanViewModel(
-            editorService,
-            dialogService ?? Mock.Of<IDialogService>(),
-            TestLayouts.Create(new UiSettings()));
-        return new ViewModelTestContext(viewModel, plan, editorService);
+        var history = new SolutionHistoryService();
+        using var context = CreateViewModel(historyService: history);
+        var viewModel = context.ViewModel;
+
+        var externalValue = 0;
+        history.Record("Rename locomotive BR 110", () => externalValue = 0, () => externalValue = 1);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.CanUndo, Is.True);
+            Assert.That(viewModel.UndoCommand.CanExecute(null), Is.True);
+            Assert.That(viewModel.UndoTooltip, Is.EqualTo("Undo: Rename locomotive BR 110"));
+            Assert.That(viewModel.RedoTooltip, Is.EqualTo("Redo"));
+        }
+
+        viewModel.UndoCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(externalValue, Is.Zero);
+            Assert.That(viewModel.CanUndo, Is.False);
+            Assert.That(viewModel.CanRedo, Is.True);
+            Assert.That(viewModel.RedoTooltip, Is.EqualTo("Redo: Rename locomotive BR 110"));
+        }
     }
 
-    private sealed partial class ViewModelTestContext(
-        TrackPlanViewModel viewModel,
-        EditableTrackPlan plan,
-        TrackPlanEditorService editorService) : IDisposable
+    [Test]
+    public void UndoCommand_WhenStepTargetIsMissing_Should_SurfaceHistoryStatusMessage()
     {
-        public TrackPlanViewModel ViewModel { get; } = viewModel;
+        var history = new SolutionHistoryService();
+        using var context = CreateViewModel(historyService: history);
+        var viewModel = context.ViewModel;
+        history.Record("Edit deleted project", () => { }, () => { }, canApply: () => false);
 
-        public EditableTrackPlan Plan { get; } = plan;
+        viewModel.UndoCommand.Execute(null);
 
-        public void Dispose() => editorService.Dispose();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.CanUndo, Is.False);
+            Assert.That(viewModel.HistoryStatusMessage, Does.Contain("no longer exists"));
+            Assert.That(viewModel.StatusText, Does.Contain("no longer exists"));
+        }
+    }
+
+    [Test]
+    public void UndoCommand_WhenStepThrowsAggregateException_Should_SurfaceStatusWithoutThrowing()
+    {
+        var history = new SolutionHistoryService();
+        using var context = CreateViewModel(historyService: history);
+        var viewModel = context.ViewModel;
+        history.Record("Broken step", () => throw new InvalidOperationException("boom"), () => { });
+
+        Assert.That(() => viewModel.UndoCommand.Execute(null), Throws.Nothing);
+        Assert.That(viewModel.HistoryStatusMessage, Does.Contain("Broken step").And.Contain("failed"));
+    }
+
+    private static ViewModelTestContext CreateViewModel(
+        IDialogService? dialogService = null,
+        ISolutionHistoryService? historyService = null) =>
+        new(dialogService, historyService);
+
+    private sealed partial class ViewModelTestContext : IDisposable
+    {
+        private readonly TrackPlanEditorService _editorService;
+
+        public ViewModelTestContext(
+            IDialogService? dialogService,
+            ISolutionHistoryService? historyService)
+        {
+            Plan = new EditableTrackPlan();
+            _editorService = new TrackPlanEditorService(
+                Plan,
+                new TrackPlanInteractionService(Plan, TrackPlanTestGeometry.PikoA),
+                TrackPlanTestGeometry.PikoA,
+                new SelectionService(),
+                historyService ?? new SolutionHistoryService());
+            ViewModel = new TrackPlanViewModel(
+                _editorService,
+                dialogService ?? Mock.Of<IDialogService>(),
+                TestLayouts.Create(new UiSettings()));
+        }
+
+        public TrackPlanViewModel ViewModel { get; }
+
+        public EditableTrackPlan Plan { get; }
+
+        public void Dispose()
+        {
+            ViewModel.Dispose();
+            _editorService.Dispose();
+        }
     }
 }

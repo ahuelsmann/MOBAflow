@@ -145,75 +145,14 @@ public sealed partial class SignalBoxCanvasControl
 
     private void TryHandleNewElementDrop(string typeTag, int gridX, int gridY, SbElement? existingElement)
     {
-        if (PlanViewModel == null)
-        {
-            return;
-        }
-
-        if (existingElement != null)
-        {
-            PlanViewModel.RemoveElement(existingElement);
-        }
-
-        CreateElementByType(typeTag, gridX, gridY);
+        _ = existingElement;
+        PlanViewModel?.PlaceElement(typeTag, gridX, gridY);
     }
 
     private void TryHandleMoveDrop(Guid elementId, int gridX, int gridY, SbElement? existingElement)
     {
-        if (PlanViewModel == null)
-        {
-            return;
-        }
-
-        var element = PlanViewModel.FindById(elementId);
-        if (element == null || (existingElement != null && existingElement.Id != elementId))
-        {
-            return;
-        }
-
-        element.X = gridX;
-        element.Y = gridY;
-
-        // Reinsert keeps the observable collection update explicit for the canvas binding.
-        var index = PlanViewModel.Elements.IndexOf(element);
-        if (index != -1)
-        {
-            PlanViewModel.Elements.RemoveAt(index);
-            PlanViewModel.Elements.Insert(index, element);
-        }
-
-        PlanViewModel.SelectedElement = element;
-    }
-
-    private void CreateElementByType(string typeTag, int gridX, int gridY)
-    {
-        if (PlanViewModel == null) return;
-
-        SbElement? element = typeTag switch
-        {
-            "TrackStraight" => PlanViewModel.AddTrackStraight(gridX, gridY),
-            "TrackCurve" => PlanViewModel.AddTrackCurve(gridX, gridY),
-            "Switch" => PlanViewModel.AddSwitch(gridX, gridY),
-            "Signal" => CreateMultiplexSignal(PlanViewModel, gridX, gridY),
-            "Detector" => PlanViewModel.AddDetector(gridX, gridY),
-            _ => null
-        };
-
-        if (element != null)
-        {
-            PlanViewModel.SelectedElement = element;
-        }
-    }
-
-    private static SbSignal CreateMultiplexSignal(SignalBoxPlanViewModel planViewModel, int gridX, int gridY)
-    {
-        // Generic Ks signal: the concrete variant (main signal article) is selected
-        // in the properties column, not when dropping the toolbox icon.
-        var signal = planViewModel.AddSignal(gridX, gridY);
-        signal.SignalSystem = SignalSystemType.Ks;
-        signal.MultiplexerArticleNumber = "5229";
-        signal.IsMultiplexed = true;
-        return signal;
+        _ = existingElement;
+        PlanViewModel?.MoveElement(elementId, gridX, gridY);
     }
 
     private void OnCanvasPointerPressed(object sender, PointerRoutedEventArgs e)

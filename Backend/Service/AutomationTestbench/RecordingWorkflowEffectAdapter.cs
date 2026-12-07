@@ -12,10 +12,13 @@ using Interface;
 /// Isolated <see cref="IWorkflowEffectAdapter"/> that captures validated workflow action intents
 /// with zero filesystem probes, processes, audio synthesis, display calls, or network I/O.
 /// </summary>
-internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder recorder) : IWorkflowEffectAdapter
+internal sealed class RecordingWorkflowEffectAdapter(
+    AutomationTraceRecorder recorder,
+    Func<Guid, Guid?>? inputIdResolver = null) : IWorkflowEffectAdapter
 {
     private const string RedactedArgumentsMarker = "ArgumentsRedacted";
     private readonly AutomationTraceRecorder _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly Func<Guid, Guid?>? _inputIdResolver = inputIdResolver;
 
     public Task ExecuteAsync(WorkflowEffectRequest request, ActionExecutionContext context, CancellationToken cancellationToken)
     {
@@ -27,8 +30,9 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
         var journeyId = context.CurrentJourney?.Id;
         var inPort = context.FeedbackInPort;
         var correlationId = context.SourceEvent is FeedbackReceivedEvent fb ? fb.CorrelationId : Guid.Empty;
+        var inputId = correlationId != Guid.Empty ? _inputIdResolver?.Invoke(correlationId) : null;
 
-        var effect = ProjectSafeEffect(request, workflowId, journeyId, inPort);
+        var effect = ProjectSafeEffect(request, workflowId, context.CurrentProject, journeyId, inPort);
         _recorder.TryRecord(
             correlationId,
             (seq, ticks, ts, corr) => new AutomationTraceEntry
@@ -38,6 +42,7 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
                 TimestampUtc = ts,
                 CorrelationId = corr,
                 Kind = AutomationTraceEntryKind.EffectRecorded,
+                InputId = inputId,
                 JourneyId = journeyId,
                 WorkflowId = workflowId,
                 ActionId = request.ActionId,
@@ -51,19 +56,11 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
     private static AutomationRecordedEffect ProjectSafeEffect(
         WorkflowEffectRequest request,
         Guid? workflowId,
+        Project? project,
         Guid? journeyId,
         uint? inPort) => request switch
         {
-            WorkflowCommandEffectRequest cmd => new AutomationRecordedEffect
-            {
-                Kind = AutomationEffectKind.Command,
-                WorkflowId = workflowId,
-                ActionId = cmd.ActionId,
-                ActionName = cmd.ActionName,
-                JourneyId = journeyId,
-                InPort = inPort,
-                CommandByteCount = cmd.Bytes.Length
-            },
+            WorkflowCommandEffectRequest cmd => BuildCommandEffect(cmd, workflowId, project, journeyId, inPort),
             WorkflowAudioEffectRequest audio => new AutomationRecordedEffect
             {
                 Kind = AutomationEffectKind.Audio,
@@ -124,6 +121,82 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
             _ => throw new NotSupportedException($"Unsupported workflow effect request type '{request.GetType().Name}'.")
         };
 
+    private static AutomationRecordedEffect BuildCommandEffect(
+        WorkflowCommandEffectRequest cmd,
+        Guid? workflowId,
+        Project? project,
+        Guid? journeyId,
+        uint? inPort)
+    {
+        int? decodedAddress = null;
+        int? decodedSpeed = null;
+        string? decodedDirection = null;
+        Guid? locomotiveId = null;
+        Guid[] matchingLocos = [];
+
+        if (TryDecodeZ21LocoDrive(cmd.Bytes.Span, out var address, out var speed, out var direction))
+        {
+            decodedAddress = address;
+            decodedSpeed = speed;
+            decodedDirection = direction;
+            if (project is not null && address > 0)
+            {
+                matchingLocos = project.Locomotives
+                    .Where(l => l.DigitalAddress == (uint)address)
+                    .Select(l => l.Id)
+                    .Distinct()
+                    .ToArray();
+                locomotiveId = matchingLocos.Length == 1 ? matchingLocos[0] : null;
+            }
+        }
+
+        return new AutomationRecordedEffect
+        {
+            Kind = AutomationEffectKind.Command,
+            WorkflowId = workflowId,
+            ActionId = cmd.ActionId,
+            ActionName = cmd.ActionName,
+            JourneyId = journeyId,
+            InPort = inPort,
+            LocomotiveId = locomotiveId,
+            Address = decodedAddress,
+            Speed = decodedSpeed,
+            Direction = decodedDirection,
+            CommandByteCount = cmd.Bytes.Length,
+            ContributingLocomotiveIds = locomotiveId is { } id ? [id] : []
+        };
+    }
+
+    private static bool TryDecodeZ21LocoDrive(
+        ReadOnlySpan<byte> bytes,
+        out int address,
+        out int speed,
+        out string direction)
+    {
+        // Z21 LAN_X_SET_LOCO_DRIVE (10 bytes): [0..1]=0x0A,0x00; [2..3]=0x40,0x00; [4]=0xE4; [5]=0x10..0x13; [6..7]=addr; [8]=RVVVVVVV; [9]=XOR(4..8).
+        if (bytes.Length == 10
+            && bytes[0] == 0x0A
+            && bytes[1] == 0x00
+            && bytes[2] == 0x40
+            && bytes[3] == 0x00
+            && bytes[4] == 0xE4
+            && bytes[5] is >= 0x10 and <= 0x13
+            && bytes[9] == (byte)(bytes[4] ^ bytes[5] ^ bytes[6] ^ bytes[7] ^ bytes[8]))
+        {
+            address = (bytes[6] & 0xC0) == 0xC0
+                ? ((bytes[6] & 0x3F) << 8) | bytes[7]
+                : (bytes[6] << 8) | bytes[7];
+            speed = bytes[8] & 0x7F;
+            direction = (bytes[8] & 0x80) != 0 ? "Forward" : "Backward";
+            return true;
+        }
+
+        address = 0;
+        speed = 0;
+        direction = string.Empty;
+        return false;
+    }
+
     private static Guid? ResolveWorkflowId(Guid actionId, Project? project)
     {
         if (project is null)
@@ -157,7 +230,13 @@ internal sealed class RecordingWorkflowEffectAdapter(AutomationTraceRecorder rec
             || Path.IsPathRooted(trimmed))
         {
             var lastSlash = normalized.LastIndexOf('/');
-            return lastSlash >= 0 ? normalized[(lastSlash + 1)..] : normalized;
+            if (lastSlash >= 0)
+            {
+                return normalized[(lastSlash + 1)..];
+            }
+
+            var lastColon = normalized.LastIndexOf(':');
+            return lastColon >= 0 ? normalized[(lastColon + 1)..] : normalized;
         }
 
         return normalized;

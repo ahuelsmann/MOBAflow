@@ -257,7 +257,7 @@ internal static class HelpTopics
 
         Keyboard shortcuts:
         - Delete or Backspace: Delete the selection
-        - Ctrl+Z / Ctrl+Y: Undo / Redo
+        - Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z): Shared solution Undo / Redo (yields to text inputs)
         - Ctrl++ / Ctrl+-: Zoom in / out
         - Ctrl+0: Fit the plan to the viewport
         - Ctrl+1: Reset zoom to 100%
@@ -356,7 +356,7 @@ internal static class HelpTopics
         4. Connect with other tracks (press R to disconnect a selected connection)
 
         Tips:
-        - Undo / Redo with Ctrl+Z / Ctrl+Y
+        - Undo / Redo with Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z), shared with the main toolbar across all editing pages
         - Delete selected pieces with Delete or Backspace
         - Zoom with Ctrl++ / Ctrl+-, fit with Ctrl+0, or reset to 100% with Ctrl+1
 

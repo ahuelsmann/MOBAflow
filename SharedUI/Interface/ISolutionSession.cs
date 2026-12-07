@@ -63,6 +63,15 @@ public interface ISolutionSession : IProjectContext
     /// <summary>Loads the solution stored at <paramref name="filePath"/>.</summary>
     Task LoadSolutionFromPathAsync(string filePath);
 
+    /// <summary>Gets or sets the selected project synchronously when no testbench drain is required.</summary>
+    new ProjectViewModel? SelectedProject { get; set; }
+
+    /// <summary>
+    /// Awaits any required isolated testbench drainage and then commits <paramref name="project"/> as the selected project.
+    /// Returns <c>false</c> and leaves the current selection unchanged when drainage fails.
+    /// </summary>
+    Task<bool> SelectProjectAsync(ProjectViewModel? project, CancellationToken cancellationToken = default);
+
     /// <summary>Adds a new empty project to the solution and selects it.</summary>
     ProjectViewModel AddProject(Project project);
 
@@ -94,6 +103,13 @@ public interface ISolutionSession : IProjectContext
 
     /// <summary>Stops saving on changes of <paramref name="source"/>.</summary>
     void UntrackChanges(INotifyPropertyChanged source);
+
+    /// <summary>
+    /// Tells the session that a step changed the collections of <paramref name="project"/> (not a property edit): the
+    /// project runtime gets the new snapshot, so removed items stop acting, and <see cref="ModelChanged"/> is raised.
+    /// Undo and redo do this themselves.
+    /// </summary>
+    void NotifyProjectEdited(Project project);
 
     /// <summary>Suppresses property-driven auto-save until the returned scope is disposed.</summary>
     IDisposable SuppressAutoSave();

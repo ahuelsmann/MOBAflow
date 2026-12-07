@@ -4,6 +4,8 @@ namespace Moba.Backend.Service.AutomationTestbench;
 
 using Domain;
 
+using Interface;
+
 using Microsoft.Extensions.Logging.Abstractions;
 
 using ProjectRuntimes;
@@ -23,15 +25,26 @@ internal static class IsolatedAutomationRuntimeFactory
         Guid runId,
         AutomationCapturedProject captured,
         AutomationScenario scenario,
-        int maxTraceEntries = 1_000_000)
+        int maxTraceEntries = 1_000_000) =>
+        Create(runId, captured, scenario, maxTraceEntries, effectAdapterOverride: null);
+
+    public static IsolatedAutomationRuntime Create(
+        Guid runId,
+        AutomationCapturedProject captured,
+        AutomationScenario scenario,
+        int maxTraceEntries,
+        IWorkflowEffectAdapter? effectAdapterOverride)
     {
         ArgumentNullException.ThrowIfNull(captured);
         ArgumentNullException.ThrowIfNull(scenario);
 
         var clock = new VirtualAutomationClock();
         var scheduler = new DeterministicAutomationWorkScheduler(clock);
-        var recorder = new AutomationTraceRecorder(clock, maxTraceEntries);
         IsolatedAutomationRuntime? runtime = null;
+        var recorder = new AutomationTraceRecorder(
+            clock,
+            maxTraceEntries,
+            code => runtime?.RecordTestbenchFault(code));
 
         var bus = new AutomationPrivateEventBus(_ => runtime?.RecordTestbenchFault("testbench.subscriber_fault"));
 
@@ -51,7 +64,7 @@ internal static class IsolatedAutomationRuntimeFactory
 
         var stopTransitionService = new JourneyStopTransitionService();
         var announcementService = new AnnouncementService(new NullSpeechOutput(), NullLogger<AnnouncementService>.Instance);
-        var effectAdapter = new RecordingWorkflowEffectAdapter(recorder);
+        var effectAdapter = effectAdapterOverride ?? new RecordingWorkflowEffectAdapter(recorder, corr => runtime?.ResolveInputId(corr));
         var actionExecutor = ProjectRuntimeComposition.CreateActionExecutor(
             effectAdapter,
             stopTransitionService,
@@ -93,7 +106,7 @@ internal static class IsolatedAutomationRuntimeFactory
 
         var journeyManager = journeyManagerFactory.Create(captured.ClonedProject, executionContext, counters);
 
-        var whistleGateway = new RecordingLocomotiveFunctionCommandGateway(recorder, captured.ClonedProject);
+        var whistleGateway = new RecordingLocomotiveFunctionCommandGateway(recorder, captured.ClonedProject, clock);
         var whistle = ProjectRuntimeComposition.CreateWhistleAutomationService(
             bus,
             whistleGateway,
@@ -112,6 +125,7 @@ internal static class IsolatedAutomationRuntimeFactory
             counters,
             journeyManager,
             whistle,
+            whistleGateway,
             recorder);
 
         return runtime;

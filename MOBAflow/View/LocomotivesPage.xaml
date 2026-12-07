@@ -184,21 +184,31 @@
                                     SelectedItem="{x:Bind Management.SelectedWhistleRule, Mode=TwoWay}">
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
-                                            <StackPanel Padding="8" Spacing="6">
-                                                <TextBox Header="Name" Text="{Binding Name, Mode=TwoWay}" />
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <NumberBox Header="Feedback input" Minimum="1" Value="{Binding InPort, Mode=TwoWay}" />
-                                                    <NumberBox Header="Function F0–F31" Maximum="31" Minimum="0" Value="{Binding FunctionIndex, Mode=TwoWay}" />
+                                            <StackPanel Padding="4,2" Spacing="2">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding InPort}" />
+                                                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding FunctionIndex}" />
+                                                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding Enabled}" />
                                                 </StackPanel>
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <NumberBox Header="Delay (ms)" Minimum="0" Value="{Binding DelayMilliseconds, Mode=TwoWay}" />
-                                                    <NumberBox Header="Active (ms)" Minimum="1" Value="{Binding ActiveDurationMilliseconds, Mode=TwoWay}" />
-                                                </StackPanel>
-                                                <ToggleSwitch Header="Enabled" IsOn="{Binding Enabled, Mode=TwoWay}" />
                                             </StackPanel>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+                                <StackPanel
+                                    Spacing="6"
+                                    Visibility="{x:Bind Management.SelectedWhistleRule, Mode=OneWay, Converter={StaticResource NullableConverter}}">
+                                    <TextBox Header="Name" Text="{x:Bind Management.SelectedWhistleRuleName, Mode=TwoWay}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <NumberBox Header="Feedback input" Minimum="1" Value="{x:Bind Management.SelectedWhistleRuleInPort, Mode=TwoWay}" />
+                                        <NumberBox Header="Function F0–F31" Maximum="31" Minimum="0" Value="{x:Bind Management.SelectedWhistleRuleFunctionIndex, Mode=TwoWay}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <NumberBox Header="Delay (ms)" Minimum="0" Value="{x:Bind Management.SelectedWhistleRuleDelayMilliseconds, Mode=TwoWay}" />
+                                        <NumberBox Header="Active (ms)" Minimum="1" Value="{x:Bind Management.SelectedWhistleRuleActiveDurationMilliseconds, Mode=TwoWay}" />
+                                    </StackPanel>
+                                    <ToggleSwitch Header="Enabled" IsOn="{x:Bind Management.SelectedWhistleRuleEnabled, Mode=TwoWay}" />
+                                </StackPanel>
                             </StackPanel>
                         </Expander>
                         <Button

@@ -85,12 +85,16 @@ public sealed partial class WorkflowViewModel : ObservableObject, IViewModelWrap
     /// <summary>Gets a readable action count for library rows.</summary>
     public string ActionSummary => Actions.Count == 1 ? "1 action" : $"{Actions.Count} actions";
 
+    /// <summary>Raised after the actions were reordered (a move or a finished drag), so the host can record one step.</summary>
+    public event EventHandler? ActionOrderChanged;
+
+    /// <summary>Creates a typed action editor with its default model without adding it to the list.</summary>
+    public WorkflowActionViewModel CreateAction(ActionType type) =>
+        _actionViewModelFactory.CreateViewModel(_actionViewModelFactory.CreateDefaultAction(type, (uint)Actions.Count + 1));
+
+    // The two commands change the list directly and record no history step; the workflow library records its own steps.
     [RelayCommand]
-    private void AddAction(ActionType type)
-    {
-        var model = _actionViewModelFactory.CreateDefaultAction(type, (uint)Actions.Count + 1);
-        Actions.Add(_actionViewModelFactory.CreateViewModel(model));
-    }
+    private void AddAction(ActionType type) => Actions.Add(CreateAction(type));
 
     [RelayCommand]
     private void DeleteAction(WorkflowActionViewModel? action)
@@ -105,20 +109,38 @@ public sealed partial class WorkflowViewModel : ObservableObject, IViewModelWrap
         var sourceIndex = Actions.IndexOf(action);
         if (sourceIndex < 0) return;
         targetIndex = Math.Clamp(targetIndex, 0, Actions.Count - 1);
-        if (sourceIndex != targetIndex)
-            Actions.Move(sourceIndex, targetIndex);
+        if (sourceIndex == targetIndex) return;
+        Actions.Move(sourceIndex, targetIndex);
+        ActionOrderChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    [RelayCommand]
-    private void MoveActionUp(WorkflowActionViewModel? action)
+    /// <summary>Synchronizes numbers and the persisted order after a drag in the list ended, then reports the order.</summary>
+    public void CommitActionOrder()
     {
-        if (action != null) MoveAction(action, Actions.IndexOf(action) - 1);
+        UpdateActionNumbers();
+        ActionOrderChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    [RelayCommand]
-    private void MoveActionDown(WorkflowActionViewModel? action)
+    /// <summary>
+    /// Moves the existing action wrappers into <paramref name="order"/> (undo and redo of a reorder keep every instance).
+    /// Fails closed: an order that is not a permutation of the current actions changes nothing.
+    /// </summary>
+    /// <returns><see langword="true"/> when the order was applied.</returns>
+    public bool ApplyActionOrder(IReadOnlyList<WorkflowActionViewModel> order)
     {
-        if (action != null) MoveAction(action, Actions.IndexOf(action) + 1);
+        ArgumentNullException.ThrowIfNull(order);
+        if (order.Count != Actions.Count || order.Distinct().Count() != order.Count || order.Any(action => !Actions.Contains(action)))
+            return false;
+
+        for (var target = 0; target < order.Count; target++)
+        {
+            var current = Actions.IndexOf(order[target]);
+            if (current != target)
+                Actions.Move(current, target);
+        }
+
+        ActionOrderChanged?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     /// <summary>Positions actions on the 2D dot-grid canvas in a deterministic multi-column flow.</summary>
@@ -197,15 +219,5 @@ public sealed partial class WorkflowViewModel : ObservableObject, IViewModelWrap
     }
 
     private static bool IsPresentationOnlyProperty(string? propertyName) =>
-        propertyName is nameof(WorkflowActionViewModel.Number)
-            or nameof(WorkflowActionViewModel.StepLabel)
-            or nameof(WorkflowActionViewModel.CanvasX)
-            or nameof(WorkflowActionViewModel.CanvasY)
-            or nameof(WorkflowActionViewModel.HasCustomPosition)
-            or nameof(WorkflowActionViewModel.HasValidationIssue)
-            or nameof(WorkflowActionViewModel.ValidationMessage)
-            or nameof(WorkflowActionViewModel.IsValidAction)
-            or nameof(WorkflowActionViewModel.HasDelayAfter)
-            or nameof(WorkflowActionViewModel.DelayBadgeText)
-            or nameof(WorkflowActionViewModel.ParameterSummary);
+        WorkflowActionViewModel.IsDerivedOrPresentationOnly(propertyName);
 }

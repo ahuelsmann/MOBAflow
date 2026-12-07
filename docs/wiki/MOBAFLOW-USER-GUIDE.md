@@ -295,6 +295,39 @@ UI keeps existing project workflows running. An action failure stops the workflo
 later actions do not run. Review the trace, correct the action settings, and let
 a subsequent event start a new execution.
 
+### Automation Testbench
+
+Use **Automation Testbench** to verify how journeys, InPort counters, workflows,
+and whistle rules behave together before running on real layout hardware. Every
+run displays **Isolated test run** and **Synthetic input** banners: execution uses
+a private virtual-time copy of the selected project and never connects to a Z21,
+mutates live layout state, plays audio or speech, runs external scripts, or sends
+display UDP frames.
+
+- **Scenarios and definitions**: Create (**New**), **Duplicate**, **Delete**,
+  rename, and **Reconcile initial state** for project-owned scenarios saved with
+  the solution. Under **Definition & targets**, choose the **Selected journeys**
+  and **Selected workflows**, configure **Initial counter seeds** (without
+  emitting synthetic feedback) and **Initial journey states** (active flag and
+  starting stop), add timed **Synthetic inputs** (InPort activations or releases
+  with virtual timestamp and order), and define **Expectations** (workflow
+  effects, workflow invocations, counter/journey states, absences, and ordered
+  execution slots).
+- **Virtual-time controls**: Use **Play** (`Alt+P`), **Pause** (`Alt+U`, stops at
+  the end of the current virtual instant), **Single step** (`Alt+S`, advances
+  one virtual instant), **Cancel** (`Alt+C`, stops execution and drains isolated
+  cleanup), **Restart** (`Alt+R`, disposes the previous run and restarts from
+  initial state), and the **Speed** multiplier (**Apply**). Scenario definitions
+  are locked while a run is active, and leaving the page, switching solutions or
+  projects, or closing the window waits for active run cancellation first.
+- **Results and trace**: Inspect **Run results & trace** for the **First
+  mismatch** in saved expectation order, individual **Expectation outcomes**,
+  **Isolated counter snapshots**, **Isolated journey snapshots**, and the
+  **Chronological trace**.
+
+See the [Automation Testbench quickstart](../../specs/010-automation-testbench/quickstart.md)
+for design contracts and verification status.
+
 ### Track Plan
 
 The visual track-plan editor supports:
@@ -408,22 +441,25 @@ holds the latest 100 steps of the open solution and is cleared when you open or 
 another solution. It does not cover live operation such as train speeds, track power or
 counters, and it is not stored in the solution file.
 
-Undo and Redo are being extended page by page to cover everything saved in the
-solution file. At the moment they revert property edits (names, addresses and other
-fields) of every item of the open solution, assigning a Z21 to a project in one step,
-and on the Locomotives, Wagons and Trains pages adding and deleting locomotives,
-passenger and goods wagons, whistle rules and trains as well as adding, removing and
-reordering the vehicles of a train and turning a vehicle around, and on the Stations and
-Journeys pages adding and deleting stations, platforms, journeys and journey stops, adding
-a stop from the city library and moving stops, and on the Solution page adding and
-deleting projects and removing a project's Z21. Each of these is one
-step named after the item, for example "Delete locomotive BR 110". Undo brings a deleted
-item back at its place in the list with everything that refers to it, such as the
-vehicle in a train's composition; photo files on disk are not deleted or restored.
-Workflows, the signal box, matrices, the timetable and the Track
-Plan are not covered for adding, deleting and reordering yet. The Event Manager and the
-Track Plan keep their own Undo and Redo buttons for now. While the keyboard focus is on the
-Track Plan, **Ctrl+Z** and **Ctrl+Y** use the Track Plan's own history.
+Undo and Redo cover persisted edits across all solution editing pages in one shared
+100-step history: Solution (projects and Z21 assignment/removal), Locomotives
+(including decoder CV backup imports and feedback whistle rules), Wagons, Trains
+(consists, vehicle order and direction), Stations and Platforms, Journeys (stops,
+city library imports and stop order), Workflows (workflows, actions, order and
+parameters), Event Manager, Signal Box, Matrix Images, Timetable
+definitions/policy, Track Plan (placing, moving, snapping, rotating, disconnecting,
+deleting and feedback InPort assignment), and locomotive function-button symbol/color
+customization on Train Control. Named collection and editor steps include
+the item name, for example "Delete locomotive BR 110". Undo brings a deleted item
+back at its place in the list with everything that refers to it, such as a vehicle in
+a train's composition; photo files on disk are not deleted or restored. The Event
+Manager and Track Plan toolbar Undo/Redo buttons, the shell command-bar buttons,
+and **Ctrl+Z** / **Ctrl+Y** / **Ctrl+Shift+Z** all operate on this same shared
+history.
+
+A few surfaces remain outside Undo/Redo: live operation (train speeds, track power,
+`InPort` counters), application and UI settings, and read-only interlocking
+definitions.
 
 If a step cannot be applied because the item it changed no longer exists, MOBAflow skips
 it and shows a message under the command bar that you can close.
@@ -431,16 +467,22 @@ it and shows a message under the command bar that you can close.
 An Undo or Redo that would remove a locomotive your layout is controlling right now, or a
 project whose connection to the Z21 is open, is held: nothing changes, the step stays in the
 history and the message under the command bar says what to stop first. Stop controlling the
-locomotive or disconnect the project, then press Undo or Redo again.
+locomotive or disconnect the project, then press Undo or Redo again. The same goes for a
+workflow that a journey event uses: Undo or Redo will not remove it until the event no
+longer refers to it.
+
+Undoing the deletion of a project brings the project back and starts its runtime again,
+so the project may connect to its Z21 again. Undo and Redo never send drive commands and
+never switch the track power.
 
 ## Useful Track Plan keys
 
-The Track Plan page supports the shortcuts implemented directly by that editor:
+The Track Plan page supports the following keyboard shortcuts (including the shared solution Undo/Redo shortcuts when focus is not inside a text input):
 
 | Key | Action |
 | --- | --- |
 | Delete or Backspace | Delete the selection |
-| Ctrl+Z / Ctrl+Y | Undo / Redo |
+| Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Shared solution Undo / Redo |
 | Ctrl++ / Ctrl+- | Zoom in / out |
 | Ctrl+0 | Fit the plan to the viewport |
 | Ctrl+1 | Reset zoom to 100% |

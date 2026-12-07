@@ -234,6 +234,12 @@
             "description": "Signal box plan (electronic signal box - MOBAesb)"
           },
 
+          "automationScenarios": {
+            "type": "array",
+            "description": "Optional reusable automation testbench scenario definitions",
+            "items": { "$ref": "#/definitions/automationScenario" }
+          },
+
           "interlocking": {
             "$ref": "#/definitions/interlockingDefinition"
           }
@@ -422,6 +428,261 @@
     },
     "turnoutPosition": {
       "enum": ["Straight", "DivergingLeft", "DivergingRight"]
+    },
+    "automationScenario": {
+      "type": "object",
+      "description": "Reusable project-owned automation testbench scenario definition (no run state or trace history).",
+      "additionalProperties": false,
+      "required": ["id", "name", "initialState"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string", "minLength": 1 },
+        "selectedJourneyIds": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" }
+        },
+        "selectedWorkflowIds": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" }
+        },
+        "initialState": { "$ref": "#/definitions/automationInitialState" },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/syntheticInput" }
+        },
+        "expectations": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/automationExpectation" }
+        },
+        "playbackSpeed": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "automationInitialState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "counterSeeds": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/automationCounterSeed" }
+        },
+        "journeyStates": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/journeyInitialState" }
+        }
+      }
+    },
+    "automationCounterSeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inPort", "count"],
+      "properties": {
+        "inPort": { "type": "integer", "minimum": 1 },
+        "count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "journeyInitialState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["journeyId", "isActive"],
+      "properties": {
+        "journeyId": { "type": "string", "format": "uuid" },
+        "isActive": { "type": "boolean" },
+        "currentStopId": { "type": ["string", "null"], "format": "uuid" },
+        "currentStopIndex": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "syntheticInput": {
+      "oneOf": [
+        { "$ref": "#/definitions/feedbackSyntheticInput" }
+      ]
+    },
+    "feedbackSyntheticInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "id", "atTicks", "order", "inPort", "isActive"],
+      "properties": {
+        "$type": { "const": "feedback" },
+        "id": { "type": "string", "format": "uuid" },
+        "atTicks": { "type": "integer", "minimum": 0 },
+        "order": { "type": "integer", "minimum": 0 },
+        "inPort": { "type": "integer", "minimum": 1 },
+        "isActive": { "type": "boolean" }
+      }
+    },
+    "automationTimeWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fromTicks": { "type": ["integer", "null"], "minimum": 0 },
+        "toTicks": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "occurrenceConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minCount", "maxCount"],
+      "properties": {
+        "minCount": { "type": "integer", "minimum": 0 },
+        "maxCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "automationEffectKind": {
+      "enum": [
+        "Command",
+        "Drive",
+        "Function",
+        "Turnout",
+        "SignalAspect",
+        "Audio",
+        "Announcement",
+        "Script",
+        "Display",
+        "ChangeJourneyStop",
+        "Whistle"
+      ]
+    },
+    "signalAspect": {
+      "enum": ["Hp0", "Ks1", "Ks2", "Ks1Blink", "Kennlicht", "Dunkel", "Ra12", "Zs1", "Zs7"]
+    },
+    "automationExpectation": {
+      "oneOf": [
+        { "$ref": "#/definitions/effectExpectation" },
+        { "$ref": "#/definitions/invocationExpectation" },
+        { "$ref": "#/definitions/stateExpectation" },
+        { "$ref": "#/definitions/absenceExpectation" },
+        { "$ref": "#/definitions/orderedGroupExpectation" }
+      ]
+    },
+    "effectExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "id", "kind", "count"],
+      "properties": {
+        "$type": { "const": "effect" },
+        "id": { "type": "string", "format": "uuid" },
+        "label": { "type": ["string", "null"] },
+        "kind": { "$ref": "#/definitions/automationEffectKind" },
+        "workflowId": { "type": ["string", "null"], "format": "uuid" },
+        "actionId": { "type": ["string", "null"], "format": "uuid" },
+        "journeyId": { "type": ["string", "null"], "format": "uuid" },
+        "locomotiveId": { "type": ["string", "null"], "format": "uuid" },
+        "inPort": { "type": ["integer", "null"], "minimum": 1 },
+        "address": { "type": ["integer", "null"] },
+        "functionIndex": { "type": ["integer", "null"], "minimum": 0 },
+        "speed": { "type": ["integer", "null"] },
+        "direction": { "type": ["string", "null"] },
+        "signalAspect": {
+          "oneOf": [
+            { "$ref": "#/definitions/signalAspect" },
+            { "type": "null" }
+          ]
+        },
+        "textContains": { "type": ["string", "null"] },
+        "pathContains": { "type": ["string", "null"] },
+        "displayDeviceId": { "type": ["string", "null"], "format": "uuid" },
+        "targetStationId": { "type": ["string", "null"], "format": "uuid" },
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
+        "count": { "$ref": "#/definitions/occurrenceConstraint" }
+      }
+    },
+    "invocationExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "id", "count"],
+      "properties": {
+        "$type": { "const": "invocation" },
+        "id": { "type": "string", "format": "uuid" },
+        "label": { "type": ["string", "null"] },
+        "workflowId": { "type": ["string", "null"], "format": "uuid" },
+        "journeyId": { "type": ["string", "null"], "format": "uuid" },
+        "inPort": { "type": ["integer", "null"], "minimum": 1 },
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
+        "count": { "$ref": "#/definitions/occurrenceConstraint" }
+      }
+    },
+    "stateExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "id", "scope", "targetKind"],
+      "properties": {
+        "$type": { "const": "state" },
+        "id": { "type": "string", "format": "uuid" },
+        "label": { "type": ["string", "null"] },
+        "scope": { "enum": ["Initial", "Final", "Transition"] },
+        "targetKind": { "enum": ["Counter", "Journey"] },
+        "inPort": { "type": ["integer", "null"], "minimum": 1 },
+        "expectedCount": { "type": ["integer", "null"], "minimum": 0 },
+        "journeyId": { "type": ["string", "null"], "format": "uuid" },
+        "expectedIsActive": { "type": ["boolean", "null"] },
+        "expectedCurrentStopId": { "type": ["string", "null"], "format": "uuid" },
+        "expectedCurrentStopIndex": { "type": ["integer", "null"], "minimum": 0 },
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
+        "count": {
+          "oneOf": [
+            { "$ref": "#/definitions/occurrenceConstraint" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "absenceExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "id", "target"],
+      "properties": {
+        "$type": { "const": "absence" },
+        "id": { "type": "string", "format": "uuid" },
+        "label": { "type": ["string", "null"] },
+        "target": {
+          "oneOf": [
+            { "$ref": "#/definitions/effectExpectation" },
+            { "$ref": "#/definitions/invocationExpectation" },
+            { "$ref": "#/definitions/stateExpectation" }
+          ]
+        },
+        "timeWindow": {
+          "oneOf": [
+            { "$ref": "#/definitions/automationTimeWindow" },
+            { "type": "null" }
+          ]
+        },
+        "forbiddenCount": {
+          "oneOf": [
+            { "$ref": "#/definitions/occurrenceConstraint" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "orderedGroupExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$type", "id", "slotExpectationIds"],
+      "properties": {
+        "$type": { "const": "orderedGroup" },
+        "id": { "type": "string", "format": "uuid" },
+        "label": { "type": ["string", "null"] },
+        "slotExpectationIds": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string", "format": "uuid" }
+        }
+      }
     }
   }
 }

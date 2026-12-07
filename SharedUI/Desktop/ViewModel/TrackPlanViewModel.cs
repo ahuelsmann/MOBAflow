@@ -6,6 +6,8 @@ using CommunityToolkit.Mvvm.Input;
 
 using Interface;
 
+using Microsoft.Extensions.Logging;
+
 using Moba.SharedUI.Desktop.Service;
 
 using TrackPlan.Editor;
@@ -13,13 +15,16 @@ using TrackPlan.Editor;
 /// <summary>
 /// ViewModel for the track-plan editor page.
 /// </summary>
-public sealed partial class TrackPlanViewModel : ObservableObject
+public sealed partial class TrackPlanViewModel : ObservableObject, IDisposable
 {
     private readonly LayoutPersistenceService _layout;
     private readonly IDialogService _dialogService;
     private readonly TrackPlanEditorService _editorService;
+    private readonly ILogger<TrackPlanViewModel>? _logger;
     private bool _isToolboxExpanded;
     private bool _isPropertiesExpanded;
+    private bool _disposed;
+    private string? _lastHistoryStatusMessage;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrackPlanViewModel"/> class.
@@ -28,7 +33,8 @@ public sealed partial class TrackPlanViewModel : ObservableObject
     public TrackPlanViewModel(
         TrackPlanEditorService editorService,
         IDialogService dialogService,
-        LayoutPersistenceService layout)
+        LayoutPersistenceService layout,
+        ILogger<TrackPlanViewModel>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(editorService);
         ArgumentNullException.ThrowIfNull(dialogService);
@@ -36,9 +42,15 @@ public sealed partial class TrackPlanViewModel : ObservableObject
         _editorService = editorService;
         _dialogService = dialogService;
         _layout = layout;
+        _logger = logger;
         _isToolboxExpanded = layout.Layout.TrackPlanPage.IsToolboxExpanded;
         _isPropertiesExpanded = layout.Layout.TrackPlanPage.IsPropertiesExpanded;
         _editorService.StateChanged += OnEditorStateChanged;
+        _editorService.History.PropertyChanged += OnHistoryPropertyChanged;
+        if (_editorService.History is SharedUI.Service.SolutionHistoryService concreteHistory)
+        {
+            concreteHistory.CommandCompleted += OnHistoryCommandCompleted;
+        }
     }
 
     /// <summary>Selected track identity, independent of a concrete UI control.</summary>
@@ -59,6 +71,15 @@ public sealed partial class TrackPlanViewModel : ObservableObject
     public bool CanUndo => _editorService.CanUndo;
 
     public bool CanRedo => _editorService.CanRedo;
+
+    public string UndoTooltip => _editorService.History.UndoDescription is { Length: > 0 } text ? $"Undo: {text}" : "Undo";
+
+    public string RedoTooltip => _editorService.History.RedoDescription is { Length: > 0 } text ? $"Redo: {text}" : "Redo";
+
+    [ObservableProperty]
+    public partial string? HistoryStatusMessage { get; set; }
+
+    public bool HasHistoryStatusMessage => !string.IsNullOrEmpty(HistoryStatusMessage);
 
     public bool IsDirty => _editorService.IsDirty;
 
@@ -181,21 +202,117 @@ public sealed partial class TrackPlanViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
-    public void Undo()
-    {
-        if (!_editorService.Undo())
-            return;
-
-        StatusText = "Undo executed.";
-    }
+    public void Undo() => RunHistory(undo: true);
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
-    public void Redo()
-    {
-        if (!_editorService.Redo())
-            return;
+    public void Redo() => RunHistory(undo: false);
 
-        StatusText = "Redo executed.";
+    /// <summary>
+    /// Resolves a key press (<c>Ctrl+Z</c>, <c>Ctrl+Shift+Z</c>, or <c>Ctrl+Y</c>) and runs the page history
+    /// command once when <paramref name="handled"/> is <see langword="false"/> and focus is outside a text input.
+    /// </summary>
+    public bool TryHandleHistoryKeyDown(
+        bool isCtrlPressed,
+        bool isShiftPressed,
+        bool isZKey,
+        bool isYKey,
+        object? focusedElement,
+        ref bool handled)
+    {
+        if (handled || !isCtrlPressed)
+        {
+            return false;
+        }
+
+        HistoryShortcut? shortcut = (isZKey, isYKey, isShiftPressed) switch
+        {
+            (true, false, true) => HistoryShortcut.Redo,
+            (true, false, false) => HistoryShortcut.Undo,
+            (false, true, false) => HistoryShortcut.Redo,
+            _ => null
+        };
+
+        if (shortcut is null)
+        {
+            return false;
+        }
+
+        handled = TryHandleHistoryShortcut(shortcut.Value, focusedElement);
+        return true;
+    }
+
+    /// <summary>
+    /// Handles <c>Ctrl+Z</c> / <c>Ctrl+Y</c> / <c>Ctrl+Shift+Z</c> on the track plan page. A focused text input keeps
+    /// the key for its own text undo; otherwise this page owns the keystroke so the shell does not run a second step.
+    /// </summary>
+    public bool TryHandleHistoryShortcut(HistoryShortcut shortcut, object? focusedElement)
+    {
+        if (SolutionShortcutGuard.ShouldYield(focusedElement))
+        {
+            return false;
+        }
+
+        var command = shortcut == HistoryShortcut.Undo ? UndoCommand : RedoCommand;
+        if (command.CanExecute(null))
+        {
+            command.Execute(null);
+        }
+
+        return true;
+    }
+
+    [RelayCommand]
+    private void DismissHistoryStatus()
+    {
+        ClearHistoryErrorStatus();
+        _editorService.History.DismissStatusMessage();
+        OnPropertyChanged(nameof(HasHistoryStatusMessage));
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Track plan {Action} failed")]
+    private static partial void LogHistoryReplayFailed(ILogger logger, string action, Exception exception);
+
+    private void RunHistory(bool undo)
+    {
+        ClearHistoryErrorStatus();
+        var result = SolutionHistoryCommandRunner.Run(
+            _editorService.History,
+            undo,
+            ex =>
+            {
+                if (_logger is not null)
+                {
+                    LogHistoryReplayFailed(_logger, undo ? "undo" : "redo", ex);
+                }
+            });
+
+        if (result.Applied)
+        {
+            StatusText = $"{(undo ? "Undid" : "Redid")}: {result.Description}";
+            OnPropertyChanged(nameof(HasHistoryStatusMessage));
+            return;
+        }
+
+        var message = result.FailureMessage ?? _editorService.History.StatusMessage;
+        if (!string.IsNullOrEmpty(message))
+        {
+            HistoryStatusMessage = message;
+            StatusText = message;
+            _lastHistoryStatusMessage = message;
+        }
+
+        OnPropertyChanged(nameof(HasHistoryStatusMessage));
+    }
+
+    private void ClearHistoryErrorStatus()
+    {
+        if (_lastHistoryStatusMessage is { Length: > 0 } prev && string.Equals(StatusText, prev, StringComparison.Ordinal))
+        {
+            StatusText = "Ready.";
+        }
+
+        _lastHistoryStatusMessage = null;
+        HistoryStatusMessage = null;
     }
 
     [RelayCommand(CanExecute = nameof(HasTracks))]
@@ -254,6 +371,61 @@ public sealed partial class TrackPlanViewModel : ObservableObject
         RefreshEditorState();
     }
 
+    private void OnHistoryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(ISolutionHistoryService.StatusMessage))
+        {
+            var next = _editorService.History.StatusMessage;
+            HistoryStatusMessage = next;
+            if (next is { Length: > 0 })
+            {
+                StatusText = next;
+            }
+            else if (_lastHistoryStatusMessage is { Length: > 0 } prev && string.Equals(StatusText, prev, StringComparison.Ordinal))
+            {
+                StatusText = "Ready.";
+            }
+
+            _lastHistoryStatusMessage = next;
+            OnPropertyChanged(nameof(HasHistoryStatusMessage));
+        }
+    }
+
+    private void OnHistoryCommandCompleted(object? sender, HistoryAppliedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = sender;
+        _lastHistoryStatusMessage = null;
+        HistoryStatusMessage = null;
+        StatusText = $"{(e.IsUndo ? "Undid" : "Redid")}: {e.Description}";
+        OnPropertyChanged(nameof(HasHistoryStatusMessage));
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _editorService.StateChanged -= OnEditorStateChanged;
+        _editorService.History.PropertyChanged -= OnHistoryPropertyChanged;
+        if (_editorService.History is SharedUI.Service.SolutionHistoryService concreteHistory)
+        {
+            concreteHistory.CommandCompleted -= OnHistoryCommandCompleted;
+        }
+    }
+
     /// <summary>Refreshes command availability after a layout mutation.</summary>
     public void RefreshEditorState()
     {
@@ -266,6 +438,8 @@ public sealed partial class TrackPlanViewModel : ObservableObject
         OnPropertyChanged(nameof(CanRotateSelectedTrack));
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoTooltip));
+        OnPropertyChanged(nameof(RedoTooltip));
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(SelectionSummary));
         DeleteSelectedTrackCommand.NotifyCanExecuteChanged();

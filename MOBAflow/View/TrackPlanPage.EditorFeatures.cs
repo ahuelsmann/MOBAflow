@@ -4,7 +4,6 @@ namespace Moba.MOBAflow.View;
 using Microsoft.Graphics.Canvas;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 
 using System.Diagnostics;
@@ -175,7 +174,7 @@ public sealed partial class TrackPlanPage
     private void OnZoomInAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+        if (IsFocusedInTextInput())
             return;
 
         AdjustZoom(ZoomStep);
@@ -185,7 +184,7 @@ public sealed partial class TrackPlanPage
     private void OnZoomOutAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+        if (IsFocusedInTextInput())
             return;
 
         AdjustZoom(-ZoomStep);
@@ -195,7 +194,7 @@ public sealed partial class TrackPlanPage
     private void OnFitAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+        if (IsFocusedInTextInput())
             return;
 
         FitToContent();
@@ -205,7 +204,7 @@ public sealed partial class TrackPlanPage
     private void OnResetZoomAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+        if (IsFocusedInTextInput())
             return;
 
         ResetZoom();
@@ -215,7 +214,7 @@ public sealed partial class TrackPlanPage
     private void OnDisconnectAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or NumberBox)
+        if (IsFocusedInTextInput())
             return;
 
         if (!ViewModel.CanDisconnectSelectedTrack)

@@ -6,6 +6,7 @@ using Backend.Data;
 using Backend.Interface;
 using Backend.Network;
 using Backend.Service;
+using Backend.Service.AutomationTestbench;
 using Backend.Service.ProjectRuntimes;
 using Backend.Service.TrackPlan;
 using Common.Configuration;
@@ -30,6 +31,7 @@ using SharedUI.Desktop.Service;
 using SharedUI.Desktop.Shell;
 using SharedUI.TrainControl;
 using SharedUI.Desktop.ViewModel;
+using SharedUI.ViewModel;
 using Sound;
 using Speech.Azure;
 using Speech.Base;
@@ -151,6 +153,9 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<Solution>();
         services.AddMobaWinUiProjectRuntimes();
         services.AddMobaBackendServices();
+        services.AddSingleton<AutomationScenarioValidator>();
+        services.AddSingleton(sp => new AutomationTestbenchService(
+            sp.GetRequiredService<AutomationScenarioValidator>()));
         services.AddSingleton(sp => new AnnouncementService(
             sp.GetRequiredService<ISpeechOutput>(),
             sp.GetRequiredService<ILogger<AnnouncementService>>()));
@@ -277,7 +282,10 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<IMultiplexerProvider, DefaultMultiplexerProvider>();
         services.AddSingleton<ISignalArticleCatalog>(sp =>
             new ViessmannSignalService(sp.GetRequiredService<MasterDataStore>()));
-        services.AddTransient<SignalBoxPropertiesViewModel>();
+        services.AddTransient(sp => new SignalBoxPropertiesViewModel(
+            sp.GetRequiredService<ISignalArticleCatalog>(),
+            sp.GetRequiredService<IMultiplexerProvider>(),
+            sp.GetRequiredService<ISolutionSession>()));
 
         services.AddSingleton<ISettingsService>(sp => new SettingsService(
             sp.GetRequiredService<UiSettings>(),
@@ -293,6 +301,7 @@ public static class MobaWinUiServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.AddSingletonWithInterface<AutomationTestbenchRunGuard, IAutomationTestbenchRunGuard>();
         services.AddSingletonWithInterface<NavigationService, INavigationService>();
         services.AddSingleton<IShellService, ShellService>();
 
@@ -319,7 +328,6 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<RailroadState>();
         services.AddSingleton<TrackPlanRailroadStateProjector>();
         services.AddSingleton<SelectionService>();
-        services.AddSingleton<UndoRedoService<TrackPlanEditorDocument>>();
         services.AddSingleton<TrackPlanEditorService>();
         services.AddSingleton<TrackPlanSolutionBinder>();
         services.AddSingleton<TrackPlanFeedbackHighlighter>();
@@ -327,7 +335,8 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton(sp => new TrackPlanViewModel(
             sp.GetRequiredService<TrackPlanEditorService>(),
             sp.GetRequiredService<IDialogService>(),
-            sp.GetRequiredService<LayoutPersistenceService>()));
+            sp.GetRequiredService<LayoutPersistenceService>(),
+            sp.GetRequiredService<ILogger<TrackPlanViewModel>>()));
 
         return services;
     }
@@ -376,7 +385,8 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<IProjectRuntimeHost>(),
             sp.GetRequiredService<ILogger<SolutionSession>>(),
             sp.GetRequiredService<SolutionViewModelServices>(),
-            sp.GetRequiredService<ISolutionHistoryService>()));
+            sp.GetRequiredService<ISolutionHistoryService>(),
+            sp.GetRequiredService<IAutomationTestbenchRunGuard>()));
         services.AddSingleton<ISolutionSession>(sp => sp.GetRequiredService<SolutionSession>());
         services.AddSingleton<IJourneySelectionContext>(sp => sp.GetRequiredService<SolutionSession>());
         services.AddSingleton<IProjectContext>(sp => sp.GetRequiredService<SolutionSession>());
@@ -427,13 +437,22 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<SystemStatusViewModel>(),
             sp.GetRequiredService<ISolutionSession>(),
             sp.GetRequiredService<ILogger<MainWindowViewModel>>(),
-            sp.GetRequiredService<IDialogService>()));
+            sp.GetRequiredService<IDialogService>(),
+            sp.GetRequiredService<IAutomationTestbenchRunGuard>(),
+            sp.GetRequiredService<IUiDispatcher>()));
 
         services.AddSingleton<IRecordingContextProvider, WinUiRecordingContextProvider>();
         services.AddTransient<InterlockingControlViewModel>();
         services.AddTransient<TrackPlanPageViewModels>();
         services.AddSingleton<JourneyMapViewModel>();
         services.AddSingleton<RecorderPageViewModel>();
+        services.AddSingleton(sp => new AutomationTestbenchViewModel(
+            sp.GetRequiredService<ISolutionSession>(),
+            sp.GetRequiredService<IDialogService>(),
+            sp.GetRequiredService<IUiDispatcher>(),
+            sp.GetRequiredService<AutomationTestbenchService>(),
+            sp.GetRequiredService<AutomationScenarioValidator>(),
+            sp.GetRequiredService<ILogger<AutomationTestbenchViewModel>>()));
 
         services.AddSingleton(new TrainControlViewModelOptions
         {
@@ -460,7 +479,8 @@ public static class MobaWinUiServiceCollectionExtensions
                     sp.GetRequiredService<InPortCounterViewModel>(),
                     sp.GetRequiredService<MonitorPageViewModel>(),
                     sp.GetRequiredService<SolutionPageViewModel>(),
-                    sp.GetRequiredService<SignalBoxPageViewModel>()
+                    sp.GetRequiredService<SignalBoxPageViewModel>(),
+                    sp.GetRequiredService<AutomationTestbenchViewModel>()
                 ]),
             sp.GetRequiredService<SystemStatusViewModel>(),
             sp.GetRequiredService<RestApiStatusService>(),

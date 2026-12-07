@@ -4,6 +4,7 @@ namespace Moba.Test.MOBAflow;
 
 using Moba.Backend.Interface;
 using Moba.Backend.Service;
+using Moba.Backend.Service.AutomationTestbench;
 using Moba.Backend.Service.Recording;
 using Moba.Backend.Service.ProjectRuntimes;
 using Moba.SharedUI.Configuration;
@@ -557,6 +558,43 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
             Assert.That(diagnostics.DiagnosticWarningCount, Is.EqualTo(1), "The duplicate address of the selected project is reported.");
             Assert.That(diagnostics.LocomotiveUsageCoverageSummary,
                 Is.EqualTo(provider.GetRequiredService<LocomotiveTrainUsageViewModel>().CoverageSummary));
+        }
+    }
+
+    [Test]
+    public async Task AutomationTestbench_RegistersTransientPageSingletonViewModelPrivateServiceAndRunGuard()
+    {
+        var services = CreateValidatorServices();
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var providerLifetime = provider.ConfigureAwait(false);
+
+        var pageDescriptor = services.Single(d => d.ServiceType == typeof(global::Moba.MOBAflow.View.AutomationTestbenchPage));
+        var vmDescriptor = services.Single(d => d.ServiceType == typeof(AutomationTestbenchViewModel));
+        var serviceDescriptor = services.Single(d => d.ServiceType == typeof(AutomationTestbenchService));
+        var guardDescriptor = services.Single(d => d.ServiceType == typeof(IAutomationTestbenchRunGuard));
+
+        var pages = provider.GetRequiredService<List<PageMetadata>>();
+        var metadata = pages.Single(p => p.Tag == "automationtestbench");
+
+        var firstViewModel = provider.GetRequiredService<AutomationTestbenchViewModel>();
+        var secondViewModel = provider.GetRequiredService<AutomationTestbenchViewModel>();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pageDescriptor.Lifetime, Is.EqualTo(ServiceLifetime.Transient));
+            Assert.That(vmDescriptor.Lifetime, Is.EqualTo(ServiceLifetime.Singleton));
+            Assert.That(serviceDescriptor.Lifetime, Is.EqualTo(ServiceLifetime.Singleton));
+            Assert.That(guardDescriptor.Lifetime, Is.EqualTo(ServiceLifetime.Singleton));
+
+            Assert.That(metadata.Title, Is.EqualTo("Automation Testbench"));
+            Assert.That(metadata.Category, Is.EqualTo(global::Moba.MOBAflow.Service.NavigationCategory.Monitoring));
+            Assert.That(metadata.Order, Is.EqualTo(30));
+            Assert.That(metadata.FeatureToggleKey, Is.Null);
+
+            Assert.That(firstViewModel, Is.SameAs(secondViewModel));
+            Assert.That(provider.GetRequiredService<IAutomationTestbenchRunGuard>(),
+                Is.SameAs(provider.GetRequiredService<AutomationTestbenchRunGuard>()));
+            Assert.That(provider.GetRequiredService<AutomationTestbenchService>(), Is.Not.Null);
         }
     }
 

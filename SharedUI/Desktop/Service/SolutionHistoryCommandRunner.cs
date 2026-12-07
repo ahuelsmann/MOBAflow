@@ -2,6 +2,7 @@
 namespace Moba.SharedUI.Desktop.Service;
 
 using Interface;
+using Moba.SharedUI.Service;
 
 /// <summary>Outcome of a user-triggered Undo or Redo.</summary>
 /// <param name="Applied">Whether a step was reverted or reapplied.</param>
@@ -27,18 +28,35 @@ public static class SolutionHistoryCommandRunner
         try
         {
             var applied = undo ? history.Undo() : history.Redo();
+            if (applied && !string.IsNullOrEmpty(description) && history is SolutionHistoryService concreteHistory)
+            {
+                concreteHistory.ReportCommandCompleted(undo, description);
+            }
+
             return new SolutionHistoryCommandResult(applied, applied ? description : null, null);
         }
         catch (AggregateException ex)
         {
             // The history already set its status message (reverted or reset); the exception only needs a log entry.
             onFailure?.Invoke(ex);
-            return new SolutionHistoryCommandResult(false, null, history.StatusMessage is null ? $"{action} failed." : null);
+            var fallback = history.StatusMessage is null ? $"{action} failed." : null;
+            if (fallback is not null && history is SolutionHistoryService concreteHistory)
+            {
+                concreteHistory.ReportFailureStatus(fallback);
+            }
+
+            return new SolutionHistoryCommandResult(false, null, fallback);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             onFailure?.Invoke(ex);
-            return new SolutionHistoryCommandResult(false, null, $"{action} could not be completed.");
+            var fallback = $"{action} could not be completed.";
+            if (history is SolutionHistoryService concreteHistory)
+            {
+                concreteHistory.ReportFailureStatus(fallback);
+            }
+
+            return new SolutionHistoryCommandResult(false, null, fallback);
         }
     }
 }

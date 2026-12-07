@@ -233,9 +233,11 @@ public sealed partial class JourneysPageViewModel : ObservableObject, IDisposabl
         if (ReferenceEquals(_observedJourney, journey)) _stationOrderBaseline = [.. journey.Model.Stations];
     };
 
+    // The save runs off the UI thread; the visible status tells the user the step is in memory but not on disk yet.
     private void ReportSaveFailed(Exception exception)
     {
         if (_logger is { } logger) LogSaveFailed(logger, exception);
+        _uiDispatcher.InvokeOnUi(() => JourneyCommandStatus = "The change was applied but could not be saved. It stays in Undo; saving is retried with the next change.");
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Save after a journey edit failed")]

@@ -231,39 +231,6 @@ public sealed partial class JourneyViewModel : ObservableObject, IViewModelWrapp
     /// </summary>
     public Journey Model => _journey;
 
-    [RelayCommand]
-    private void AddStation()
-    {
-        // Note: AddStation creates a generic station.
-        // In practice, stations should be added from City Library (drag & drop).
-        // This is mainly for testing or quick prototyping.
-        var newStation = new Station { Name = "New Station", IsExitOnLeft = false };
-
-        // Add Station to Journey
-        _journey.Stations.Add(newStation);
-
-        // Refresh collection
-        RefreshStations();
-        // PropertyChanged fires automatically via Stations property
-    }
-
-    [RelayCommand]
-    private void DeleteStation(StationViewModel? stationVm)
-    {
-        if (stationVm is null) return;
-
-        // Find and remove Station by Id
-        var station = _journey.Stations.FirstOrDefault(s => s.Id == stationVm.Model.Id);
-        if (station != null)
-        {
-            _journey.Stations.Remove(station);
-        }
-
-        // Refresh collection
-        RefreshStations();
-        // PropertyChanged fires automatically via Stations property
-    }
-
     /// <summary>
     /// Refreshes the Stations collection after external changes.
     /// Call this after adding/removing stations programmatically.
@@ -410,45 +377,5 @@ public sealed partial class JourneyViewModel : ObservableObject, IViewModelWrapp
         Stations.Move(currentIndex, targetIndex);
         StationsReorderedCommand.Execute(null);
         OnPropertyChanged(nameof(FilteredStations));
-    }
-
-    /// <summary>
-    /// Moves a station up in the journey (decreases its position by 1).
-    /// </summary>
-    /// <param name="station">The station to move up</param>
-    [RelayCommand]
-    private void MoveStationUp(StationViewModel? station)
-    {
-        if (station is null) return;
-
-        var currentIndex = Stations.IndexOf(station);
-        if (currentIndex > 0)
-        {
-            // Move in ViewModel collection
-            Stations.Move(currentIndex, currentIndex - 1);
-
-            // Trigger reorder logic (updates Model + renumbers)
-            StationsReorderedCommand.Execute(null);
-        }
-    }
-
-    /// <summary>
-    /// Moves a station down in the journey (increases its position by 1).
-    /// </summary>
-    /// <param name="station">The station to move down</param>
-    [RelayCommand]
-    private void MoveStationDown(StationViewModel? station)
-    {
-        if (station is null) return;
-
-        var currentIndex = Stations.IndexOf(station);
-        if (currentIndex < Stations.Count - 1)
-        {
-            // Move in ViewModel collection
-            Stations.Move(currentIndex, currentIndex + 1);
-
-            // Trigger reorder logic (updates Model + renumbers)
-            StationsReorderedCommand.Execute(null);
-        }
     }
 }

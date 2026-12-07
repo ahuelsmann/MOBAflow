@@ -37,6 +37,9 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
     /// <inheritdoc />
     public event EventHandler<System.IO.ErrorEventArgs>? SubscriberFailed;
 
+    /// <summary>Raised when a user-triggered command runner finishes Undo or Redo cleanly (no skipped/failed step).</summary>
+    internal event EventHandler<HistoryAppliedEventArgs>? CommandCompleted;
+
     /// <inheritdoc />
     public int MaxCapacity { get; }
 
@@ -462,6 +465,17 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // A failing failure handler has nowhere left to report to.
+        }
+    }
+
+    internal void ReportCommandCompleted(bool isUndo, string description) =>
+        Raise(() => CommandCompleted?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description)));
+
+    internal void ReportFailureStatus(string message)
+    {
+        if (string.IsNullOrEmpty(StatusMessage))
+        {
+            SetStatus(message);
         }
     }
 

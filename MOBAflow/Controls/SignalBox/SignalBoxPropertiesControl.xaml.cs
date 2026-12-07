@@ -12,6 +12,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+
 using SharedUI.Interface;
 using SharedUI.Desktop.ViewModel;
 
@@ -56,6 +59,15 @@ public sealed partial class SignalBoxPropertiesControl
     {
         UpdateAspectButtons();
         UpdateAspectPresentation(EditorViewModel?.SelectedElement as SbSignal);
+    }
+
+    /// <summary>Commits any pending text edit before element selection changes via a non-focusable canvas click.</summary>
+    public void CommitPendingEdits()
+    {
+        if (!_isUpdatingControls && EditorViewModel?.SelectedElement is not null)
+        {
+            EditorViewModel.SetElementName(ElementNameBox.Text);
+        }
     }
 
     private void OnEditorViewModelPropertyChanged(
@@ -399,7 +411,7 @@ public sealed partial class SignalBoxPropertiesControl
         button.Style = isActive ? accentStyle : defaultStyle;
     }
 
-    private void OnElementNameChanged(object sender, TextChangedEventArgs args)
+    private void OnElementNameLostFocus(object sender, RoutedEventArgs args)
     {
         _ = sender;
         _ = args;
@@ -407,6 +419,18 @@ public sealed partial class SignalBoxPropertiesControl
         {
             EditorViewModel?.SetElementName(ElementNameBox.Text);
         }
+    }
+
+    private void OnElementNameKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        _ = sender;
+        if (args.Key != VirtualKey.Enter || _isUpdatingControls)
+        {
+            return;
+        }
+
+        EditorViewModel?.SetElementName(ElementNameBox.Text);
+        args.Handled = true;
     }
 
     private void OnRotateClicked(object sender, RoutedEventArgs args)

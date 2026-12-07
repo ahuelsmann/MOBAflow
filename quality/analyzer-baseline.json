@@ -1434,7 +1434,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1002",
       "path": "Domain/Project.cs",
-      "count": 10
+      "count": 11
     },
     {
       "project": "Domain",
@@ -1602,7 +1602,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2227",
       "path": "Domain/Project.cs",
-      "count": 10
+      "count": 11
     },
     {
       "project": "Domain",
@@ -2518,13 +2518,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
-      "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
       "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
       "count": 5
     },
@@ -2890,7 +2883,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "SharedUI/Desktop/ViewModel/WorkflowLibraryViewModel.cs",
-      "count": 6
+      "count": 3
     },
     {
       "project": "SharedUI",
@@ -3156,13 +3149,6 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE0360",
       "path": "SharedUI/ViewModel/JourneyViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE2002",
-      "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
       "count": 1
     },
     {
@@ -3562,7 +3548,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1707",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 10
+      "count": 9
     },
     {
       "project": "Test",
@@ -6404,7 +6390,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "Test/SharedUI/WorkflowLibraryViewModelTests.cs",
-      "count": 6
+      "count": 5
     },
     {
       "project": "Test",
@@ -6572,7 +6558,7 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE0007",
       "path": "Test/TrackPlanRenderer/TrackLayoutArchitectureTests.cs",
-      "count": 3
+      "count": 1
     },
     {
       "project": "Test",
@@ -7013,7 +6999,7 @@
       "targetFramework": "net10.0",
       "ruleId": "NUnit2045",
       "path": "Test/TrackPlanRenderer/TrackLayoutArchitectureTests.cs",
-      "count": 8
+      "count": 7
     },
     {
       "project": "Test",

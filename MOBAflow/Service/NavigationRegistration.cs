@@ -117,6 +117,19 @@ internal static class NavigationRegistration
             PathIconData: null,
             IsBold: false));
 
+        // Transient page owns WinUI layout/subscription lifecycle while singleton AutomationTestbenchViewModel owns state.
+        services.AddTransient<AutomationTestbenchPage>();
+        pages.Add(new PageMetadata(
+            Tag: "automationtestbench",
+            Title: "Automation Testbench",
+            Icon: "\uE9D9",
+            PageType: typeof(AutomationTestbenchPage),
+            Category: NavigationCategory.Monitoring,
+            Order: 30,
+            FeatureToggleKey: null,
+            PathIconData: null,
+            IsBold: false));
+
         services.AddSingleton<MatrixPage>();
         services.AddSingleton(sp => new MatrixPageViewModel(
             sp.GetRequiredService<ISolutionSession>(),
@@ -181,10 +194,11 @@ internal static class NavigationRegistration
             IsBold: false));
 
         services.AddSingleton(sp => new EventManagerViewModel(
-            sp.GetRequiredService<IProjectContext>(),
+            sp.GetRequiredService<ISolutionSession>(),
             sp.GetRequiredService<WorkflowLibraryViewModel>(),
             sp.GetRequiredService<JourneysPageViewModel>(),
-            sp.GetRequiredService<InPortCounterViewModel>().ResetCountersCommand));
+            sp.GetRequiredService<InPortCounterViewModel>().ResetCountersCommand,
+            sp.GetRequiredService<ILogger<EventManagerViewModel>>()));
         services.AddSingleton(sp => new EventManagerPage(
             sp.GetRequiredService<EventManagerViewModel>(),
             sp.GetRequiredService<LayoutPersistenceService>(),

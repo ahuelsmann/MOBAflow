@@ -229,6 +229,18 @@
       "demoPage": true
     },
     {
+      "key": "automationtestbench",
+      "title": "Automation Testbench",
+      "icon": "",
+      "category": "Monitoring",
+      "order": 30,
+      "isBold": false,
+      "pathIconData": null,
+      "featureToggleKey": null,
+      "badge": null,
+      "demoPage": true
+    },
+    {
       "key": "help",
       "title": "Help",
       "icon": "",

@@ -38,6 +38,15 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
         }
     }
 
+    /// <summary>Gets the owner identifier of the currently executing owned work handle, if any.</summary>
+    internal Guid? CurrentOwnerId => _currentHandle.Value?.Owner.OwnerId;
+
+    /// <summary>Gets the stable work key of the currently executing owned work handle, if any.</summary>
+    internal string? CurrentStableWorkKey => _currentHandle.Value?.Owner.StableWorkKey;
+
+    /// <summary>Gets an opaque identity token for the currently executing owned work handle, if any.</summary>
+    internal object? CurrentWorkToken => _currentHandle.Value;
+
     /// <summary>Gets the earliest scheduled future timer deadline, or <c>null</c> when no timer is pending.</summary>
     public DateTimeOffset? NextTimerDeadlineUtc
     {
@@ -186,6 +195,67 @@ internal sealed class DeterministicAutomationWorkScheduler(VirtualAutomationCloc
         finally
         {
             SynchronizationContext.SetSynchronizationContext(previousSyncContext);
+        }
+    }
+
+    /// <summary>
+    /// Computes the next virtual instant in relative ticks from <see cref="VirtualAutomationClock.EpochUtc"/>
+    /// across <paramref name="nextInputTicks"/> and any pending owned timers, or <c>null</c> when none remain.
+    /// </summary>
+    public long? GetNextInstantTicks(long? nextInputTicks)
+    {
+        long? nextTimerTicks;
+        lock (_sync)
+        {
+            nextTimerTicks = _timers.Count == 0
+                ? null
+                : _timers.Min(static t => t.DeadlineUtc).UtcTicks - VirtualAutomationClock.EpochUtc.UtcTicks;
+        }
+
+        if (nextInputTicks is { } inputTick && nextTimerTicks is { } timerTick)
+        {
+            return Math.Min(inputTick, timerTick);
+        }
+
+        return nextInputTicks ?? nextTimerTicks;
+    }
+
+    /// <summary>
+    /// Advances to <paramref name="targetTicks"/> and settles that single virtual instant completely:
+    /// existing due work, explicit ordered inputs with immediately runnable descendants,
+    /// and all remaining same-time microtasks before returning.
+    /// </summary>
+    public async Task ProcessInstantAsync(
+        long targetTicks,
+        Func<bool> shouldContinue,
+        Func<long, bool> tryDeliverNextInputForTick)
+    {
+        ArgumentNullException.ThrowIfNull(shouldContinue);
+        ArgumentNullException.ThrowIfNull(tryDeliverNextInputForTick);
+
+        if (!shouldContinue())
+        {
+            return;
+        }
+
+        var targetUtc = VirtualAutomationClock.EpochUtc + TimeSpan.FromTicks(targetTicks);
+        _clock.AdvanceTo(targetUtc);
+
+        if (!shouldContinue())
+        {
+            return;
+        }
+
+        await DrainCurrentInstantAsync().ConfigureAwait(false);
+
+        while (shouldContinue() && tryDeliverNextInputForTick(targetTicks))
+        {
+            await DrainCurrentInstantAsync().ConfigureAwait(false);
+        }
+
+        if (shouldContinue())
+        {
+            await DrainCurrentInstantAsync().ConfigureAwait(false);
         }
     }
 

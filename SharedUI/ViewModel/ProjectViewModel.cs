@@ -54,6 +54,11 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     /// Gets the number of wagons contained in this project.
     /// </summary>
     public int WagonCount => Wagons.Count;
+
+    /// <summary>
+    /// Gets the number of automation testbench scenarios contained in this project.
+    /// </summary>
+    public int AutomationScenarioCount => AutomationScenarios.Count;
     #endregion
 
     partial void OnNameChanged(string value)
@@ -177,6 +182,12 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     public ObservableCollection<GoodsWagonViewModel> GoodsWagons { get; } = [];
 
     /// <summary>
+    /// Hierarchical collection of Automation Scenario ViewModels.
+    /// Manually synced with Model.AutomationScenarios via Refresh().
+    /// </summary>
+    public ObservableCollection<AutomationScenarioViewModel> AutomationScenarios { get; } = [];
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="ProjectViewModel"/> class for the given project.
     /// </summary>
     /// <param name="model">The project domain model.</param>
@@ -196,6 +207,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         Trains.CollectionChanged += (_, _) => NotifyStatisticsChanged();
         Locomotives.CollectionChanged += (_, _) => NotifyStatisticsChanged();
         Wagons.CollectionChanged += (_, _) => NotifyStatisticsChanged();
+        AutomationScenarios.CollectionChanged += (_, _) => NotifyStatisticsChanged();
     }
 
     private void NotifyStatisticsChanged()
@@ -206,6 +218,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         OnPropertyChanged(nameof(TrainCount));
         OnPropertyChanged(nameof(LocomotiveCount));
         OnPropertyChanged(nameof(WagonCount));
+        OnPropertyChanged(nameof(AutomationScenarioCount));
     }
 
     /// <summary>
@@ -227,6 +240,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
             Stations.Add(new StationViewModel(station, Model));
 
         RefreshWorkflows();
+        RefreshAutomationScenarios();
 
         Trains.Clear();
         foreach (var train in Model.Trains)
@@ -265,15 +279,6 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         return viewModel;
     }
 
-    /// <summary>Removes a workflow model and its authoritative wrapper from this project.</summary>
-    public bool RemoveWorkflow(WorkflowViewModel workflow)
-    {
-        ArgumentNullException.ThrowIfNull(workflow);
-        var modelRemoved = Model.Workflows.Remove(workflow.Model);
-        var viewModelRemoved = Workflows.Remove(workflow);
-        return modelRemoved && viewModelRemoved;
-    }
-
     private void RefreshWorkflows()
     {
         var existing = Workflows.ToList();
@@ -310,6 +315,59 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         }
     }
 
-    private WorkflowViewModel CreateWorkflowViewModel(Workflow workflow) =>
+    /// <summary>
+    /// Creates the authoritative wrapper of <paramref name="workflow"/> without adding it to this project, so a history
+    /// step can insert model and wrapper together.
+    /// </summary>
+    public WorkflowViewModel CreateWorkflowViewModel(Workflow workflow) =>
         new(workflow, _services);
+
+    /// <summary>
+    /// Creates the authoritative wrapper of <paramref name="scenario"/> without adding it to this project, so a history
+    /// step can insert model and wrapper together.
+    /// </summary>
+    public static AutomationScenarioViewModel CreateAutomationScenarioViewModel(AutomationScenario scenario) =>
+        new(scenario);
+
+    private void RefreshAutomationScenarios()
+    {
+        var existing = AutomationScenarios.ToList();
+        var ordered = new List<AutomationScenarioViewModel>(Model.AutomationScenarios.Count);
+        foreach (var scenario in Model.AutomationScenarios)
+        {
+            var viewModel = existing.FirstOrDefault(candidate => ReferenceEquals(candidate.Model, scenario));
+            if (viewModel is not null)
+            {
+                viewModel.Refresh();
+                ordered.Add(viewModel);
+            }
+            else
+            {
+                ordered.Add(CreateAutomationScenarioViewModel(scenario));
+            }
+        }
+
+        for (var index = 0; index < ordered.Count; index++)
+        {
+            if (index < AutomationScenarios.Count && ReferenceEquals(AutomationScenarios[index], ordered[index]))
+            {
+                continue;
+            }
+
+            var existingIndex = AutomationScenarios.IndexOf(ordered[index]);
+            if (existingIndex >= 0)
+            {
+                AutomationScenarios.Move(existingIndex, index);
+            }
+            else
+            {
+                AutomationScenarios.Insert(index, ordered[index]);
+            }
+        }
+
+        while (AutomationScenarios.Count > ordered.Count)
+        {
+            AutomationScenarios.RemoveAt(AutomationScenarios.Count - 1);
+        }
+    }
 }

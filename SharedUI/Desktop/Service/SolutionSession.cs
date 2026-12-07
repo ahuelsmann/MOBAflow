@@ -68,6 +68,8 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private readonly IProjectRuntimeHost _projectRuntimes;
     private readonly SolutionViewModelServices _viewModelServices;
     private readonly ILogger<SolutionSession> _logger;
+    private readonly IAutomationTestbenchRunGuard? _runGuard;
+    private ProjectViewModel? _selectedProject;
 
     /// <summary>Ensures at most one solution file write runs at a time (avoids races on temp/rename writes).</summary>
     private readonly SemaphoreSlim _saveSemaphore = new(1, 1);
@@ -100,6 +102,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     /// <param name="logger">Logger for background failures.</param>
     /// <param name="viewModelServices">Services passed to the solution, project and workflow view models.</param>
     /// <param name="history">Optional shared history service; a bounded default instance is created when omitted.</param>
+    /// <param name="runGuard">Optional isolated automation testbench run guard awaited before solution/project transitions.</param>
     public SolutionSession(
         Solution solution,
         ISolutionIoService solutionIo,
@@ -107,7 +110,8 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         IProjectRuntimeHost projectRuntimes,
         ILogger<SolutionSession> logger,
         SolutionViewModelServices viewModelServices,
-        ISolutionHistoryService? history = null)
+        ISolutionHistoryService? history = null,
+        IAutomationTestbenchRunGuard? runGuard = null)
     {
         ArgumentNullException.ThrowIfNull(solution);
         ArgumentNullException.ThrowIfNull(solutionIo);
@@ -121,6 +125,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         _projectRuntimes = projectRuntimes;
         _logger = logger;
         _viewModelServices = viewModelServices;
+        _runGuard = runGuard;
         History = history ?? new SolutionHistoryService();
         History.StepApplied += OnHistoryStepApplied;
         History.SubscriberFailed += OnHistorySubscriberFailed;
@@ -134,7 +139,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         Solution = solution;
         SolutionViewModel = new SolutionViewModel(solution, _viewModelServices);
         HasSolution = solution.Projects.Count > 0;
-        SelectedProject = SolutionViewModel.Projects.FirstOrDefault();
+        CommitSelectedProject(SolutionViewModel.Projects.FirstOrDefault());
         TrackSolutionTree();
     }
 
@@ -160,9 +165,55 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     [ObservableProperty]
     public partial SolutionViewModel? SolutionViewModel { get; private set; }
 
+    internal bool HasRunGuard => _runGuard is not null;
+
     /// <inheritdoc />
-    [ObservableProperty]
-    public partial ProjectViewModel? SelectedProject { get; set; }
+    public ProjectViewModel? SelectedProject
+    {
+        get => _selectedProject;
+        set
+        {
+            if (ReferenceEquals(_selectedProject, value))
+            {
+                return;
+            }
+
+            if (_runGuard is { RequiresDrainBeforeTransition: true })
+            {
+                throw new InvalidOperationException(
+                    "SelectedProject cannot be changed synchronously while an isolated automation testbench run requires drainage. Use SelectProjectAsync instead.");
+            }
+
+            CommitSelectedProject(value);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> SelectProjectAsync(ProjectViewModel? project, CancellationToken cancellationToken = default)
+    {
+        if (ReferenceEquals(_selectedProject, project))
+        {
+            return true;
+        }
+
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync(cancellationToken).ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            return false;
+        }
+
+        // Revalidate membership after the drain await so an overlapping solution replacement or removal
+        // cannot be overwritten by a stale project instance.
+        if (project is not null && (SolutionViewModel is null || !SolutionViewModel.Projects.Contains(project)))
+        {
+            return false;
+        }
+
+        CommitSelectedProject(project);
+        return true;
+    }
 
     /// <inheritdoc />
     [ObservableProperty]
@@ -255,6 +306,15 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return;
         }
 
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            throw new InvalidOperationException(
+                transition.ControlResult.ControlErrorMessage ?? "New solution blocked because isolated testbench drain failed.");
+        }
+
         using (SuppressAutoSave())
         {
             Interlocked.Increment(ref _solutionGeneration);
@@ -292,7 +352,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return;
 
         var (loadedSolution, path, error) = await _solutionIo.LoadAsync().ConfigureAwait(false);
-        ApplyLoadResult(loadedSolution, path, error);
+        await ApplyLoadResultAsync(loadedSolution, path, error).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -302,7 +362,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
             return;
 
         var (loadedSolution, path, error) = await _solutionIo.LoadFromPathAsync(filePath).ConfigureAwait(false);
-        ApplyLoadResult(loadedSolution, path, error);
+        await ApplyLoadResultAsync(loadedSolution, path, error).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -328,6 +388,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     public ProjectViewModel AddProject(Project project)
     {
         ArgumentNullException.ThrowIfNull(project);
+        if (_runGuard is { RequiresDrainBeforeTransition: true })
+        {
+            throw new InvalidOperationException(
+                "Cannot add a project synchronously while an isolated automation testbench run requires drainage.");
+        }
+
         var projectViewModel = new ProjectViewModel(project, _viewModelServices);
         RecordProjectEdit($"Add project {project.Name}", project, projectViewModel, Solution.Projects.Count,
             SolutionViewModel!.Projects.Count, add: true);
@@ -338,6 +404,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     public void RemoveProject(ProjectViewModel project)
     {
         ArgumentNullException.ThrowIfNull(project);
+        if (_runGuard is { RequiresDrainBeforeTransition: true })
+        {
+            throw new InvalidOperationException(
+                "Cannot remove a project synchronously while an isolated automation testbench run requires drainage.");
+        }
+
         var (modelIndex, viewIndex) = (Solution.Projects.IndexOf(project.Model), SolutionViewModel!.Projects.IndexOf(project));
         if (modelIndex < 0 && viewIndex < 0)
         {
@@ -356,15 +428,28 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     {
         void Insert() => InsertProject(model, view, modelIndex, viewIndex);
         void Delete() => DeleteProject(model, view);
-        string? RemovalBlocked() => GetConnectedProjectNames([model.Id]).Count > 0
-            ? $"Disconnect project {model.Name} from its Z21 before Undo or Redo removes it."
-            : null;
+        string? RemovalBlocked()
+        {
+            if (_runGuard is { RequiresDrainBeforeTransition: true })
+            {
+                return "Cancel or finish the active isolated automation testbench run before Undo or Redo changes projects.";
+            }
+
+            return GetConnectedProjectNames([model.Id]).Count > 0
+                ? $"Disconnect project {model.Name} from its Z21 before Undo or Redo removes it."
+                : null;
+        }
+
+        string? HistoryTransitionBlocked(bool isUndo) =>
+            _runGuard is { RequiresDrainBeforeTransition: true }
+                ? "Cancel or finish the active isolated automation testbench run before Undo or Redo changes projects."
+                : (add == isUndo ? RemovalBlocked() : null);
 
         // A failing change rolls back through the scope; both actions tolerate a half-applied state.
         using (var scope = History.BeginScope(description))
         {
             History.Record(description, add ? Delete : Insert, add ? Insert : Delete,
-                blockedReason: isUndo => add == isUndo ? RemovalBlocked() : null);
+                blockedReason: HistoryTransitionBlocked);
             if (add)
             {
                 Insert();
@@ -437,6 +522,14 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     }
 
     /// <inheritdoc />
+    public void NotifyProjectEdited(Project project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        _projectRuntimes.UpdateAsync(project).Observe(ex => LogRuntimeUpdateFailed(_logger, ex));
+        ModelChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+    }
+
+    /// <inheritdoc />
     public IDisposable SuppressAutoSave()
     {
         Interlocked.Increment(ref _autoSaveSuppressionCount);
@@ -467,7 +560,20 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         _saveSemaphore.Dispose();
     }
 
-    partial void OnSelectedProjectChanged(ProjectViewModel? oldValue, ProjectViewModel? newValue)
+    private void CommitSelectedProject(ProjectViewModel? value)
+    {
+        var oldValue = _selectedProject;
+        if (ReferenceEquals(oldValue, value))
+        {
+            return;
+        }
+
+        _selectedProject = value;
+        OnPropertyChanged(nameof(SelectedProject));
+        OnSelectedProjectChanged(oldValue, value);
+    }
+
+    private void OnSelectedProjectChanged(ProjectViewModel? oldValue, ProjectViewModel? newValue)
     {
         // Selecting a project only decides which runtime the UI shows; every project keeps running.
         // Change tracking does not depend on the selection (SolutionSession.Tracking.cs). A project that is not part of
@@ -541,16 +647,42 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         SaveSolutionInternalAsync().Observe(ex => LogAutoSaveFailed(_logger, ex));
     }
 
-    private void ApplyLoadResult(Solution? loadedSolution, string? path, string? error)
+    private async Task ApplyLoadResultAsync(Solution? loadedSolution, string? path, string? error)
     {
         if (!string.IsNullOrEmpty(error))
         {
             throw new InvalidOperationException($"Failed to load solution: {error}");
         }
 
-        if (loadedSolution != null && path != null)
+        if (loadedSolution == null || path == null)
         {
-            _uiDispatcher.InvokeOnUi(() => ApplyLoadedSolution(loadedSolution, path));
+            return;
+        }
+
+        var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(false)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            var failureMessage = transition.ControlResult.ControlErrorMessage ?? "Loading solution blocked because isolated testbench drain failed.";
+            transition.Dispose();
+            throw new InvalidOperationException(failureMessage);
+        }
+
+        try
+        {
+            _uiDispatcher.InvokeOnUi(() =>
+            {
+                using (transition)
+                {
+                    ApplyLoadedSolution(loadedSolution, path);
+                }
+            });
+        }
+        catch
+        {
+            transition?.Dispose();
+            throw;
         }
     }
 
@@ -582,7 +714,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
                 .Observe(ex => LogProjectActivationFailed(_logger, ex));
             if (Solution.Projects.Count > 0)
             {
-                SelectedProject = SolutionViewModel?.Projects.FirstOrDefault();
+                CommitSelectedProject(SolutionViewModel?.Projects.FirstOrDefault());
             }
 
             OnPropertyChanged(nameof(Solution));
@@ -594,7 +726,7 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     {
         SolutionReplacing?.Invoke(this, EventArgs.Empty);
         History.Clear();
-        SelectedProject = null;
+        CommitSelectedProject(null);
         SelectedJourney = null;
     }
 
@@ -626,10 +758,16 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
     private sealed record RuntimeOwner(ProjectViewModel Project, bool ReplaceRuntime);
 
     // Workflow actions are renumbered whenever the list changes; the ordinal follows the order. A platform number is data.
+    // The workflow raises Actions/ActionSummary for every list change and for every edit of one of its actions; the list
+    // changes are steps of their own and an action edit is saved through the action, so neither is a change to record.
     private static bool IsDerivedMember(object? owner, string? name) =>
-        name == nameof(WorkflowActionViewModel.Number)
-        && (owner as Type ?? owner?.GetType()) is { } type
-        && typeof(WorkflowActionViewModel).IsAssignableFrom(type);
+        (owner as Type ?? owner?.GetType()) is { } type
+        && ((typeof(WorkflowActionViewModel).IsAssignableFrom(type) && WorkflowActionViewModel.IsDerivedOrPresentationOnly(name))
+            || (typeof(WorkflowViewModel).IsAssignableFrom(type) && name is nameof(WorkflowViewModel.Actions) or nameof(WorkflowViewModel.ActionSummary))
+            // The project statistics follow its collections; the collection steps announce themselves (NotifyProjectEdited).
+            || (typeof(ProjectViewModel).IsAssignableFrom(type) && name is nameof(ProjectViewModel.JourneyCount) or nameof(ProjectViewModel.StationCount)
+                or nameof(ProjectViewModel.WorkflowCount) or nameof(ProjectViewModel.TrainCount) or nameof(ProjectViewModel.LocomotiveCount)
+                or nameof(ProjectViewModel.WagonCount) or nameof(ProjectViewModel.AutomationScenarioCount)));
 
     private static bool IsNonPersistentProperty(string? name) =>
         name is not null
@@ -697,10 +835,12 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         LocomotiveViewModel vm => Solution.Projects.Any(p => p.Locomotives.Contains(vm.Model)),
         TrainViewModel vm => Solution.Projects.Any(p => p.Trains.Contains(vm.Model)),
         WorkflowViewModel vm => Solution.Projects.Any(p => p.Workflows.Contains(vm.Model)),
+        WorkflowActionViewModel vm => Solution.Projects.Any(p => p.Workflows.Any(w => w.Actions.Contains(vm.ToWorkflowAction()))),
         JourneyViewModel vm => Solution.Projects.Any(p => p.Journeys.Contains(vm.Model)),
         StationViewModel vm => Solution.Projects.Any(p => p.Stations.Contains(vm.Model) || p.Journeys.Any(j => j.Stations.Contains(vm.Model))),
         PlatformViewModel vm => Solution.Projects.Any(p => p.Stations.Concat(p.Journeys.SelectMany(j => j.Stations)).Any(s => s.Platforms.Contains(vm.Model))),
         WagonViewModel vm => Solution.Projects.Any(p => p.PassengerWagons.Contains(vm.Model) || p.GoodsWagons.Contains(vm.Model)),
+        AutomationScenarioViewModel vm => Solution.Projects.Any(p => p.AutomationScenarios.Contains(vm.Model)),
         _ => true,
     };
 

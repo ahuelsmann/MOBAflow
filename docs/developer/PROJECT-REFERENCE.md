@@ -234,7 +234,8 @@ EventManagerPage and WorkflowsPage use the same `WorkflowLibraryViewModel` and
 the authoritative wrappers from `ProjectViewModel.Workflows`. EventManagerPage
 shows compact event rows, a searchable workflow Values panel and selected
 event Properties. It toggles the journey's active flag, resets the InPort
-counters and supports workflow assignment and event move/copy with undo/redo.
+counters and supports workflow assignment and event move/copy through the shared
+solution history (`ISolutionHistoryService`), with no separate per-page stack.
 Events stay editable while a journey is active; each change is re-applied to the
 runtime. WorkflowsPage owns workflow authoring,
 validation, dry-run and trace; both pages share the library and autosave state.
@@ -255,7 +256,9 @@ See [issue #132](https://github.com/ahuelsmann/MOBAflow/issues/132).
 `Domain.TrackPlanDocument` is the persisted neutral format.
 `TrackPlanEditorDocument` (`FromDomainDocument`/`ToDomainDocument`) maps it to the editable plan, using the
 `ITrackCatalog` of the configured catalogue (Piko A).
-`TrackPlanSolutionBinder` keeps the selected project and editor synchronized.
+`TrackPlanSolutionBinder` keeps the selected project and editor synchronized across edits and shared history
+replays; `TrackPlanEditorService` records placement, grouped move, snap, rotate, disconnect, delete, and
+feedback `InPort` edits into `ISolutionHistoryService` (`TrackPlan.Editor/UndoRedoService<T>` is retired).
 
 The dependency direction is:
 
@@ -383,6 +386,17 @@ models, saving JSON, or calling runtime/hardware paths.
 Page availability and Preview labels are controlled by the keyed
 `FeatureToggles.Pages` entries of the SharedUI `UiSettings` root; pages without an entry use the defaults of
 `FeatureToggleRegistry`.
+
+### Shared solution Undo/Redo
+
+MOBAflow Desktop shares one in-memory `ISolutionHistoryService` (`100`-step capacity)
+across the shell command bar (`Undo` / `Redo` buttons, `HistoryStatusInfoBar`, and
+focus-safe `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` shortcuts) and all desktop editing
+pages, including `EventManagerPage`, `TrackPlanPage`, locomotive decoder CV imports,
+whistle-rule edits, and Train Control function appearance. The history is cleared
+when opening or creating a solution and excludes runtime `InPort` counters, live Z21
+commands, `AppSettings`/`UiSettings`, `TrackPlanDocument` viewport zoom/pan state,
+and read-only interlocking/handbook metadata.
 
 ### MOBAsmart tabs
 

@@ -5,18 +5,18 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Domain;
 using Interface;
+using Microsoft.Extensions.Logging;
+using Service;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Text.Json;
 using System.Windows.Input;
 using Moba.SharedUI.ViewModel;
 
 /// <summary>Edits the InPort count events of the selected journey.</summary>
 public sealed partial class EventManagerViewModel : ObservableObject, IDisposable
 {
-    private readonly IProjectContext _context;
-    private readonly Stack<string> _undo = [];
-    private readonly Stack<string> _redo = [];
+    private readonly ISolutionSession _session;
+    private readonly ILogger<EventManagerViewModel>? _logger;
     private bool _notifyingJourney;
     private bool _disposed;
 
@@ -24,9 +24,12 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private JourneyEventViewModel? _selectedEvent;
     [ObservableProperty] private uint _defaultInPort = 1;
 
-    public EventManagerViewModel(IProjectContext context, WorkflowLibraryViewModel workflowLibrary,
-        JourneysPageViewModel journeysPage, ICommand resetCountersCommand)
-        : this(context, workflowLibrary)
+    [ObservableProperty]
+    public partial string? HistoryStatusMessage { get; set; }
+
+    public EventManagerViewModel(ISolutionSession session, WorkflowLibraryViewModel workflowLibrary,
+        JourneysPageViewModel journeysPage, ICommand resetCountersCommand, ILogger<EventManagerViewModel>? logger = null)
+        : this(session, workflowLibrary, logger)
     {
         ArgumentNullException.ThrowIfNull(journeysPage);
         ArgumentNullException.ThrowIfNull(resetCountersCommand);
@@ -36,28 +39,37 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
         NotifyState();
     }
 
-    public EventManagerViewModel(IProjectContext context, WorkflowLibraryViewModel workflowLibrary)
+    public EventManagerViewModel(ISolutionSession session, WorkflowLibraryViewModel workflowLibrary,
+        ILogger<EventManagerViewModel>? logger = null)
     {
-        _context = context;
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(workflowLibrary);
+        _session = session;
+        _logger = logger;
         WorkflowLibrary = workflowLibrary;
-        if (_context is INotifyPropertyChanging changingContext) changingContext.PropertyChanging += OnContextPropertyChanging;
-        _context.PropertyChanged += OnContextPropertyChanged;
+        if (_session is INotifyPropertyChanging changingContext) changingContext.PropertyChanging += OnContextPropertyChanging;
+        _session.PropertyChanged += OnContextPropertyChanged;
+        _session.History.HistoryChanged += OnHistoryChanged;
+        _session.History.PropertyChanged += OnHistoryPropertyChanged;
         WorkflowLibrary.PropertyChanged += OnWorkflowLibraryPropertyChanged;
-        SelectedJourney = _context.SelectedJourney;
-        Refresh();
+        var initialJourney = _session.SelectedJourney;
+        SelectedJourney = initialJourney;
+        if (initialJourney is null) Refresh();
     }
 
     public JourneysPageViewModel? JourneysPage { get; }
     public ICommand? ResetCountersCommand { get; }
     public WorkflowLibraryViewModel WorkflowLibrary { get; }
     public ObservableCollection<JourneyEventViewModel> Events { get; } = [];
-    public IEnumerable<JourneyViewModel> Journeys => _context.SelectedProject?.Journeys ?? [];
+    public IEnumerable<JourneyViewModel> Journeys => _session.SelectedProject?.Journeys ?? [];
     public string EventCountLabel => Events.Count == 1 ? "1 event" : $"{Events.Count} events";
     public bool IsEmptyPlan => SelectedJourney != null && Events.Count == 0;
     public bool HasCommandStatus => !string.IsNullOrWhiteSpace(JourneysPage?.JourneyCommandStatus);
     public bool CanEdit => this.SelectedJourney != null;
-    public bool CanUndo => CanEdit && _undo.Count > 0;
-    public bool CanRedo => CanEdit && _redo.Count > 0;
+    public bool CanUndo => _session.History.CanUndo;
+    public bool CanRedo => _session.History.CanRedo;
+    public string UndoTooltip => _session.History.UndoDescription is { Length: > 0 } text ? $"Undo: {text}" : "Undo";
+    public string RedoTooltip => _session.History.RedoDescription is { Length: > 0 } text ? $"Redo: {text}" : "Redo";
     public bool CanEditSelectedEvent => CanEdit && SelectedEvent != null;
 
     public string PlanStatus => this.SelectedJourney switch
@@ -72,10 +84,8 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
     partial void OnSelectedJourneyChanged(JourneyViewModel? oldValue, JourneyViewModel? newValue)
     {
         if (oldValue != null) oldValue.PropertyChanged -= OnJourneyPropertyChanged;
-        if (_context.SelectedJourney != newValue) _context.SelectedJourney = newValue;
+        if (_session.SelectedJourney != newValue) _session.SelectedJourney = newValue;
         if (newValue != null) newValue.PropertyChanged += OnJourneyPropertyChanged;
-        _undo.Clear();
-        _redo.Clear();
         Refresh();
     }
 
@@ -99,10 +109,11 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
 
     public void InsertEvent(WorkflowViewModel? workflow, int index)
     {
-        var plan = SelectedJourney?.Model.EventPlan;
-        if (plan == null || (workflow != null && !IsAvailableWorkflow(workflow))) return;
+        var journey = SelectedJourney;
+        var project = _session.SelectedProject?.Model;
+        if (journey == null || project == null || (workflow != null && !IsAvailableWorkflow(workflow))) return;
         SelectedEvent?.CommitCountCommand.Execute(null);
-        CaptureUndo();
+        var plan = journey.Model.EventPlan;
         var inPort = Math.Clamp(DefaultInPort, 1u, 512u);
         var previousCount = Events.Where(item => item.InPort == inPort).Select(item => item.Count).DefaultIfEmpty(0UL).Max();
         var item = new JourneyEvent
@@ -111,12 +122,14 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
             Count = previousCount == ulong.MaxValue ? previousCount : previousCount + 1,
             WorkflowId = workflow?.Model.Id
         };
-        plan.Events.Insert(Math.Clamp(index, 0, plan.Events.Count), item);
+        var insertIndex = Math.Clamp(index, 0, plan.Events.Count);
+        var description = workflow is null ? $"Add event on InPort {inPort}" : $"Add event with {workflow.Name}";
+        RecordCollectionEdit(project, journey, plan, item, insertIndex, add: true, description);
         CompleteEdit(item.Id);
     }
 
     public bool IsAvailableWorkflow(WorkflowViewModel workflow) =>
-        _context.SelectedProject?.Model.Workflows.Any(item => item.Id == workflow.Model.Id) == true;
+        _session.SelectedProject?.Model.Workflows.Any(item => item.Id == workflow.Model.Id) == true;
 
     public bool ContainsEvent(JourneyEventViewModel item) => Events.Contains(item);
 
@@ -129,12 +142,16 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
     [RelayCommand(CanExecute = nameof(CanEditSelectedEvent))]
     private void DeleteSelectedEvent()
     {
-        var plan = SelectedJourney?.Model.EventPlan;
+        var journey = SelectedJourney;
+        var project = _session.SelectedProject?.Model;
         var selectedEvent = SelectedEvent;
-        if (!CanEdit || plan == null || selectedEvent == null) return;
+        if (!CanEdit || journey == null || project == null || selectedEvent == null) return;
         selectedEvent.CommitCountCommand.Execute(null);
-        CaptureUndo();
-        plan.Events.Remove(selectedEvent.Model);
+        var plan = journey.Model.EventPlan;
+        var model = selectedEvent.Model;
+        var index = plan.Events.IndexOf(model);
+        if (index < 0) return;
+        RecordCollectionEdit(project, journey, plan, model, index, add: false, $"Delete event on InPort {model.InPort}");
         CompleteEdit();
     }
 
@@ -155,51 +172,147 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
 
     public void MoveOrCopyEvent(JourneyEventViewModel item, int targetIndex, bool copy)
     {
-        var plan = SelectedJourney?.Model.EventPlan;
-        if (!CanEdit || plan == null || !ContainsEvent(item)) return;
+        var journey = SelectedJourney;
+        var project = _session.SelectedProject?.Model;
+        if (!CanEdit || journey == null || project == null || !ContainsEvent(item)) return;
+        var plan = journey.Model.EventPlan;
         var events = plan.Events;
         var sourceIndex = events.IndexOf(item.Model);
         targetIndex = Math.Clamp(targetIndex, 0, events.Count);
         if (!copy && (sourceIndex == targetIndex || sourceIndex + 1 == targetIndex)) return;
         SelectedEvent?.CommitCountCommand.Execute(null);
-        CaptureUndo();
         var model = item.Model;
         if (copy)
+        {
             model = new JourneyEvent { InPort = model.InPort, Count = model.Count, WorkflowId = model.WorkflowId, Enabled = model.Enabled };
+            RecordCollectionEdit(project, journey, plan, model, targetIndex, add: true, $"Duplicate event on InPort {model.InPort}");
+        }
         else
         {
-            events.RemoveAt(sourceIndex);
             if (targetIndex > sourceIndex) targetIndex--;
+            RecordMoveEdit(project, journey, plan, model, sourceIndex, targetIndex);
         }
-        events.Insert(targetIndex, model);
+
         CompleteEdit(model.Id);
     }
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
-    private void Undo()
-    {
-        if (!CanUndo) return;
-        _redo.Push(SerializePlan());
-        RestorePlan(_undo.Pop());
-    }
+    private void Undo() => RunHistory(undo: true);
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
-    private void Redo()
-    {
-        if (!CanRedo) return;
-        _undo.Push(SerializePlan());
-        RestorePlan(_redo.Pop());
-    }
+    private void Redo() => RunHistory(undo: false);
 
-    private void CaptureUndo()
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event manager {Action} failed")]
+    private static partial void LogHistoryReplayFailed(ILogger logger, string action, Exception exception);
+
+    private void RunHistory(bool undo)
     {
-        if (!CanEdit) return;
-        var snapshot = SerializePlan();
-        if (_undo.TryPeek(out var previous) && previous == snapshot) return;
-        _undo.Push(snapshot);
-        _redo.Clear();
+        HistoryStatusMessage = null;
+        var result = SolutionHistoryCommandRunner.Run(
+            _session.History,
+            undo,
+            ex =>
+            {
+                if (_logger is not null)
+                {
+                    LogHistoryReplayFailed(_logger, undo ? "undo" : "redo", ex);
+                }
+            });
+        if (!string.IsNullOrEmpty(result.FailureMessage))
+        {
+            HistoryStatusMessage = result.FailureMessage;
+        }
+
         NotifyCommands();
     }
+
+    private void RecordCollectionEdit(Project project, JourneyViewModel journey, JourneyEventPlan plan,
+        JourneyEvent item, int index, bool add, string description)
+    {
+        void Insert()
+        {
+            if (!plan.Events.Contains(item))
+            {
+                plan.Events.Insert(Math.Min(index, plan.Events.Count), item);
+            }
+            if (_session.History.IsApplyingHistory)
+            {
+                journey.NotifyEventPlanChanged();
+            }
+        }
+
+        void Remove()
+        {
+            plan.Events.Remove(item);
+            if (_session.History.IsApplyingHistory)
+            {
+                journey.NotifyEventPlanChanged();
+            }
+        }
+
+        using var scope = _session.History.BeginScope(description);
+        _session.History.Record(
+            description,
+            add ? Remove : Insert,
+            add ? Insert : Remove,
+            canApply: () => IsJourneyInSolution(project, journey.Model),
+            owner: project);
+        if (add) Insert();
+        else Remove();
+        scope.Complete();
+    }
+
+    private void RecordMoveEdit(Project project, JourneyViewModel journey, JourneyEventPlan plan,
+        JourneyEvent item, int sourceIndex, int targetIndex)
+    {
+        const string description = "Move event";
+
+        void MoveTo(int index)
+        {
+            if (plan.Events.Remove(item))
+            {
+                plan.Events.Insert(Math.Min(index, plan.Events.Count), item);
+            }
+            if (_session.History.IsApplyingHistory)
+            {
+                journey.NotifyEventPlanChanged();
+            }
+        }
+
+        using var scope = _session.History.BeginScope(description);
+        _session.History.Record(
+            description,
+            undo: () => MoveTo(sourceIndex),
+            redo: () => MoveTo(targetIndex),
+            canApply: () => IsJourneyInSolution(project, journey.Model) && plan.Events.Contains(item),
+            owner: project);
+        MoveTo(targetIndex);
+        scope.Complete();
+    }
+
+    private void RecordPropertyStep(JourneyEvent model, string propertyName, Action undo, Action redo, string? coalesceKey)
+    {
+        var journey = SelectedJourney;
+        var project = _session.SelectedProject?.Model;
+        if (journey == null || project == null || _session.History.IsApplyingHistory) return;
+
+        void Apply(Action mutate)
+        {
+            mutate();
+            journey.NotifyEventPlanChanged();
+        }
+
+        _session.History.Record(
+            $"Edit event {propertyName}",
+            undo: () => Apply(undo),
+            redo: () => Apply(redo),
+            canApply: () => IsJourneyInSolution(project, journey.Model) && journey.Model.EventPlan.Events.Contains(model),
+            coalesceKey: coalesceKey,
+            owner: project);
+    }
+
+    private bool IsJourneyInSolution(Project project, Journey journey) =>
+        _session.Solution.Projects.Contains(project) && project.Journeys.Contains(journey);
 
     private void CompleteEdit(Guid? selectId = null)
     {
@@ -219,25 +332,14 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
     {
         selectId ??= SelectedEvent?.Model.Id;
         Events.Clear();
-        if (SelectedJourney != null && _context.SelectedProject != null)
+        if (SelectedJourney != null && _session.SelectedProject != null)
         {
             foreach (var item in SelectedJourney.Model.EventPlan.Events)
-                Events.Add(new JourneyEventViewModel(item, _context.SelectedProject.Model, () => CanEdit,
-                    CaptureUndo, NotifyJourneyChanged));
+                Events.Add(new JourneyEventViewModel(item, _session.SelectedProject.Model, () => CanEdit,
+                    RecordPropertyStep, NotifyJourneyChanged));
         }
         SelectedEvent = Events.FirstOrDefault(item => item.Model.Id == selectId) ?? Events.FirstOrDefault();
         NotifyState();
-    }
-
-    private string SerializePlan() => JsonSerializer.Serialize(this.SelectedJourney?.Model.EventPlan, JsonOptions.Compact);
-
-    private void RestorePlan(string json)
-    {
-        var journey = SelectedJourney;
-        if (journey == null) return;
-        journey.Model.EventPlan = JsonSerializer.Deserialize<JourneyEventPlan>(json, JsonOptions.Compact)
-            ?? throw new InvalidOperationException("The saved event plan could not be restored.");
-        CompleteEdit();
     }
 
     private void NotifyState()
@@ -257,6 +359,8 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CanEditSelectedEvent));
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoTooltip));
+        OnPropertyChanged(nameof(RedoTooltip));
         AddEventCommand.NotifyCanExecuteChanged();
         DeleteSelectedEventCommand.NotifyCanExecuteChanged();
         DuplicateSelectedEventCommand.NotifyCanExecuteChanged();
@@ -264,6 +368,17 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
         MoveSelectedEventDownCommand.NotifyCanExecuteChanged();
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnHistoryChanged(object? sender, EventArgs e) => NotifyCommands();
+
+    private void OnHistoryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ISolutionHistoryService.StatusMessage))
+        {
+            HistoryStatusMessage = _session.History.StatusMessage;
+            NotifyCommands();
+        }
     }
 
     private void OnContextPropertyChanging(object? sender, PropertyChangingEventArgs e)
@@ -275,11 +390,12 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
 
     private void OnContextPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(IProjectContext.SelectedJourney)) SelectedJourney = _context.SelectedJourney;
+        if (e.PropertyName == nameof(IProjectContext.SelectedJourney)) SelectedJourney = _session.SelectedJourney;
         if (e.PropertyName == nameof(IProjectContext.SelectedProject))
         {
-            SelectedJourney = _context.SelectedJourney;
-            Refresh();
+            var previousJourney = SelectedJourney;
+            SelectedJourney = _session.SelectedJourney;
+            if (ReferenceEquals(previousJourney, SelectedJourney)) Refresh();
         }
     }
 
@@ -292,8 +408,6 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
     {
         if (e.PropertyName == nameof(JourneyViewModel.EventPlan) && !_notifyingJourney)
         {
-            _undo.Clear();
-            _redo.Clear();
             Refresh();
         }
         else if (e.PropertyName == nameof(JourneyViewModel.IsActive)) OnPropertyChanged(nameof(PlanStatus));
@@ -309,8 +423,10 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
     {
         if (_disposed) return;
         _disposed = true;
-        if (_context is INotifyPropertyChanging changingContext) changingContext.PropertyChanging -= OnContextPropertyChanging;
-        _context.PropertyChanged -= OnContextPropertyChanged;
+        if (_session is INotifyPropertyChanging changingContext) changingContext.PropertyChanging -= OnContextPropertyChanging;
+        _session.PropertyChanged -= OnContextPropertyChanged;
+        _session.History.HistoryChanged -= OnHistoryChanged;
+        _session.History.PropertyChanged -= OnHistoryPropertyChanged;
         if (JourneysPage != null) JourneysPage.PropertyChanged -= OnJourneysPagePropertyChanged;
         WorkflowLibrary.PropertyChanged -= OnWorkflowLibraryPropertyChanged;
         if (SelectedJourney != null) SelectedJourney.PropertyChanged -= OnJourneyPropertyChanged;

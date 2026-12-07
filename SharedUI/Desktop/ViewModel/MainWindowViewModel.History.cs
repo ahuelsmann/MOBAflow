@@ -129,7 +129,7 @@ public sealed partial class MainWindowViewModel
         NotifyHistoryStateChanged();
 
         // Only a successful step gets a Narrator sentence; a skipped or failed one is announced once, by the polite InfoBar.
-        if (result.Applied)
+        if (result.Applied && _session.History is not SharedUI.Service.SolutionHistoryService)
         {
             HistoryAnnouncementRaised?.Invoke(
                 this, new HistoryAnnouncementEventArgs($"{(undo ? "Undid" : "Redid")}: {result.Description}"));
@@ -140,13 +140,25 @@ public sealed partial class MainWindowViewModel
     {
         _session.History.HistoryChanged += OnHistoryChanged;
         _session.History.PropertyChanged += OnHistoryPropertyChanged;
+        if (_session.History is SharedUI.Service.SolutionHistoryService concreteHistory)
+        {
+            concreteHistory.CommandCompleted += OnHistoryCommandCompleted;
+        }
     }
 
     private void DetachHistory()
     {
         _session.History.HistoryChanged -= OnHistoryChanged;
         _session.History.PropertyChanged -= OnHistoryPropertyChanged;
+        if (_session.History is SharedUI.Service.SolutionHistoryService concreteHistory)
+        {
+            concreteHistory.CommandCompleted -= OnHistoryCommandCompleted;
+        }
     }
+
+    private void OnHistoryCommandCompleted(object? sender, Interface.HistoryAppliedEventArgs e) =>
+        HistoryAnnouncementRaised?.Invoke(
+            this, new HistoryAnnouncementEventArgs($"{(e.IsUndo ? "Undid" : "Redid")}: {e.Description}"));
 
     private void OnHistoryChanged(object? sender, EventArgs e) => NotifyHistoryStateChanged();
 

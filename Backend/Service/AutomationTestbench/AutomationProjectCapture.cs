@@ -37,6 +37,7 @@ internal static class AutomationProjectCapture
         var json = JsonSerializer.Serialize(sourceProject, JsonOptions.Compact);
         var clonedProject = JsonSerializer.Deserialize<Project>(json, JsonOptions.Compact)
             ?? throw new InvalidOperationException("Failed to create an isolated project capture.");
+        clonedProject.AutomationScenarios.Clear();
 
         var checkpointStore = new InMemoryJourneyCheckpointStore();
         var statesByJourney = scenario.InitialState.JourneyStates.ToDictionary(s => s.JourneyId);

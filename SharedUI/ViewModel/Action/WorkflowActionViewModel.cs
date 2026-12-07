@@ -6,6 +6,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Domain;
 using Domain.Enum;
 
+using Moba.SharedUI.Interface;
+
 /// <summary>
 /// Base class for Action ViewModels that wrap WorkflowAction.
 /// Provides common fields shared by concrete workflow action editors.
@@ -193,6 +195,34 @@ public abstract class WorkflowActionViewModel : ObservableObject
     /// Gets whether the action has a valid payload and no active validation issues.
     /// </summary>
     public bool IsValidAction => _action.HasPayload && !_hasValidationIssue;
+
+    /// <summary>
+    /// Gets whether <paramref name="propertyName"/> only mirrors other state of an action (the ordinal, labels, summaries,
+    /// canvas and validation state, decoded views of the payload), so changing it is neither persisted data nor an edit.
+    /// </summary>
+    public static bool IsDerivedOrPresentationOnly(string? propertyName) =>
+        propertyName is nameof(Number)
+            or nameof(StepLabel)
+            or nameof(CanvasX)
+            or nameof(CanvasY)
+            or nameof(HasCustomPosition)
+            or nameof(HasValidationIssue)
+            or nameof(ValidationMessage)
+            or nameof(IsValidAction)
+            or nameof(HasDelayAfter)
+            or nameof(DelayBadgeText)
+            or nameof(ParameterSummary)
+            or "BytesHex" or "DecodedCommand" or "CommandSummary" or "SelectedDeviceName";
+
+    /// <summary>
+    /// Gets or sets the factory the session sets so multi-property edits of this action become one history step;
+    /// without a session (for example on mobile) edits are not grouped.
+    /// </summary>
+    internal Func<string, ISolutionHistoryScope>? HistoryScopeFactory { get; set; }
+
+    /// <summary>Starts one history step for an edit that changes several properties, or <see langword="null"/> without a session.</summary>
+    protected ISolutionHistoryScope? BeginEditScope(string description) =>
+        HistoryScopeFactory?.Invoke($"{description} of action {Name}");
 
     /// <summary>
     /// Updates the node card's 2D canvas coordinates.

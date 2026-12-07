@@ -182,6 +182,24 @@ next at the end:
   [slice team](#slice-team-and-review-from-the-start) rules instead.
 - Reviewers do not fix or merge.
 
+### System Audit (Cold-Eye / Zero-Diff)
+
+Beyond per-slice review, MOBAflow follows the `Plan -> Implement -> Review -> Audit` lifecycle (`AGENTSflow v4.5.0`)
+using the `system-auditor` role for milestone and cadence verification:
+
+- **Read-only zero-diff gate.** Runs strictly read-only against `main` and never implements fixes inside the audit pass;
+  any findings are queued as new targeted slices through the standard delivery flow.
+- **Four audit axes:**
+  1. **Live Runtime & Real-Data Probe (`P2`):** verify builds, automated tests, and non-destructive read-only or headless
+     real-data probes on current `main` (respecting [Guard rails](#guard-rails) for app starts and hardware authorization).
+  2. **Cross-Slice & Numeric/Contract Invariants (`P1`):** scan repo-wide assumptions, enums, configs, and boundary invariants across slices.
+  3. **Holistic Product & UI/UX Walkthrough (`P3`):** assess end-to-end product coherence, themes, accessibility, and user-facing docs.
+  4. **Governance, Spec-Kit & Kanban Drift:** check alignment across `specs/`, Kanban status, `bus_locks`, and coordination rules.
+- **Mandatory triggers:** (1) multi-slice issue closure and release cuts, (2) global contract, config, workspace, or enum
+  additions, and (3) periodic cadence (`<= 8` merged commits on `main` since `last_audit_sha`).
+- **Audit stamping:** publish `lifecycle_phase: "auditing"` via `bus_project_sync`, and stamp `last_audit_sha` and
+  `last_audit_at_utc` via `bus_project_sync` upon `PASS`.
+
 ## Human communication
 
 - Talk to the human in the human's language (currently German), in plain words for a junior developer:

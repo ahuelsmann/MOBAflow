@@ -5,6 +5,7 @@ namespace Moba.Backend.Service;
 using Common.IO;
 using Interface;
 using Microsoft.Extensions.Logging;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -93,16 +94,23 @@ public sealed partial class ProductionWorkflowEffectAdapter(
 
         LogScriptStarting(_logger, request.ActionName, request.ScriptPath);
         process.Start();
-        using var cancellationRegistration = cancellationToken.Register(static state => TryTerminate((Process)state!), process);
-        var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        var output = await outputTask.ConfigureAwait(false);
-        var error = await errorTask.ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(output))
-            LogScriptOutput(_logger, request.ActionName, output);
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"PowerShell action '{request.ActionName}' failed with exit code {process.ExitCode}: {error}");
+        try
+        {
+            var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            var output = await outputTask.ConfigureAwait(false);
+            var error = await errorTask.ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(output))
+                LogScriptOutput(_logger, request.ActionName, output);
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException($"PowerShell action '{request.ActionName}' failed with exit code {process.ExitCode}: {error}");
+        }
+        catch (OperationCanceledException)
+        {
+            TryTerminate(process);
+            throw;
+        }
     }
 
     private static string BuildPowerShellArguments(string scriptPath, string? scriptArguments)
@@ -115,7 +123,7 @@ public sealed partial class ProductionWorkflowEffectAdapter(
 
     private static string Quote(string value) => $"\"{value.Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
 
-    private static void TryTerminate(Process process)
+    private void TryTerminate(Process process)
     {
         try
         {
@@ -125,6 +133,26 @@ public sealed partial class ProductionWorkflowEffectAdapter(
         catch (InvalidOperationException)
         {
             // The process exited between the cancellation check and termination request.
+        }
+        catch (Win32Exception ex)
+        {
+            TryLogTerminationFailure(ex);
+        }
+        catch (AggregateException ex)
+        {
+            TryLogTerminationFailure(ex);
+        }
+    }
+
+    private void TryLogTerminationFailure(Exception terminationException)
+    {
+        try
+        {
+            LogScriptTerminationFailed(_logger, terminationException);
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
+        {
+            // Never allow logger provider failures to mask the original OperationCanceledException.
         }
     }
 
@@ -151,4 +179,7 @@ public sealed partial class ProductionWorkflowEffectAdapter(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "PowerShell action '{ActionName}' output: {Output}")]
     private static partial void LogScriptOutput(ILogger logger, string actionName, string output);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to terminate cancelled PowerShell process tree cleanly")]
+    private static partial void LogScriptTerminationFailed(ILogger logger, Exception exception);
 }

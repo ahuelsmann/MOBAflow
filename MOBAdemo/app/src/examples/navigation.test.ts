@@ -19,7 +19,8 @@ describe('navigation.json shape (the drift test in Test/MOBAdemo/Navigation comp
     ).toEqual([
         'display', 'eventmanager', 'goodswagons', 'help', 'info', 'journeymap', 'journeys', 'locomotives', 'matrix', 'monitor', 'overview',
         'passengerwagons', 'recorder', 'settings', 'signalbox', 'solution', 'stations', 'timetable', 'trackplaneditor', 'traincontrol', 'trains', 'workflows',
-      ]);
+        'automationtestbench',
+      ].sort());
   });
 
   it('has bold entries only for Train Control and Journeys', () => {
@@ -61,6 +62,7 @@ describe('navigation.json shape (the drift test in Test/MOBAdemo/Navigation comp
       'Matrix Images',
       'Monitor',
       'Recorder',
+      'Automation Testbench',
       'Help',
       'Info',
       'Settings',

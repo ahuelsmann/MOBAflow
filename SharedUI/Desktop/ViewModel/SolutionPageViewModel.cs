@@ -25,8 +25,10 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
     private readonly IDialogService _dialogService;
     private readonly LayoutPersistenceService _layout;
     private readonly ILogger<SolutionPageViewModel> _logger;
+    private readonly IAutomationTestbenchRunGuard? _runGuard;
     private bool _isProjectListExpanded;
     private bool _isProjectPropertiesExpanded;
+    private string? _transitionErrorMessage;
     private bool _disposed;
 
     /// <summary>Creates the Solution page state.</summary>
@@ -34,11 +36,13 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
     /// <param name="dialogService">Asks before a project is deleted.</param>
     /// <param name="layout">Persists the project list and properties panel expansion.</param>
     /// <param name="logger">Logs a backup that could not be written before a deletion.</param>
+    /// <param name="runGuard">Optional isolated automation testbench run guard awaited before project transitions.</param>
     public SolutionPageViewModel(
         ISolutionSession session,
         IDialogService dialogService,
         LayoutPersistenceService layout,
-        ILogger<SolutionPageViewModel> logger)
+        ILogger<SolutionPageViewModel> logger,
+        IAutomationTestbenchRunGuard? runGuard = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(dialogService);
@@ -48,6 +52,7 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
         _dialogService = dialogService;
         _layout = layout;
         _logger = logger;
+        _runGuard = runGuard;
         _isProjectListExpanded = layout.Layout.SolutionPage.IsProjectListExpanded;
         _isProjectPropertiesExpanded = layout.Layout.SolutionPage.IsPropertiesExpanded;
         _session.PropertyChanged += OnSessionPropertyChanged;
@@ -56,12 +61,73 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
     /// <summary>Gets the view model of the loaded solution whose projects the page lists.</summary>
     public SolutionViewModel? SolutionViewModel => _session.SolutionViewModel;
 
-    /// <summary>Gets or sets the selected project; the session owns the selection.</summary>
+    /// <summary>Gets the recoverable error message when an isolated testbench drain blocks a project transition.</summary>
+    public string? TransitionErrorMessage
+    {
+        get => _transitionErrorMessage;
+        private set
+        {
+            if (SetProperty(ref _transitionErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasTransitionError));
+            }
+        }
+    }
+
+    /// <summary>Gets whether a guarded project transition failed to drain the testbench.</summary>
+    public bool HasTransitionError => !string.IsNullOrWhiteSpace(TransitionErrorMessage);
+
+    /// <summary>Gets or sets the selected project synchronously when no testbench drain is required.</summary>
     public ProjectViewModel? SelectedProject
     {
         get => _session.SelectedProject;
-        set => _session.SelectedProject = value;
+        set
+        {
+            if (ReferenceEquals(_session.SelectedProject, value))
+            {
+                return;
+            }
+
+            if (_runGuard is { RequiresDrainBeforeTransition: true })
+            {
+                throw new InvalidOperationException(
+                    "SelectedProject cannot be changed synchronously while an isolated automation testbench run requires drainage. Use SelectProjectCommand instead.");
+            }
+
+            _session.SelectedProject = value;
+        }
     }
+
+    /// <summary>Awaits any required isolated testbench drainage and commits <paramref name="project"/> as selected.</summary>
+    [RelayCommand]
+    public async Task<bool> SelectProjectAsync(ProjectViewModel? project, CancellationToken cancellationToken = default)
+    {
+        if (ReferenceEquals(_session.SelectedProject, project))
+        {
+            return true;
+        }
+
+        TransitionErrorMessage = null;
+        using var transition = _runGuard is not null && _session is not Desktop.Service.SolutionSession { HasRunGuard: true }
+            ? await _runGuard.BeginTransitionAsync(cancellationToken).ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            TransitionErrorMessage = transition.ControlResult.ControlErrorMessage ?? "Isolated testbench drain failed.";
+            return false;
+        }
+
+        var committed = await _session.SelectProjectAsync(project, cancellationToken).ConfigureAwait(true);
+        if (!committed && _runGuard?.LastDrainFailure is { } failure)
+        {
+            TransitionErrorMessage = failure.ControlErrorMessage ?? "Isolated testbench drain failed.";
+        }
+
+        return committed;
+    }
+
+    [RelayCommand]
+    private void DismissTransitionError() => TransitionErrorMessage = null;
 
     public bool IsProjectListExpanded
     {
@@ -83,10 +149,20 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>Creates a new empty project in the current solution and selects it.</summary>
+    /// <summary>Creates a new empty project in the current solution after draining any active testbench run.</summary>
     [RelayCommand]
-    private void AddProject()
+    private async Task AddProjectAsync()
     {
+        TransitionErrorMessage = null;
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            TransitionErrorMessage = transition.ControlResult.ControlErrorMessage ?? "Isolated testbench drain failed.";
+            return;
+        }
+
         _session.AddProject(new Project { Name = "New Project" });
     }
 
@@ -110,10 +186,25 @@ public sealed partial class SolutionPageViewModel : ObservableObject, IDisposabl
 
         if (!confirmed) return;
 
-        BackUpSolutionFile();
+        TransitionErrorMessage = null;
+        using var transition = _runGuard is not null
+            ? await _runGuard.BeginTransitionAsync().ConfigureAwait(true)
+            : null;
+        if (transition is { ControlResult.Accepted: false })
+        {
+            TransitionErrorMessage = transition.ControlResult.ControlErrorMessage ?? "Isolated testbench drain failed.";
+            return;
+        }
 
         // Clear the detail selections first so no page shows stale data from the deleted project.
-        _session.SelectedProject = null;
+        // If selection clearing itself rejects the transition, keep Backup/SelectedJourney/Projects intact.
+        if (!await _session.SelectProjectAsync(null).ConfigureAwait(true))
+        {
+            TransitionErrorMessage = _runGuard?.LastDrainFailure?.ControlErrorMessage ?? "Project deletion blocked because isolated testbench drain failed.";
+            return;
+        }
+
+        BackUpSolutionFile();
         _session.SelectedJourney = null;
 
         // Removes the project and selects the first remaining one.

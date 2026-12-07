@@ -13,6 +13,7 @@ import { InfoPage } from '../../pages/docs/InfoPage';
 import { OverviewPage } from '../../pages/overview/OverviewPage';
 import { SettingsPage } from '../../pages/settings/SettingsPage';
 import { SignalBoxPage } from '../../pages/signal-box/SignalBoxPage';
+import { AutomationTestbenchPage } from '../../pages/tools/AutomationTestbenchPage';
 import { RecorderPage } from '../../pages/tools/RecorderPage';
 import { TimetablePage } from '../../pages/timetable/TimetablePage';
 import { TrackPlanPage } from '../../pages/track-plan/TrackPlanPage';
@@ -81,6 +82,9 @@ function renderPageContent(page: string) {
   }
   if (page === 'recorder') {
     return <RecorderPage />;
+  }
+  if (page === 'automationtestbench') {
+    return <AutomationTestbenchPage />;
   }
   if (page === 'display') {
     return <DisplayPage />;

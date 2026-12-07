@@ -1095,15 +1095,61 @@ public sealed partial class TrainControlViewModel : ObservableObject, IDisposabl
     private bool EditCurrentLocomotiveAppearance(Func<Locomotive, bool> edit)
     {
         var locomotive = GetCurrentLocomotive();
-        if (locomotive == null || !edit(locomotive))
+        if (locomotive == null)
         {
             return false;
         }
 
+        var beforeSymbols = locomotive.FunctionSymbols?.ToList();
+        var beforeColors = locomotive.FunctionColors?.ToList();
+        if (!edit(locomotive))
+        {
+            return false;
+        }
+
+        var suppressSave = false;
+        if (_projectContext is ISolutionSession session && _projectContext.SelectedProject?.Model is { } owner && IsAppearanceTargetInContext(session, locomotive, owner))
+        {
+            var afterSymbols = locomotive.FunctionSymbols?.ToList();
+            var afterColors = locomotive.FunctionColors?.ToList();
+            var vmRef = new WeakReference<TrainControlViewModel>(this);
+            session.History?.Record(
+                $"Change function appearance of {locomotive.Name}",
+                undo: () => ApplyLocomotiveAppearance(vmRef, locomotive, beforeSymbols, beforeColors),
+                redo: () => ApplyLocomotiveAppearance(vmRef, locomotive, afterSymbols, afterColors),
+                canApply: () => IsAppearanceTargetInContext(session, locomotive, owner),
+                owner: owner);
+            suppressSave = session.IsAutoSaveSuppressed;
+            if (!suppressSave)
+            {
+                session.NotifyProjectEdited(owner);
+            }
+        }
+
         NotifyAllFunctionAppearanceChanged();
-        QueueBackgroundTask(_projectContext.SaveSolutionInternalAsync(), "Auto-save solution");
+        if (!suppressSave)
+        {
+            QueueBackgroundTask(_projectContext.SaveSolutionInternalAsync(), "Auto-save solution");
+        }
         return true;
     }
+
+    private static void ApplyLocomotiveAppearance(
+        WeakReference<TrainControlViewModel> vmRef,
+        Locomotive locomotive,
+        List<string>? symbols,
+        List<string>? colors)
+    {
+        locomotive.FunctionSymbols = symbols?.ToList();
+        locomotive.FunctionColors = colors?.ToList();
+        if (vmRef.TryGetTarget(out var vm))
+        {
+            vm.NotifyAllFunctionAppearanceChanged();
+        }
+    }
+
+    private static bool IsAppearanceTargetInContext(ISolutionSession session, Locomotive locomotive, Project owner) =>
+        (session.Solution?.Projects.Contains(owner) == true) && owner.Locomotives.Contains(locomotive);
 
     private void NotifyAllFunctionGlyphsChanged()
     {

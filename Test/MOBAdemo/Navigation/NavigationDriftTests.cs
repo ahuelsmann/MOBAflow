@@ -10,7 +10,7 @@ using Moba.Test.MOBAdemo.Build;
 [TestFixture]
 internal sealed class NavigationDriftTests
 {
-    private static readonly string[] DemoKeys = ["traincontrol", "journeys", "workflows", "locomotives", "overview", "solution", "stations", "passengerwagons", "goodswagons", "trains", "timetable", "eventmanager", "journeymap", "monitor", "recorder", "display", "matrix", "trackplaneditor", "signalbox", "help", "info", "settings"];
+    private static readonly string[] DemoKeys = ["traincontrol", "journeys", "workflows", "locomotives", "overview", "solution", "stations", "passengerwagons", "goodswagons", "trains", "timetable", "eventmanager", "journeymap", "monitor", "recorder", "automationtestbench", "display", "matrix", "trackplaneditor", "signalbox", "help", "info", "settings"];
 
     private static readonly string[] BoldKeys = ["traincontrol", "journeys"];
 
@@ -23,7 +23,7 @@ internal sealed class NavigationDriftTests
         "Journeys", "Timetable", "Workflows", "Event Manager", "Journey Map",
         "Solution", "Stations", "Locomotives", "Passenger Wagons", "Goods Wagons", "Trains",
         "Track Plan", "Signal Box", "ESP32 Display", "Matrix Images",
-        "Monitor", "Recorder",
+        "Monitor", "Recorder", "Automation Testbench",
         "Help", "Info", "Settings",
     ];
 

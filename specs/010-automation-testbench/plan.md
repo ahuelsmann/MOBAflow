@@ -23,6 +23,8 @@ PR #288 preserves published foundation commit `7e7c26bb` and integrates later ma
 history; the effect-boundary scope and task completion remain unchanged. Its current base and validation evidence are
 recorded only in [quickstart.md](quickstart.md).
 
+Final Phase revalidation (2026-12-07, `T069`): Constitution Check below remains satisfied on the final tree (`feat/35-final-polish-and-ci`) with neutral `SharedUI/Service/` isolation restored, Windows `CA1508` eliminated cleanly without baseline suppression, full portable (`4,179` passed) and Windows (`4,232` passed) suites passing, and `T064`/`T068`/`T070` remaining open without unexecuted claims.
+
 **Input**: Feature specification from `specs/010-automation-testbench/spec.md`.
 
 ## Summary

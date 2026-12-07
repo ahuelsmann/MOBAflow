@@ -28,6 +28,7 @@ internal sealed partial class SolutionPage
 
     private readonly LayoutPersistenceService _layout;
     private readonly ILogger<SolutionPage> _logger;
+    private bool _isSyncingProjectSelection;
 
     private GridLength _projectsExpandedWidth = new(1, GridUnitType.Star);
     private GridLength _z21FinderExpandedWidth = new(1, GridUnitType.Star);
@@ -77,6 +78,45 @@ internal sealed partial class SolutionPage
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Persist layout on unload failed");
+        }
+    }
+
+    private void ProjectsListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _ = sender;
+        if (_isSyncingProjectSelection)
+        {
+            return;
+        }
+
+        if (e.AddedItems.FirstOrDefault() is ProjectViewModel targetProject
+            && !ReferenceEquals(targetProject, ViewModel.SelectedProject))
+        {
+            _isSyncingProjectSelection = true;
+            try
+            {
+                ProjectsListView.SelectedItem = ViewModel.SelectedProject;
+            }
+            finally
+            {
+                _isSyncingProjectSelection = false;
+            }
+
+            SelectProjectAfterDrainAsync(targetProject).Observe(ex => LogGuardedProjectSelectionFailed(_logger, ex));
+        }
+    }
+
+    private async Task SelectProjectAfterDrainAsync(ProjectViewModel targetProject)
+    {
+        await ViewModel.SelectProjectCommand.ExecuteAsync(targetProject).ConfigureAwait(true);
+        _isSyncingProjectSelection = true;
+        try
+        {
+            ProjectsListView.SelectedItem = ViewModel.SelectedProject;
+        }
+        finally
+        {
+            _isSyncingProjectSelection = false;
         }
     }
 
@@ -238,4 +278,7 @@ internal sealed partial class SolutionPage
 
         return fallback.IsStar ? fallback.Value : 1;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Guarded project selection failed")]
+    private static partial void LogGuardedProjectSelectionFailed(ILogger logger, Exception exception);
 }

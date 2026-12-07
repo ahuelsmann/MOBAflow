@@ -3,14 +3,22 @@
 namespace Moba.Test.SharedUI;
 
 using Moba.Backend.Interface;
+using Moba.Backend.Service;
+using Moba.Backend.Service.Validation;
+using Moba.Common.Events;
 using Moba.Contracts.Runtime;
 using Moba.Domain;
 using Moba.Domain.Enum;
+using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Desktop.Service;
+using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
+using Moba.SharedUI.TrainControl;
 using Moba.SharedUI.ViewModel;
 using Moba.Test.Helpers;
 
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 using System.Collections.ObjectModel;
@@ -293,6 +301,118 @@ internal static partial class SolutionSessionHistoryTests
             Assert.That(undone, Is.False);
             Assert.That(a.Locomotives, Has.Count.EqualTo(1));
             Assert.That(session.History.StatusMessage, Is.Not.Empty);
+        }
+    }
+
+    [Test]
+    public static void WhistleRulePropertyEdits_AreUndoableAndRedoable()
+    {
+        var locomotive = new Locomotive { Name = "BR 110" };
+        var project = new Project { Name = "P", Locomotives = [locomotive] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var detector = new Mock<IDigitalAddressConflictDetector>();
+        detector.Setup(x => x.Detect(It.IsAny<Project>())).Returns(new DigitalAddressConflictReport([], []));
+        var management = TestRollingStockPages.CreateManagement(detector.Object, session);
+        management.SetContext(project, locomotive);
+        management.AddWhistleRuleCommand.Execute(null);
+        var rule = project.LocomotiveWhistleRules.Single();
+        session.History.CommitCoalescing();
+
+        Action[] edits = [() => { management.SelectedWhistleRuleName = "Tunnel A"; management.SelectedWhistleRuleName = "Tunnel B"; }, () => management.SelectedWhistleRuleInPort = 9, () => management.SelectedWhistleRuleFunctionIndex = 7, () => { management.SelectedWhistleRuleDelayMilliseconds = double.MaxValue; management.SelectedWhistleRuleDelayMilliseconds = double.PositiveInfinity; Assert.That(rule.DelayMilliseconds, Is.EqualTo(int.MaxValue)); }, () => management.SelectedWhistleRuleDelayMilliseconds = 250, () => management.SelectedWhistleRuleActiveDurationMilliseconds = 2200, () => management.SelectedWhistleRuleEnabled = true];
+        foreach (var edit in edits) { session.History.CommitCoalescing(); edit(); }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Enumerable.Range(0, 7).All(_ => session.History.Undo()), Is.True);
+            Assert.That((rule.Name, rule.InPort, rule.FunctionIndex, rule.DelayMilliseconds, rule.ActiveDurationMilliseconds, rule.Enabled), Is.EqualTo(("Station whistle", 1, 2, 0, 1000, false)));
+            Assert.That(Enumerable.Range(0, 7).All(_ => session.History.Redo()), Is.True);
+            Assert.That((rule.Name, rule.InPort, rule.FunctionIndex, rule.DelayMilliseconds, rule.ActiveDurationMilliseconds, rule.Enabled), Is.EqualTo(("Tunnel B", 9, 7, 250, 2200, true)));
+            session.Solution.Projects.Remove(project);
+            management.SelectedWhistleRuleName = "Detached";
+            Assert.That((rule.Name, session.History.UndoCount), Is.EqualTo(("Tunnel B", 8)));
+        }
+    }
+
+    [Test]
+    public static void ImportCvSnapshot_IsUndoableAndRedoable_WithoutRetainingViewModelOrCrossLocoBleed()
+    {
+        var (locoA, locoB) = (new Locomotive { Name = "BR 110" }, new Locomotive { Name = "BR 140" });
+        var project = new Project { Name = "P", Locomotives = [locoA, locoB] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var detector = new Mock<IDigitalAddressConflictDetector>();
+        detector.Setup(x => x.Detect(It.IsAny<Project>())).Returns(new DigitalAddressConflictReport([], []));
+        var path = Path.Combine(Path.GetTempPath(), $"cv-hist-{Guid.NewGuid():N}.json");
+        var cvService = new DecoderCvService();
+        File.WriteAllText(path, cvService.Export(new DecoderCvSnapshot { Name = "V1", Values = [new DecoderCvValue { Number = 1, Value = 3 }] }));
+        var weakVm = RunIsolatedCvImportAndEdit(project, locoA, locoB, session, detector.Object, cvService, path);
+
+        try
+        {
+            var released = SpinWait.SpinUntil(() => { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); return !weakVm.TryGetTarget(out _); }, TimeSpan.FromSeconds(2));
+            var picker = new Mock<IFilePickerService>();
+            picker.Setup(x => x.BrowseForJsonFileAsync()).ReturnsAsync(() => { session.Solution.Projects.Remove(project); return path; });
+            var detachedVm = TestRollingStockPages.CreateManagement(detector.Object, session, cvService, picker.Object);
+            detachedVm.SetContext(project, locoB);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(released, Is.True);
+                Assert.That((locoA.Decoder?.CvSnapshots.Count, locoB.Decoder), Is.EqualTo((1, (LocomotiveDecoderProfile?)null)));
+                Assert.That((session.History.Undo(), locoA.Decoder), Is.EqualTo((true, (LocomotiveDecoderProfile?)null)));
+                Assert.That((session.History.Redo(), locoA.Decoder?.CvSnapshots.Single().Name), Is.EqualTo((true, "V1")));
+            }
+            detachedVm.ImportCvSnapshotCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+            Assert.That((locoB.Decoder, detachedVm.OperationStatus), Is.EqualTo(((LocomotiveDecoderProfile?)null, "CV import cancelled: the locomotive is no longer in the solution.")));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<LocomotiveManagementViewModel> RunIsolatedCvImportAndEdit(
+        Project project, Locomotive locoA, Locomotive locoB, SolutionSession session,
+        IDigitalAddressConflictDetector detector, DecoderCvService cvService, string path)
+    {
+        var picker = new Mock<IFilePickerService>();
+        LocomotiveManagementViewModel management = null!;
+        picker.Setup(x => x.BrowseForJsonFileAsync()).ReturnsAsync(() => { management.SetContext(project, locoB); return path; });
+        management = TestRollingStockPages.CreateManagement(detector, session, cvService, picker.Object);
+        management.SetContext(project, locoA);
+        management.AddWhistleRuleCommand.Execute(null);
+        management.SelectedWhistleRuleName = "Edited";
+        management.ImportCvSnapshotCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Assert.That(management.DecoderSnapshots, Is.Empty);
+        return new WeakReference<LocomotiveManagementViewModel>(management);
+    }
+
+    [Test]
+    public static void TrainControlFunctionAppearance_EditsAreUndoableAndRedoable()
+    {
+        var locomotive = new Locomotive { Name = "BR 110", DigitalAddress = 7 };
+        var project = new Project { Name = "P", Locomotives = [locomotive] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var runtimeMock = new Mock<IMobaRuntime>();
+        runtimeMock.SetupGet(x => x.Current).Returns(MobaRuntimeSnapshot.Empty);
+        var settingsMock = new Mock<ISettingsService>();
+        settingsMock.Setup(x => x.GetSettings()).Returns(new UiSettings());
+        using var trainControl = new TrainControlViewModel(
+            runtimeMock.Object, new LocalRuntimeCommandGateway(runtimeMock.Object), settingsMock.Object,
+            session, NullLogger<TrainControlViewModel>.Instance, ImmediateUiDispatcher.Instance,
+            new EventBus(NullLogger<EventBus>.Instance), new NullFunctionAppearancePicker(),
+            new NullRuntimeRoutingState(), options: new TrainControlViewModelOptions());
+        trainControl.LocoAddress = 7;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((trainControl.SetFunctionAppearance(0, "headlight.png", "#FFD700"), trainControl.ClearFunctionAppearance(0)), Is.EqualTo((true, true)));
+            Assert.That((session.History.Undo(), locomotive.FunctionSymbols?[0], locomotive.FunctionColors?[0]), Is.EqualTo((true, "headlight.png", "#FFD700")));
+            Assert.That((session.History.Undo(), locomotive.FunctionSymbols, locomotive.FunctionColors), Is.EqualTo((true, (List<string>?)null, (List<string>?)null)));
+            Assert.That((session.History.Redo(), locomotive.FunctionColors?[0]), Is.EqualTo((true, "#FFD700")));
+            Assert.That((session.History.Redo(), locomotive.FunctionSymbols?[0], locomotive.FunctionColors?[0]), Is.EqualTo((true, Locomotive.ClearedFunctionAppearance, Locomotive.ClearedFunctionAppearance)));
+            var modelChanged = 0;
+            session.ModelChanged += (_, _) => modelChanged++;
+            using (session.SuppressAutoSave())
+                Assert.That(trainControl.SetFunctionSymbol(1, "bell.png"), Is.True);
+            Assert.That(modelChanged, Is.Zero);
+            session.Solution.Projects.Remove(project);
+            Assert.That((session.History.Undo(), !string.IsNullOrEmpty(session.History.StatusMessage)), Is.EqualTo((false, true)));
         }
     }
 
