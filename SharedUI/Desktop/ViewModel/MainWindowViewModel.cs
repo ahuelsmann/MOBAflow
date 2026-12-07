@@ -34,6 +34,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly AppSettings _settings;
 
     private readonly IDialogService _dialogService;
+    private readonly IAutomationTestbenchRunGuard? _runGuard;
     private readonly List<Guid> _eventBusSubscriptions = [];
 
     private bool _isShuttingDown;
@@ -60,6 +61,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <param name="dialogService">
     /// Asks before new or opened solutions stop connected runtimes, and whether to save before closing.
     /// </param>
+    /// <param name="runGuard">Optional isolated automation testbench run guard awaited before context transitions.</param>
     public MainWindowViewModel(
         IRuntimeSnapshotProvider runtimeSnapshots,
         IConnectionRuntime runtimeConnection,
@@ -73,7 +75,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SystemStatusViewModel systemStatus,
         ISolutionSession solutionSession,
         ILogger<MainWindowViewModel> logger,
-        IDialogService dialogService)
+        IDialogService dialogService,
+        IAutomationTestbenchRunGuard? runGuard = null)
     {
         ArgumentNullException.ThrowIfNull(runtimeSnapshots);
         ArgumentNullException.ThrowIfNull(runtimeConnection);
@@ -103,6 +106,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SystemStatus = systemStatus;
         _logger = logger;
         _dialogService = dialogService;
+        _runGuard = runGuard;
+        if (_runGuard is not null)
+        {
+            _runGuard.DrainFailed += OnTestbenchDrainFailed;
+        }
 
         _eventBusSubscriptions.Add(_eventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged));
         ApplyRuntimeSnapshot(_runtimeSnapshots.Current);
@@ -194,6 +202,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
+        if (_runGuard is not null)
+        {
+            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(false);
+            if (!drain.Accepted)
+            {
+                ReportDrainFailure(drain);
+                return false;
+            }
+        }
+
         if (!TryBeginShutdown())
         {
             return true;
@@ -273,6 +291,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _isShuttingDown = true;
+        if (_runGuard is not null)
+        {
+            _runGuard.DrainFailed -= OnTestbenchDrainFailed;
+        }
+
         _session.BeginShutdown();
         SystemStatus.PropertyChanged -= OnSystemStatusPropertyChanged;
         DetachHistory();

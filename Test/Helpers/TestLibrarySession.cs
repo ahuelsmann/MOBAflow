@@ -95,6 +95,12 @@ internal sealed partial class TestLibrarySession : ISolutionSession
     }
 
     public Task<bool> SaveAsync(bool allowPathSelection) => Task.FromResult(true);
+    public Task<bool> SelectProjectAsync(ProjectViewModel? project, CancellationToken cancellationToken = default)
+    {
+        _ = cancellationToken;
+        SelectedProject = project;
+        return Task.FromResult(true);
+    }
     public Task NewSolutionAsync() => Task.CompletedTask;
     public Task LoadSolutionAsync() => Task.CompletedTask;
     public Task LoadSolutionFromPathAsync(string filePath) => Task.CompletedTask;

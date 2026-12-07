@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 
 using SharedUI.Configuration;
 using SharedUI.Desktop.Shell;
+using SharedUI.Interface;
 
 /// <summary>
 /// Navigation service for MOBAflow WinUI application.
@@ -15,27 +16,30 @@ using SharedUI.Desktop.Shell;
 /// For plugins: Uses ContentProvider pattern to avoid XamlTypeInfo resolution issues.
 /// Plugins provide a class with CreateContent() method that returns UIElement.
 /// </summary>
-internal sealed class NavigationService : INavigationService
+internal sealed partial class NavigationService : INavigationService
 {
     #region Fields
     private readonly IServiceProvider _serviceProvider;
     private readonly List<PageMetadata> _pages;
     private readonly UiSettings _settings;
     private readonly ILogger<NavigationService> _logger;
+    private readonly IAutomationTestbenchRunGuard? _runGuard;
     private readonly Stack<string> _navigationHistory = new();
-    private Frame? _contentFrame;
+    private INavigationFrameHost? _frameHost;
     #endregion
 
     public NavigationService(
         IServiceProvider serviceProvider,
         List<PageMetadata> pages,
         UiSettings settings,
-        ILogger<NavigationService> logger)
+        ILogger<NavigationService> logger,
+        IAutomationTestbenchRunGuard? runGuard = null)
     {
         _serviceProvider = serviceProvider;
         _pages = pages;
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _logger = logger;
+        _runGuard = runGuard;
     }
 
     /// <inheritdoc />
@@ -53,8 +57,14 @@ internal sealed class NavigationService : INavigationService
     /// </summary>
     public Task InitializeAsync(Frame contentFrame)
     {
-        _contentFrame = contentFrame ?? throw new ArgumentNullException(nameof(contentFrame));
+        ArgumentNullException.ThrowIfNull(contentFrame);
+        _frameHost = new WinUiNavigationFrameHost(contentFrame);
         return Task.CompletedTask;
+    }
+
+    internal void InitializeHost(INavigationFrameHost frameHost)
+    {
+        _frameHost = frameHost ?? throw new ArgumentNullException(nameof(frameHost));
     }
 
     /// <summary>
@@ -64,12 +74,29 @@ internal sealed class NavigationService : INavigationService
     /// </summary>
     public async Task NavigateToPageAsync(string tag, object? parameter = null)
     {
-        if (_contentFrame is null)
+        if (_frameHost is null)
             throw new InvalidOperationException("NavigationService not initialized. Call InitializeAsync(Frame) first.");
 
         try
         {
             var page = ResolveAvailablePage(_pages, _settings.FeatureToggles, tag);
+
+            if (_runGuard is not null)
+            {
+                var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
+                if (!drain.Accepted)
+                {
+                    throw new InvalidOperationException(
+                        drain.ControlErrorMessage ?? "Navigation blocked because isolated testbench drain failed.");
+                }
+            }
+
+            // Resolve Page from DI before mutating history or frame content.
+            var pageInstance = _serviceProvider.GetRequiredService(page.PageType);
+            if (parameter != null && pageInstance is INavigationParameterReceiver parameterReceiver)
+            {
+                parameterReceiver.ReceiveNavigationParameter(parameter);
+            }
 
             var previousTag = CurrentPageTag;
             if (previousTag is not null
@@ -80,14 +107,7 @@ internal sealed class NavigationService : INavigationService
                 _navigationHistory.Push(previousTag);
             }
 
-            // For now, all pages are core pages (Plugins will use attributes later)
-            // Resolve Page from DI and navigate
-            var pageInstance = _serviceProvider.GetRequiredService(page.PageType);
-            if (parameter != null && pageInstance is INavigationParameterReceiver parameterReceiver)
-            {
-                parameterReceiver.ReceiveNavigationParameter(parameter);
-            }
-            _contentFrame.Content = pageInstance;
+            _frameHost.Content = pageInstance;
 
             CurrentPageTag = tag;
             Navigated?.Invoke(this, new NavigationEventArgs
@@ -102,8 +122,6 @@ internal sealed class NavigationService : INavigationService
             _logger.LogError(ex, "Navigation to page tag '{Tag}' failed", tag);
             throw;
         }
-
-        await Task.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -124,6 +142,21 @@ internal sealed class NavigationService : INavigationService
     /// <inheritdoc />
     public async Task<bool> GoBackAsync()
     {
+        if (_frameHost is null || !HasAvailableHistoryEntry(_navigationHistory, _pages, _settings.FeatureToggles))
+        {
+            return false;
+        }
+
+        if (_runGuard is not null)
+        {
+            var drain = await _runGuard.EnsureDrainedAsync().ConfigureAwait(true);
+            if (!drain.Accepted)
+            {
+                LogGoBackBlockedByDrainFailure(_logger, drain.ControlErrorCode ?? "testbench.drain_failed");
+                return false;
+            }
+        }
+
         var page = PopNextAvailableHistoryPage(_navigationHistory, _pages, _settings.FeatureToggles);
         if (page is null)
         {
@@ -133,7 +166,7 @@ internal sealed class NavigationService : INavigationService
         try
         {
             var pageInstance = _serviceProvider.GetRequiredService(page.PageType);
-            _contentFrame!.Content = pageInstance;
+            _frameHost.Content = pageInstance;
 
             var oldTag = CurrentPageTag;
             CurrentPageTag = page.Tag;
@@ -221,9 +254,28 @@ internal sealed class NavigationService : INavigationService
     {
         return NavigateToPageAsync("overview");
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GoBack navigation blocked because isolated testbench drain failed: {ErrorCode}")]
+    private static partial void LogGoBackBlockedByDrainFailure(ILogger logger, string errorCode);
 }
 
 internal interface INavigationParameterReceiver
 {
     void ReceiveNavigationParameter(object parameter);
+}
+
+internal interface INavigationFrameHost
+{
+    object? Content { get; set; }
+}
+
+internal sealed class WinUiNavigationFrameHost(Frame frame) : INavigationFrameHost
+{
+    private readonly Frame _frame = frame ?? throw new ArgumentNullException(nameof(frame));
+
+    public object? Content
+    {
+        get => _frame.Content;
+        set => _frame.Content = value;
+    }
 }

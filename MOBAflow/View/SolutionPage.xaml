@@ -12,6 +12,10 @@
     mc:Ignorable="d">
 
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition
                 x:Name="ColProjects"
@@ -29,8 +33,20 @@
                 MinWidth="32" />
         </Grid.ColumnDefinitions>
 
+        <InfoBar
+            Grid.Row="0"
+            Grid.ColumnSpan="5"
+            Margin="8,8,8,0"
+            AutomationProperties.LiveSetting="Assertive"
+            IsOpen="{x:Bind ViewModel.HasTransitionError, Mode=OneWay}"
+            Message="{x:Bind ViewModel.TransitionErrorMessage, Mode=OneWay}"
+            Severity="Error"
+            Title="Project transition blocked"
+            Visibility="{x:Bind ViewModel.HasTransitionError, Mode=OneWay}" />
+
         <!--  Projects List  -->
         <controls:CollapsibleColumnCollection
+            Grid.Row="1"
             Grid.Column="0"
             Glyph="&#xE8F1;"
             Header="Projects"
@@ -57,9 +73,10 @@
 
             <controls:CollapsibleColumnCollection.PanelContent>
                 <ListView
-                    IsItemClickEnabled="True"
+                    x:Name="ProjectsListView"
                     ItemsSource="{x:Bind ViewModel.SolutionViewModel.Projects, Mode=OneWay}"
-                    SelectedItem="{x:Bind ViewModel.SelectedProject, Mode=TwoWay}"
+                    SelectedItem="{x:Bind ViewModel.SelectedProject, Mode=OneWay}"
+                    SelectionChanged="ProjectsListView_SelectionChanged"
                     SelectionMode="Single">
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem">
@@ -102,6 +119,7 @@
 
         <!--  Vertical Divider  -->
         <controls1:GridSplitter
+            Grid.Row="1"
             Grid.Column="1"
             Width="4"
             HorizontalAlignment="Left"
@@ -109,6 +127,7 @@
 
         <!--  Z21 Finder  -->
         <controls:CollapsibleColumnHelper
+            Grid.Row="1"
             Grid.Column="2"
             Glyph="&#xE968;"
             Header="Z21 Finder"
@@ -159,6 +178,7 @@
         </controls:CollapsibleColumnHelper>
 
         <controls1:GridSplitter
+            Grid.Row="1"
             Grid.Column="3"
             Width="4"
             HorizontalAlignment="Left"
@@ -166,6 +186,7 @@
 
         <!--  Properties Panel  -->
         <controls:CollapsibleColumnProperties
+            Grid.Row="1"
             Grid.Column="4"
             Glyph="&#xE946;"
             Header="Properties"
