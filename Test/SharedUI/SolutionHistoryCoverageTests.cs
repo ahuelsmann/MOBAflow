@@ -232,6 +232,7 @@ internal static class SolutionHistoryCoverageTests
         ["TrackPlanDocument.ZoomFactor"] = "Viewport zoom factor, deliberately outside solution undo/redo history.",
 
         // Immutable or non-user-editable metadata, legacy fields, and upcoming Domain stubs with no UI editors.
+        ["CommandActionPayload.Encoding"] = "Encoding marker (#578 S2): only the planner reads it today; the editor that sets it (S3) must register undo coverage and move this entry to Covered.",
         ["WorkflowAction.Type"] = "Immutable action discriminator assigned when the action wrapper is constructed; never edited in place.",
         ["Station.CityId"] = "City library lookup identifier; never edited after station creation (AddStationFromCity copies the station name).",
         ["Station.PlatformNumber"] = "Legacy flat platform number superseded by Station.Platforms; no ViewModel or XAML editor binds it.",

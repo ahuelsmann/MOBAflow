@@ -334,7 +334,11 @@ internal static class AutomationScenarioComparisonTests
                     Type = ActionType.Command,
                     Command = new CommandActionPayload
                     {
-                        BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(12, 40, forward: true))
+                        BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(12, 40, forward: true)),
+                        Encoding = 2,
+                        Address = 12,
+                        Speed = 40,
+                        Direction = "Forward"
                     }
                 }
             ]
@@ -373,7 +377,7 @@ internal static class AutomationScenarioComparisonTests
     }
 
     [Test]
-    public static async Task CommandMetadataDisagreeingWithSubmittedBytes_UsesActualSubmittedBytesAndResolvesLocomotiveId()
+    public static async Task CommandSemanticFieldsDisagreeingWithStoredBytes_UseSemanticFieldsAndResolveLocomotiveId()
     {
         var loco12 = new Locomotive { Name = "BR 218", DigitalAddress = 12 };
         var loco99 = new Locomotive { Name = "BR 103", DigitalAddress = 99 };
@@ -390,8 +394,9 @@ internal static class AutomationScenarioComparisonTests
                     Type = ActionType.Command,
                     Command = new CommandActionPayload
                     {
+                        // Deliberately stale stored bytes disagreeing with the authoritative semantic fields:
                         BytesBase64 = encodedBytes,
-                        // Deliberately stale metadata disagreeing with BytesBase64:
+                        Encoding = 2,
                         Address = 99,
                         Speed = 10,
                         Direction = "Backward"
@@ -419,15 +424,15 @@ internal static class AutomationScenarioComparisonTests
         var actualMatchScenario = CloneScenarioWithExpectation(baseScenario, new EffectExpectation
         {
             Kind = AutomationEffectKind.Command,
-            Address = 12,
-            Speed = 50,
-            Direction = "Forward",
-            LocomotiveId = loco12.Id
+            Address = 99,
+            Speed = 10,
+            Direction = "Backward",
+            LocomotiveId = loco99.Id
         });
         var staleMetadataScenario = CloneScenarioWithExpectation(baseScenario, new EffectExpectation
         {
             Kind = AutomationEffectKind.Command,
-            Address = 99
+            Address = 12
         });
 
         var service = new AutomationTestbenchService();
@@ -451,8 +456,8 @@ internal static class AutomationScenarioComparisonTests
         {
             Assert.That(actualResult.Status, Is.EqualTo(AutomationRunStatus.Passed));
             Assert.That(staleResult.Status, Is.EqualTo(AutomationRunStatus.Mismatch));
-            Assert.That(staleResult.FirstMismatch!.ExpectedSummary, Does.Contain("Address=99"));
-            Assert.That(staleResult.FirstMismatch.ActualSummary, Does.Contain("Address=12"));
+            Assert.That(staleResult.FirstMismatch!.ExpectedSummary, Does.Contain("Address=12"));
+            Assert.That(staleResult.FirstMismatch.ActualSummary, Does.Contain("Address=99"));
         }
     }
 
@@ -683,6 +688,7 @@ internal static class AutomationScenarioComparisonTests
                         Command = new CommandActionPayload
                         {
                             BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(12, 50, forward: true)),
+                            Encoding = 2,
                             Address = 12,
                             Speed = 50,
                             Direction = "Forward"

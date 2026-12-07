@@ -330,7 +330,7 @@ internal static class AutomationScenarioOrderedComparisonTests
             Name = "Move",
             Actions =
             [
-                new WorkflowAction { Name = "StepCmd", Type = ActionType.Command, DelayAfterMs = 50, Command = new() { BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(4, 30, forward: true)), Address = 4 } },
+                new WorkflowAction { Name = "StepCmd", Type = ActionType.Command, DelayAfterMs = 50, Command = new() { BytesBase64 = Convert.ToBase64String(Z21Command.BuildSetLocoDrive(4, 30, forward: true)), Encoding = 2, Address = 4, Speed = 30, Direction = "Forward" } },
                 new WorkflowAction { Name = "Advance", Type = ActionType.ChangeJourneyStop, ChangeJourneyStop = new() { MoveToNextStop = true } }
             ]
         };

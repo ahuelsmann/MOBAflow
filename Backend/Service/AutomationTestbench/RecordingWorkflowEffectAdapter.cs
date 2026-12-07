@@ -8,6 +8,8 @@ using Domain;
 
 using Interface;
 
+using Protocol;
+
 /// <summary>
 /// Isolated <see cref="IWorkflowEffectAdapter"/> that captures validated workflow action intents
 /// with zero filesystem probes, processes, audio synthesis, display calls, or network I/O.
@@ -173,21 +175,10 @@ internal sealed class RecordingWorkflowEffectAdapter(
         out int speed,
         out string direction)
     {
-        // Z21 LAN_X_SET_LOCO_DRIVE (10 bytes): [0..1]=0x0A,0x00; [2..3]=0x40,0x00; [4]=0xE4; [5]=0x10..0x13; [6..7]=addr; [8]=RVVVVVVV; [9]=XOR(4..8).
-        if (bytes.Length == 10
-            && bytes[0] == 0x0A
-            && bytes[1] == 0x00
-            && bytes[2] == 0x40
-            && bytes[3] == 0x00
-            && bytes[4] == 0xE4
-            && bytes[5] is >= 0x10 and <= 0x13
-            && bytes[9] == (byte)(bytes[4] ^ bytes[5] ^ bytes[6] ^ bytes[7] ^ bytes[8]))
+        // Strict LAN_X_SET_LOCO_DRIVE decoding; speed is the speed step (V = step + 1), not the raw wire value.
+        if (Z21Command.TryParseSetLocoDrive(bytes, out address, out speed, out var forward, out _))
         {
-            address = (bytes[6] & 0xC0) == 0xC0
-                ? ((bytes[6] & 0x3F) << 8) | bytes[7]
-                : (bytes[6] << 8) | bytes[7];
-            speed = bytes[8] & 0x7F;
-            direction = (bytes[8] & 0x80) != 0 ? "Forward" : "Backward";
+            direction = forward ? "Forward" : "Backward";
             return true;
         }
 
