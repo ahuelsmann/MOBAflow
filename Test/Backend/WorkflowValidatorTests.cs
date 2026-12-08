@@ -41,6 +41,27 @@ internal sealed class WorkflowValidatorTests
     }
 
     [Test]
+    public void LegacyDriveAction_IsReportedWithItsNameAndStepSoTheUserKnowsWhichActionToOpen()
+    {
+        var legacy = new WorkflowAction
+        {
+            Name = "Stop BR 218",
+            Number = 3,
+            Type = ActionType.Command,
+            Command = new() { Address = 3, Speed = 0, Direction = "Forward" }
+        };
+
+        var issue = Validate(new Workflow { Actions = [Command(), legacy] }).Issues.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(issue.StepId, Is.EqualTo(legacy.Id));
+            Assert.That(issue.FieldPath, Is.EqualTo("actions[1].command.encoding"));
+            Assert.That(issue.Message, Does.Contain("Stop BR 218").And.Contain("step 3").And.Contain("confirm direction"));
+        }
+    }
+
+    [Test]
     public void DuplicateActionIds_AreRejected()
     {
         var first = Command();

@@ -7,8 +7,6 @@ using Domain.Enum;
 
 using Interface;
 
-using Microsoft.Extensions.Logging;
-
 using Sound;
 
 /// <summary>
@@ -16,11 +14,10 @@ using Sound;
 /// </summary>
 public sealed class WorkflowActionViewModelFactory(
     IFilePickerService filePicker,
-    ISoundPlayer soundPlayer,
-    ILoggerFactory loggerFactory)
+    ISoundPlayer soundPlayer)
 {
     private readonly IReadOnlyDictionary<ActionType, WorkflowActionViewModelDescriptor> _descriptors =
-        WorkflowActionViewModelDescriptors.Create(filePicker, soundPlayer, loggerFactory.CreateLogger<CommandViewModel>());
+        WorkflowActionViewModelDescriptors.Create(filePicker, soundPlayer);
 
     public WorkflowAction CreateDefaultAction(ActionType actionType, uint number)
     {
@@ -76,8 +73,7 @@ internal static class WorkflowActionViewModelDescriptors
 {
     public static IReadOnlyDictionary<ActionType, WorkflowActionViewModelDescriptor> Create(
         IFilePickerService filePicker,
-        ISoundPlayer soundPlayer,
-        ILogger<CommandViewModel> commandLogger)
+        ISoundPlayer soundPlayer)
     {
         WorkflowActionViewModelDescriptor[] descriptors =
         [
@@ -115,12 +111,15 @@ internal static class WorkflowActionViewModelDescriptors
                     Name = "New Command",
                     Number = number,
                     Type = ActionType.Command,
+                    // No address yet: the planner blocks the command until the user enters one.
                     Command = new CommandActionPayload
                     {
-                        BytesBase64 = Convert.ToBase64String([0x00])
+                        Encoding = CommandViewModel.SpecEncoding,
+                        Speed = 0,
+                        Direction = "Forward"
                     }
                 },
-                action => new CommandViewModel(action, commandLogger)),
+                action => new CommandViewModel(action)),
             new(
                 ActionType.ExecuteScript,
                 number => new WorkflowAction

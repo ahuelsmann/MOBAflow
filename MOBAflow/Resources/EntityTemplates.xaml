@@ -507,35 +507,75 @@
             <StackPanel Padding="0,0,16,16" Spacing="16">
                 <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="Command Action" />
 
+                <!--  Legacy drive action (saved before the encoding marker): blocked until the direction is confirmed  -->
+                <InfoBar
+                    AutomationProperties.Name="Unconfirmed direction of this drive action"
+                    IsClosable="False"
+                    IsOpen="{Binding IsLegacyEncoding, Mode=OneWay}"
+                    Message="{Binding StateMessage, Mode=OneWay}"
+                    Severity="Warning"
+                    Title="Direction not confirmed">
+                    <InfoBar.Content>
+                        <StackPanel
+                            Margin="0,0,0,12"
+                            Orientation="Horizontal"
+                            Spacing="8">
+                            <Button
+                                AutomationProperties.Name="Confirm direction Forward"
+                                Command="{Binding ConfirmForwardCommand}"
+                                Content="Confirm Forward" />
+                            <Button
+                                AutomationProperties.Name="Confirm direction Backward"
+                                Command="{Binding ConfirmBackwardCommand}"
+                                Content="Confirm Backward" />
+                        </StackPanel>
+                    </InfoBar.Content>
+                </InfoBar>
+
+                <!--  Missing or invalid fields of a current drive action  -->
+                <TextBlock
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="Drive command problem"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Text="{Binding StateMessage, Mode=OneWay}"
+                    TextWrapping="Wrap"
+                    Visibility="{Binding HasFieldProblem, Converter={StaticResource BoolToVisibilityConverter}}" />
+
                 <TextBox
+                    AutomationProperties.Name="Action name"
                     Header="Name"
                     PlaceholderText="e.g., Stop Loco 101"
                     Text="{Binding Name, Mode=TwoWay}" />
 
-                <!--  Address  -->
+                <!--  Address (0 = not set)  -->
                 <NumberBox
-                    Header="Address"
-                    Maximum="10239"
+                    AutomationProperties.Name="Locomotive address, 1 to 9999"
+                    Header="Address (1-9999)"
+                    Maximum="9999"
                     Minimum="0"
                     SpinButtonPlacementMode="Inline"
                     Value="{Binding Address, Mode=TwoWay}" />
 
-                <!--  Speed  -->
+                <!--  Speed step  -->
                 <NumberBox
-                    Header="Speed"
-                    Maximum="127"
+                    AutomationProperties.Name="Speed step, 0 to 126"
+                    Header="Speed step (0-126, 0 = stop)"
+                    Maximum="126"
                     Minimum="0"
                     SpinButtonPlacementMode="Inline"
                     Value="{Binding Speed, Mode=TwoWay}" />
 
-                <!--  Direction  -->
+                <!--  Direction: empty while a legacy action is unconfirmed  -->
                 <ComboBox
                     HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="Direction"
                     Header="Direction"
+                    IsEnabled="{Binding CanEditDirection, Mode=OneWay}"
                     ItemsSource="{Binding DirectionValues}"
-                    SelectedItem="{Binding Direction, Mode=TwoWay}" />
+                    SelectedItem="{Binding DisplayDirection, Mode=TwoWay}" />
 
                 <NumberBox
+                    AutomationProperties.Name="Delay after this action in milliseconds"
                     Header="Delay After (ms)"
                     Maximum="60000"
                     Minimum="0"
@@ -543,11 +583,12 @@
                     ToolTipService.ToolTip="Wait time after this command executes"
                     Value="{Binding DelayAfterMs, Mode=TwoWay}" />
 
-                <!--  Raw Z21 Bytes (Advanced)  -->
+                <!--  Preview of the bytes the command station receives (built from the fields, not stored)  -->
                 <TextBox
                     Height="80"
                     AcceptsReturn="True"
-                    Header="Digital command byte sequence in hex format"
+                    AutomationProperties.Name="Command bytes preview"
+                    Header="Bytes sent to the command station (preview)"
                     IsReadOnly="True"
                     Text="{Binding BytesHex, Mode=OneWay}"
                     TextWrapping="Wrap" />
@@ -555,7 +596,7 @@
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                     Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="Decoded from Z21 DCC command format. Edit the command in Z21 app or use raw bytes directly. Use Drag &amp; Drop to change execution order. The configured delay is applied after this action completes."
+                    Text="The address, speed step and direction above are what is sent; the bytes are built from them when the action runs. Use Drag &amp; Drop to change execution order. The configured delay is applied after this action completes."
                     TextWrapping="Wrap" />
             </StackPanel>
         </ScrollViewer>

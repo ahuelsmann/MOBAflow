@@ -46,7 +46,7 @@ public sealed partial class WorkflowViewModel : ObservableObject, IViewModelWrap
         _model = model;
         _model.Actions ??= [];
         _actionViewModelFactory = new WorkflowActionViewModelFactory(
-            services.FilePicker, services.SoundPlayer, services.LoggerFactory);
+            services.FilePicker, services.SoundPlayer);
         Actions = [];
         foreach (var action in model.Actions)
         {

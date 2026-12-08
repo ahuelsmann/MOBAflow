@@ -1,255 +1,286 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.SharedUI.ViewModel.Action;
 
+using Backend.Protocol;
+
+using CommunityToolkit.Mvvm.Input;
+
 using Domain;
 using Domain.Enum;
 
-using Helper;
-
-using Microsoft.Extensions.Logging;
+using System.Windows.Input;
 
 /// <summary>
 /// ViewModel for Z21 Command actions (loco control).
-/// Wraps WorkflowAction with typed properties for Address, Speed, Direction.
-/// Provides decoding of raw Z21 DCC command bytes into human-readable format.
+/// Address, speed step and direction are the authoritative data; the bytes shown to the user are built from them
+/// with the backend encoder and are never stored. Actions saved before the encoding marker existed
+/// (<see cref="IsLegacyEncoding"/>) are not sent until the direction has been confirmed.
 /// </summary>
 public sealed class CommandViewModel : WorkflowActionViewModel
 {
-    #region Fields
-    private Z21DccCommandDecoder.DccCommand? _decodedCommand;
-    private readonly ILogger<CommandViewModel> _logger;
-    #endregion
+    /// <summary>Encoding marker written by the editor: address, speed and direction are authoritative.</summary>
+    public const int SpecEncoding = 2;
+
+    private const string Forward = "Forward";
+    private const string Backward = "Backward";
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommandViewModel"/> class for the given workflow action.
     /// </summary>
     /// <param name="action">The underlying workflow action that defines this Z21 locomotive command.</param>
-    /// <param name="logger">Logger for encoding failures.</param>
-    public CommandViewModel(WorkflowAction action, ILogger<CommandViewModel> logger) : base(action, ActionType.Command)
+    public CommandViewModel(WorkflowAction action) : base(action, ActionType.Command)
     {
-        ArgumentNullException.ThrowIfNull(logger);
-        _logger = logger;
         action.Command ??= new CommandActionPayload();
-        _decodedCommand = DecodeBytes();
+        ConfirmForwardCommand = new RelayCommand(() => ConfirmDirection(Forward));
+        ConfirmBackwardCommand = new RelayCommand(() => ConfirmDirection(Backward));
     }
 
     private CommandActionPayload Cmd => UnderlyingAction.Command ??= new CommandActionPayload();
 
-    /// <summary>
-    /// Available direction values for ComboBox binding.
-    /// </summary>
-    public static string[] DirectionValues { get; } = ["Forward", "Backward"];
+    /// <summary>Available direction values for ComboBox binding.</summary>
+    public static string[] DirectionValues { get; } = [Forward, Backward];
+
+    /// <summary>Gets the command that confirms "Forward" for a legacy action.</summary>
+    public ICommand ConfirmForwardCommand { get; }
+
+    /// <summary>Gets the command that confirms "Backward" for a legacy action.</summary>
+    public ICommand ConfirmBackwardCommand { get; }
 
     /// <summary>
-    /// Locomotive address (DCC address).
-    /// Extracted from raw Z21 bytes if available, otherwise returns stored Address value.
-    /// Setting this value updates the raw bytes automatically.
+    /// Locomotive address 1..9999; 0 means "not set". Values outside 0..9999 are rejected.
     /// </summary>
     public int Address
     {
-        get
-        {
-            var decoded = DecodedCommand;
-            if (decoded?.IsValid == true)
-                return decoded.Address;
-
-            return Cmd.Address ?? 0;
-        }
+        get => Cmd.Address ?? 0;
         set
         {
-            var currentValue = Address;
-            if (currentValue == value)
+            if (value is < 0 or > 9999)
+            {
+                OnPropertyChanged(nameof(Address));
+                return;
+            }
+
+            if (Address == value)
                 return;
 
-            // Encoding changes the stored value and the raw bytes: one step restores both.
             using var scope = BeginEditScope("Edit address");
-            Cmd.Address = value;
-            UpdateBytesFromProperties();
+            Cmd.Address = value == 0 ? null : value;
             OnPropertyChanged(nameof(Address));
-            OnPropertyChanged(nameof(BytesHex));
-            OnPropertyChanged(nameof(ParameterSummary));
+            RaiseDerived();
             scope?.Complete();
         }
     }
 
-    /// <summary>
-    /// Speed (0-127 for DCC).
-    /// Extracted from raw Z21 bytes if available, otherwise returns stored Speed value.
-    /// Setting this value updates the raw bytes automatically.
-    /// </summary>
+    /// <summary>Speed step 0..126 (0 = stop). Values outside the range are rejected.</summary>
     public int Speed
     {
-        get
-        {
-            var decoded = DecodedCommand;
-            if (decoded?.IsValid == true)
-                return decoded.Speed;
-
-            return Cmd.Speed ?? 0;
-        }
+        get => Cmd.Speed ?? 0;
         set
         {
-            var currentValue = Speed;
-            if (currentValue == value)
+            if (value is < 0 or > 126)
+            {
+                OnPropertyChanged(nameof(Speed));
+                return;
+            }
+
+            if (Speed == value)
                 return;
 
-            // Encoding changes the stored value and the raw bytes: one step restores both.
             using var scope = BeginEditScope("Edit speed");
             Cmd.Speed = value;
-            UpdateBytesFromProperties();
             OnPropertyChanged(nameof(Speed));
-            OnPropertyChanged(nameof(BytesHex));
-            OnPropertyChanged(nameof(ParameterSummary));
+            RaiseDerived();
             scope?.Complete();
         }
     }
 
     /// <summary>
-    /// Direction: "Forward" or "Backward".
-    /// Extracted from raw Z21 bytes if available, otherwise returns stored Direction value.
-    /// Setting this value updates the raw bytes automatically.
+    /// Stored direction ("Forward" or "Backward"), or <see langword="null"/> when none is stored. For a legacy action
+    /// this is the old, unconfirmed value; use <see cref="DisplayDirection"/> for the selection shown to the user.
+    /// Other text is rejected.
     /// </summary>
-    public string Direction
+    public string? Direction
     {
-        get
-        {
-            var decoded = DecodedCommand;
-            if (decoded?.IsValid == true)
-                return decoded.Direction;
-
-            return Cmd.Direction ?? "Forward";
-        }
+        get => Canonical(Cmd.Direction);
         set
         {
-            var currentValue = Direction;
-            if (currentValue == value)
+            var canonical = Canonical(value);
+            if (value != null && canonical == null)
+            {
+                OnPropertyChanged(nameof(Direction));
+                return;
+            }
+
+            if (Direction == canonical)
                 return;
 
-            // Encoding changes the stored value and the raw bytes: one step restores both.
             using var scope = BeginEditScope("Edit direction");
-            Cmd.Direction = value;
-            UpdateBytesFromProperties();
+            Cmd.Direction = canonical;
             OnPropertyChanged(nameof(Direction));
-            OnPropertyChanged(nameof(BytesHex));
-            OnPropertyChanged(nameof(ParameterSummary));
+            RaiseDerived();
             scope?.Complete();
         }
     }
 
-    /// <summary>
-    /// Raw command bytes (optional, for advanced users).
-    /// </summary>
-    public byte[]? Bytes
+    /// <summary>Encoding marker of the payload (see <see cref="SpecEncoding"/>); <see langword="null"/> for legacy actions.</summary>
+    public int? Encoding
     {
-        get
-        {
-            var b64 = Cmd.BytesBase64;
-            if (string.IsNullOrEmpty(b64))
-                return null;
-            try
-            {
-                return Convert.FromBase64String(b64);
-            }
-            catch (FormatException)
-            {
-                return null;
-            }
-        }
+        get => Cmd.Encoding;
         set
         {
-            string? newB64 = value is { Length: > 0 } ? Convert.ToBase64String(value) : null;
-            if (Cmd.BytesBase64 == newB64)
+            if (Cmd.Encoding == value)
                 return;
 
-            using var scope = BeginEditScope("Edit command bytes");
-            Cmd.BytesBase64 = newB64;
-            _decodedCommand = DecodeBytes();
-            // The stored fields follow the bytes, so the next encoding starts from the replayed values.
-            if (_decodedCommand is { IsValid: true } decoded)
-            {
-                Cmd.Address = decoded.Address;
-                Cmd.Speed = decoded.Speed;
-                Cmd.Direction = decoded.Direction;
-            }
-
-            OnPropertyChanged(nameof(Bytes));
-            OnPropertyChanged(nameof(DecodedCommand));
-            OnPropertyChanged(nameof(Address));
-            OnPropertyChanged(nameof(Speed));
-            OnPropertyChanged(nameof(Direction));
-            OnPropertyChanged(nameof(BytesHex));
-            OnPropertyChanged(nameof(ParameterSummary));
+            using var scope = BeginEditScope("Edit command encoding");
+            Cmd.Encoding = value;
+            OnPropertyChanged(nameof(Encoding));
+            RaiseDerived();
             scope?.Complete();
         }
     }
 
     /// <summary>
-    /// Decoded DCC command information from raw Z21 bytes.
-    /// Returns null if bytes cannot be decoded or are empty.
+    /// Gets whether this is a drive action saved before the encoding marker existed: its direction is unconfirmed
+    /// and it is not sent until <see cref="ConfirmDirection"/> has been used.
     /// </summary>
-    public Z21DccCommandDecoder.DccCommand? DecodedCommand => _decodedCommand;
+    public bool IsLegacyEncoding =>
+        Cmd.Encoding == null &&
+        (Cmd.Address.HasValue || HasDriveFrameShape(StoredBytes()));
+
+    /// <summary>Gets the direction to show as selected: <see langword="null"/> while the direction is unconfirmed.</summary>
+    public string? DisplayDirection
+    {
+        get => IsLegacyEncoding ? null : Direction;
+        set
+        {
+            // The editor selection edits the real direction; clearing the selection or editing a legacy action does nothing.
+            if (value != null && !IsLegacyEncoding)
+                Direction = value;
+        }
+    }
+
+    /// <summary>Gets whether the editor offers the direction, address and speed inputs for editing.</summary>
+    public bool CanEditDirection => !IsLegacyEncoding;
 
     /// <summary>
-    /// Hexadecimal representation of raw bytes for UI display.
-    /// Example: "0A 00 80 00 E4 03 E5 80 12"
+    /// Gets the hexadecimal preview of the command, for example "0A 00 40 00 E4 13 00 03 B3 47". Drive commands
+    /// show the bytes built from the fields; legacy drive actions show nothing; other commands show their stored bytes.
     /// </summary>
-    public string BytesHex => Z21DccCommandDecoder.FormatBytesAsHex(Bytes);
-
-    /// <summary>
-    /// Human-readable summary of the decoded DCC command.
-    /// Example: "Addr: 101, Speed: 127, Direction: Forward"
-    /// </summary>
-    public string CommandSummary
+    public string BytesHex
     {
         get
         {
-            var decoded = DecodedCommand;
-            return decoded?.IsValid == true ? Z21DccCommandDecoder.FormatDccCommand(decoded) : decoded?.ErrorMessage ?? "(No valid command)";
+            if (Cmd.Encoding == SpecEncoding)
+                return TryBuildDriveBytes(out var bytes) ? FormatHex(bytes) : string.Empty;
+
+            return IsLegacyEncoding ? string.Empty : FormatHex(StoredBytes());
         }
     }
+
+    /// <summary>
+    /// Gets the message the editor shows above the fields (what is wrong and what to do), or an empty string.
+    /// </summary>
+    public string StateMessage
+    {
+        get
+        {
+            if (IsLegacyEncoding)
+            {
+                return $"Drive action \"{Name}\" (step {Number}) was saved with an old encoding, so its direction is unconfirmed. " +
+                       "It is not sent and blocks its workflow until you confirm the direction below.";
+            }
+
+            if (Cmd.Encoding != SpecEncoding)
+                return string.Empty;
+
+            if (Cmd.Address is not { } address || address < 1 || address > 9999)
+                return "Enter a locomotive address from 1 to 9999. Until then this command is not sent.";
+            if (Cmd.Speed is { } speed && (speed < 0 || speed > 126))
+                return "The speed step must be from 0 to 126. Until then this command is not sent.";
+            if (Direction == null)
+                return "Choose Forward or Backward. Until then this command is not sent.";
+
+            return string.Empty;
+        }
+    }
+
+    /// <summary>Gets whether <see cref="StateMessage"/> has text to show.</summary>
+    public bool HasStateMessage => StateMessage.Length > 0;
+
+    /// <summary>Gets whether a current-encoding action has a missing or invalid field to point out.</summary>
+    public bool HasFieldProblem => !IsLegacyEncoding && HasStateMessage;
 
     /// <inheritdoc />
-    public override string ParameterSummary => $"Addr {Address} · Speed {Speed} · {Direction}";
+    public override string ParameterSummary =>
+        $"Addr {Address} · Speed {Speed} · {(IsLegacyEncoding ? "direction unconfirmed" : Direction ?? "no direction")}";
 
     /// <summary>
-    /// Decodes the current <see cref="Bytes"/> value into a <see cref="Z21DccCommandDecoder.DccCommand"/> instance.
+    /// Confirms the direction of a legacy action: stores the direction and the encoding marker in one history step.
+    /// Unknown direction text changes nothing.
     /// </summary>
-    private Z21DccCommandDecoder.DccCommand? DecodeBytes()
+    /// <param name="direction">"Forward" or "Backward".</param>
+    public void ConfirmDirection(string direction)
     {
-        var bytes = Bytes;
-        return bytes == null || bytes.Length == 0 ? null : Z21DccCommandDecoder.DecodeLocoCommand(bytes);
+        var canonical = Canonical(direction);
+        if (canonical == null)
+            return;
+
+        using var scope = BeginEditScope("Confirm direction");
+        Encoding = SpecEncoding;
+        Direction = canonical;
+        scope?.Complete();
     }
 
-    /// <summary>
-    /// Updates the <see cref="Bytes"/> property from the current <see cref="Address"/>, <see cref="Speed"/>,
-    /// and <see cref="Direction"/> values. Called automatically when any of these properties change.
-    /// </summary>
-    private void UpdateBytesFromProperties()
+    /// <summary>Returns a short description of the command for debugging and UI display.</summary>
+    public override string ToString() => !string.IsNullOrEmpty(Name) ? $"{Name} (Command)" : $"Command - Addr:{Address} Speed:{Speed} Dir:{Direction}";
+
+    private void RaiseDerived()
     {
+        OnPropertyChanged(nameof(IsLegacyEncoding));
+        OnPropertyChanged(nameof(DisplayDirection));
+        OnPropertyChanged(nameof(CanEditDirection));
+        OnPropertyChanged(nameof(BytesHex));
+        OnPropertyChanged(nameof(StateMessage));
+        OnPropertyChanged(nameof(HasStateMessage));
+        OnPropertyChanged(nameof(HasFieldProblem));
+        OnPropertyChanged(nameof(ParameterSummary));
+    }
+
+    private bool TryBuildDriveBytes(out byte[] bytes)
+    {
+        bytes = [];
+        if (Cmd.Address is not { } address || address < 1 || address > 9999)
+            return false;
+
+        var step = Cmd.Speed ?? 0;
+        if (step < 0 || step > 126 || Direction is not { } direction)
+            return false;
+
+        bytes = Z21Command.BuildSetLocoDrive(address, step, direction == Forward);
+        return true;
+    }
+
+    private byte[] StoredBytes()
+    {
+        var base64 = Cmd.BytesBase64;
+        if (string.IsNullOrEmpty(base64))
+            return [];
         try
         {
-            int address = Cmd.Address ?? 0;
-            int speed = Cmd.Speed ?? 0;
-            string direction = Cmd.Direction ?? "Forward";
-
-            byte[] newBytes = Z21DccCommandDecoder.EncodeLocoCommand(address, speed, direction);
-
-            Cmd.BytesBase64 = Convert.ToBase64String(newBytes);
-
-            _decodedCommand = DecodeBytes();
-            OnPropertyChanged(nameof(DecodedCommand));
-            OnPropertyChanged(nameof(Bytes));
-            OnPropertyChanged(nameof(BytesHex));
+            return Convert.FromBase64String(base64);
         }
-        catch (Exception ex)
+        catch (FormatException)
         {
-            _logger.LogWarning(ex, "Error encoding Z21 command from property values");
+            return [];
         }
     }
 
-    /// <summary>
-    /// Returns a human-readable description of the Z21 command for debugging and UI display.
-    /// </summary>
-    /// <returns>A string describing the command.</returns>
-    public override string ToString() => !string.IsNullOrEmpty(Name) ? $"{Name} (Command)" : $"Command - Addr:{Address} Speed:{Speed} Dir:{Direction}";
+    private static bool HasDriveFrameShape(byte[] bytes) => Z21Command.HasSetLocoDriveFrameShape(bytes);
+
+    private static string FormatHex(byte[] bytes) => string.Join(' ', bytes.Select(value => value.ToString("X2", System.Globalization.CultureInfo.InvariantCulture)));
+
+    private static string? Canonical(string? value) =>
+        string.Equals(value, Forward, StringComparison.OrdinalIgnoreCase) ? Forward
+        : string.Equals(value, Backward, StringComparison.OrdinalIgnoreCase) ? Backward
+        : null;
 }

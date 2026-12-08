@@ -107,7 +107,6 @@ $mutationLaneInputPatterns = [ordered] @{
     MutationBackend = $sharedUiClosurePatterns + @(
         '^Test/Backend/',
         '^Test/Integration/WorkflowExecutionEndToEndTests\.cs$',
-        '^Test/Z21DccCommandDecoderTests\.cs$',
         '^Test/GlobalUsings\.cs$',
         '^Test/Helpers/(ManualTimeProvider|ServiceRegistrations|TestProjectRuntimeHost|TestRuntimes|TestWorkflowServices)\.cs$',
         '^Test/MOBAdisplay/ManualTimeProvider\.cs$',

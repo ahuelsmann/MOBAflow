@@ -19,8 +19,7 @@
       "stryker-config": "MutationTest/stryker-backend-config.json",
       "test-directories": ["Test/Backend"],
       "test-files": [
-        "Test/Integration/WorkflowExecutionEndToEndTests.cs",
-        "Test/Z21DccCommandDecoderTests.cs"
+        "Test/Integration/WorkflowExecutionEndToEndTests.cs"
       ],
       "production-projects": ["Backend/Backend.csproj"]
     },

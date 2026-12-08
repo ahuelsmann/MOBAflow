@@ -212,7 +212,8 @@ public abstract class WorkflowActionViewModel : ObservableObject
             or nameof(HasDelayAfter)
             or nameof(DelayBadgeText)
             or nameof(ParameterSummary)
-            or "BytesHex" or "DecodedCommand" or "CommandSummary" or "SelectedDeviceName";
+            or "BytesHex" or "IsLegacyEncoding" or "DisplayDirection" or "CanEditDirection"
+            or "StateMessage" or "HasStateMessage" or "HasFieldProblem" or "SelectedDeviceName";
 
     /// <summary>
     /// Gets or sets the factory the session sets so multi-property edits of this action become one history step;

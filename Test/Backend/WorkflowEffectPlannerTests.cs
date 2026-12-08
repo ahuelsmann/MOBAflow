@@ -303,6 +303,14 @@ internal sealed class WorkflowEffectPlannerTests
     }
 
     [Test]
+    public void Plan_Encoding2WithoutAddressOrBytes_ReportsTheMissingAddress()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Speed = 0, Direction = "Forward" }));
+
+        Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.address"));
+    }
+
+    [Test]
     public void Plan_CommandWithoutBytesOrAddress_ReportsMissingBytes()
     {
         var result = _planner.Plan(Drive(new CommandActionPayload()));
