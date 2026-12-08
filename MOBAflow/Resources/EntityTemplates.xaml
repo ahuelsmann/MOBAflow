@@ -515,26 +515,27 @@
                 Severity="Warning"
                 Title="Direction not confirmed">
                 <InfoBar.Content>
-                    <VariableSizedWrapGrid Margin="0,0,0,12" Orientation="Horizontal">
+                    <StackPanel
+                        Margin="0,0,0,12"
+                        Spacing="8">
                         <Button
                             AutomationProperties.Name="Confirm direction Forward"
-                            Margin="0,0,8,8"
                             Command="{Binding ConfirmForwardCommand}"
                             Content="Confirm Forward" />
                         <Button
                             AutomationProperties.Name="Confirm direction Backward"
-                            Margin="0,0,8,8"
                             Command="{Binding ConfirmBackwardCommand}"
                             Content="Confirm Backward" />
-                    </VariableSizedWrapGrid>
+                    </StackPanel>
                 </InfoBar.Content>
             </InfoBar>
 
             <!--  Missing or invalid fields of a current drive action  -->
-            <StackPanel
-                Orientation="Horizontal"
-                Spacing="8"
-                Visibility="{Binding HasFieldProblem, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Grid ColumnSpacing="8" Visibility="{Binding HasFieldProblem, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
                 <FontIcon
                     VerticalAlignment="Top"
                     AutomationProperties.AccessibilityView="Raw"
@@ -542,12 +543,14 @@
                     Foreground="{ThemeResource SystemFillColorCautionBrush}"
                     Glyph="&#xE7BA;" />
                 <TextBlock
+                    Grid.Column="1"
                     behavior:LiveRegionAnnouncer.AnnounceChanges="True"
                     AutomationProperties.LiveSetting="Polite"
                     Foreground="{ThemeResource SystemFillColorCautionBrush}"
                     Text="{Binding StateMessage, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-            </StackPanel>
+                    TextWrapping="Wrap"
+                    Visibility="{Binding HasFieldProblem, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </Grid>
 
             <TextBox
                 AutomationProperties.Name="Action name"

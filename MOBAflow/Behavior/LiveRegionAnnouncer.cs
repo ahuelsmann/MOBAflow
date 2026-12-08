@@ -4,6 +4,7 @@ namespace Moba.MOBAflow.Behavior;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 /// <summary>
 /// Raises <see cref="AutomationEvents.LiveRegionChanged"/> for a TextBlock whenever its text or visibility changes
@@ -23,9 +24,12 @@ internal static class LiveRegionAnnouncer
 
     public static void SetAnnounceChanges(DependencyObject element, bool value) => element.SetValue(AnnounceChangesProperty, value);
 
-    /// <summary>Gets whether a change should be announced: only visible, non-empty text is.</summary>
-    internal static bool ShouldAnnounce(Visibility visibility, string? text) =>
-        visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(text);
+    /// <summary>
+    /// Gets whether a change should be announced: only effectively visible, non-empty text, and only when a screen
+    /// reader listens (otherwise no peer is created).
+    /// </summary>
+    internal static bool ShouldAnnounce(bool effectivelyVisible, string? text, bool listenerExists) =>
+        effectivelyVisible && listenerExists && !string.IsNullOrWhiteSpace(text);
 
     private static void OnAnnounceChangesChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
@@ -38,10 +42,35 @@ internal static class LiveRegionAnnouncer
 
     private static void Announce(DependencyObject sender)
     {
-        if (sender is not TextBlock textBlock || !ShouldAnnounce(textBlock.Visibility, textBlock.Text))
+        if (sender is not TextBlock textBlock)
             return;
 
-        TryGetPeer(textBlock)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        // Text and visibility bindings update one after the other (the message changes before its panel becomes
+        // visible), so decide after the pending binding updates have been applied.
+        textBlock.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ShouldAnnounce(IsEffectivelyVisible(textBlock), textBlock.Text, AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)))
+                return;
+
+            TryGetPeer(textBlock)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        });
+    }
+
+    private static bool IsEffectivelyVisible(UIElement element)
+    {
+        if (element.XamlRoot == null)
+            return false;
+
+        DependencyObject? current = element;
+        while (current != null)
+        {
+            if (current is UIElement { Visibility: not Visibility.Visible })
+                return false;
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return true;
     }
 
     private static AutomationPeer? TryGetPeer(UIElement element)
