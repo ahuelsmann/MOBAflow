@@ -192,6 +192,19 @@ internal static class CommandViewModelTests
     }
 
     [Test]
+    public static void EncodingOtherThan2_WithoutAddress_ShowsNotSupportedAndIsNotSent()
+    {
+        var command = Create(new CommandActionPayload { Encoding = 3, BytesBase64 = "AQID" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(command.StateMessage, Does.Contain("3").And.Contain("not supported"));
+            Assert.That(command.BytesHex, Is.Empty);
+            Assert.That(Planner.Plan(command.ToWorkflowAction()).Request, Is.Null);
+        }
+    }
+
+    [Test]
     public static void ConfirmDirection_ClearsTheStoredLegacyBytes()
     {
         var legacy = Convert.ToBase64String([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x33, 0xC7]);

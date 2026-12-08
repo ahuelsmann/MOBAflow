@@ -291,6 +291,20 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
+    [TestCase(3, "AQID", TestName = "Plan_UnsupportedEncodingWithRawBytesAndNoAddress_IsBlocked")]
+    [TestCase(0, "AA==", TestName = "Plan_EncodingZeroWithPlaceholderByte_IsBlocked")]
+    public void Plan_UnsupportedEncodingWithoutAddress_IsBlockedAndNothingIsSent(int encoding, string base64)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = encoding, BytesBase64 = base64 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+        }
+    }
+
     [TestCase("AA==", TestName = "Plan_Encoding2WithStoredPlaceholderByte_IsBlocked")]
     [TestCase("AQID", TestName = "Plan_Encoding2WithStoredRawBytes_IsBlocked")]
     public void Plan_Encoding2WithoutAddressButWithStoredNonDriveBytes_IsBlockedAndNothingIsSent(string base64)

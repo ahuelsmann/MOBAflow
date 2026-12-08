@@ -147,7 +147,11 @@ public sealed class CommandViewModel : WorkflowActionViewModel
         }
     }
 
-    /// <summary>Stored raw bytes of the payload (Base64); edited only by the editor's own conversion steps.</summary>
+    /// <summary>
+    /// Stored raw bytes of the payload (Base64). The setter stays public only because the solution history tracks
+    /// public writable properties and restores them on undo; no editor control binds to it, and only the editor's own
+    /// conversion steps (confirm direction, address on a placeholder) change it.
+    /// </summary>
     public string? BytesBase64
     {
         get => Cmd.BytesBase64;

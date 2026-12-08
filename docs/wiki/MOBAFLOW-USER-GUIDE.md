@@ -241,6 +241,14 @@ Actions run from top to bottom. Each action finishes before the next starts;
 - train destination display refresh; and
 - active-journey stop transition.
 
+The Z21 command action is a locomotive drive command: enter the locomotive address
+(1 to 9999), the speed step (0 to 126) and the direction. These fields are
+authoritative; the byte preview below them is read-only. A drive action saved by an
+older version has no confirmed direction. It is not sent and blocks its workflow until
+you choose **Confirm Forward** or **Confirm Backward** (undoable). Entering an address
+on a placeholder command starts a fresh drive action. Commands with an unsupported
+encoding are not sent.
+
 The matrix action type exists in the data model but does not currently have a
 runtime handler.
 

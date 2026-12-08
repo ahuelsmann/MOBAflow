@@ -42,7 +42,7 @@ public sealed class WorkflowEffectPlanner : IWorkflowEffectPlanner
             return Invalid("command", "Command action requires a command payload.");
 
         var hasBytes = WorkflowActionParameterBinding.TryGetCommandBytes(action, out var bytes);
-        var isDrive = payload.Address.HasValue || payload.Encoding == SpecDriveEncoding || (hasBytes && Z21Command.HasSetLocoDriveFrameShape(bytes));
+        var isDrive = payload.Address.HasValue || payload.Encoding != null || (hasBytes && Z21Command.HasSetLocoDriveFrameShape(bytes));
         if (isDrive)
             return PlanDriveCommand(action, payload);
 
