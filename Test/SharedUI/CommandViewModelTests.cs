@@ -175,4 +175,57 @@ internal static class CommandViewModelTests
 
         Assert.That(command.BytesHex, Is.EqualTo("0A 00 40 00 E4 13 C3 E8 80 5C"));
     }
+
+    [Test]
+    public static void EncodingOtherThan2_ShowsNotSupportedAndNoPreview()
+    {
+        var command = Create(new CommandActionPayload { Encoding = 3, Address = 3, Speed = 1, Direction = "Forward" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(command.IsLegacyEncoding, Is.False);
+            Assert.That(command.StateMessage, Does.Contain("3").And.Contain("not supported"));
+            Assert.That(command.HasFieldProblem, Is.True);
+            Assert.That(command.BytesHex, Is.Empty);
+            Assert.That(Planner.Plan(command.ToWorkflowAction()).Request, Is.Null);
+        }
+    }
+
+    [Test]
+    public static void ConfirmDirection_ClearsTheStoredLegacyBytes()
+    {
+        var legacy = Convert.ToBase64String([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x33, 0xC7]);
+        var command = Create(new CommandActionPayload { Address = 3, Speed = 50, Direction = "Forward", BytesBase64 = legacy });
+
+        command.ConfirmDirection("Forward");
+
+        Assert.That(command.ToWorkflowAction().Command!.BytesBase64, Is.Null);
+    }
+
+    [Test]
+    public static void EnteringAnAddressOnAPlaceholderCommand_StartsAFreshEncoding2ActionWithoutAskingToConfirm()
+    {
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String([0x00]) });
+
+        command.Address = 3;
+
+        var payload = command.ToWorkflowAction().Command!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(command.IsLegacyEncoding, Is.False);
+            Assert.That((payload.Encoding, payload.Address, payload.BytesBase64), Is.EqualTo(((int?)2, (int?)3, (string?)null)));
+            Assert.That(command.StateMessage, Does.Contain("Forward or Backward").And.Not.Contain("confirm"));
+            Assert.That(Planner.Plan(command.ToWorkflowAction()).Request, Is.Null, "no direction chosen yet");
+        }
+    }
+
+    [Test]
+    public static void EnteringAnAddressOnARawNonDriveCommandWithoutEncoding_ReplacesTheBytes()
+    {
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String([0x04, 0x00, 0x85, 0x00]) });
+
+        command.Address = 7;
+
+        Assert.That((command.ToWorkflowAction().Command!.Encoding, command.BytesHex), Is.EqualTo(((int?)2, string.Empty)));
+    }
 }

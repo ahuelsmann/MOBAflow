@@ -279,16 +279,29 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
-    [TestCase("AQID", null)]
-    [TestCase("AQID", 2)]
-    public void Plan_RawNonDriveFrames_PassThroughUnchanged(string base64, int? encoding)
+    [Test]
+    public void Plan_RawNonDriveFrame_WithoutEncoding_PassesThroughUnchanged()
     {
-        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = base64, Encoding = encoding }));
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = "AQID" }));
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.IsValid, Is.True);
             Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
+        }
+    }
+
+    [TestCase("AA==", TestName = "Plan_Encoding2WithStoredPlaceholderByte_IsBlocked")]
+    [TestCase("AQID", TestName = "Plan_Encoding2WithStoredRawBytes_IsBlocked")]
+    public void Plan_Encoding2WithoutAddressButWithStoredNonDriveBytes_IsBlockedAndNothingIsSent(string base64)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Speed = 0, Direction = "Forward", BytesBase64 = base64 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.address"));
         }
     }
 

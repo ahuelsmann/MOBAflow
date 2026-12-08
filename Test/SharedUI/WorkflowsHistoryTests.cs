@@ -241,7 +241,7 @@ internal static partial class SolutionSessionHistoryTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(session.History.UndoCount, Is.EqualTo(1));
-            Assert.That((action.Command!.Encoding, action.Command.Direction), Is.EqualTo(((int?)2, "Backward")));
+            Assert.That((action.Command!.Encoding, action.Command.Direction, action.Command.BytesBase64), Is.EqualTo(((int?)2, "Backward", (string?)null)));
         }
 
         session.History.Undo();
@@ -253,6 +253,30 @@ internal static partial class SolutionSessionHistoryTests
 
         session.History.Redo();
         Assert.That((action.Command.Encoding, action.Command.Direction, command.IsLegacyEncoding), Is.EqualTo(((int?)2, "Backward", false)));
+    }
+
+    [Test]
+    public static void EnteringAnAddressOnAPlaceholderCommand_IsOneUndoableStepThatRestoresThePlaceholder()
+    {
+        var placeholder = Convert.ToBase64String([0x00]);
+        var action = new WorkflowAction
+        {
+            Name = "New Command",
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { BytesBase64 = placeholder },
+        };
+        var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var command = (CommandViewModel)session.SelectedProject!.Workflows[0].Actions[0];
+        session.History.Clear();
+
+        command.Address = 3;
+
+        Assert.That(session.History.UndoCount, Is.EqualTo(1));
+        session.History.Undo();
+        Assert.That((action.Command!.Encoding, action.Command.Address, action.Command.BytesBase64), Is.EqualTo(((int?)null, (int?)null, placeholder)));
+        session.History.Redo();
+        Assert.That((action.Command.Encoding, action.Command.Address, action.Command.BytesBase64), Is.EqualTo(((int?)2, (int?)3, (string?)null)));
     }
 
     [Test]

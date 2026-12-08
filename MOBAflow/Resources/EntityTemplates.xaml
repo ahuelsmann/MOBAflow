@@ -509,7 +509,6 @@
 
                 <!--  Legacy drive action (saved before the encoding marker): blocked until the direction is confirmed  -->
                 <InfoBar
-                    AutomationProperties.Name="Unconfirmed direction of this drive action"
                     IsClosable="False"
                     IsOpen="{Binding IsLegacyEncoding, Mode=OneWay}"
                     Message="{Binding StateMessage, Mode=OneWay}"
@@ -535,7 +534,6 @@
                 <!--  Missing or invalid fields of a current drive action  -->
                 <TextBlock
                     AutomationProperties.LiveSetting="Polite"
-                    AutomationProperties.Name="Drive command problem"
                     Foreground="{ThemeResource SystemFillColorCautionBrush}"
                     Text="{Binding StateMessage, Mode=OneWay}"
                     TextWrapping="Wrap"

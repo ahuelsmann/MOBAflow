@@ -74,7 +74,6 @@ internal static class SolutionHistoryCoverageTests
         ["CommandActionPayload.Speed"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
         ["CommandActionPayload.Direction"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
         ["CommandActionPayload.Encoding"] = nameof(SolutionSessionHistoryTests.ConfirmingTheDirectionOfALegacyDriveAction_IsOneUndoableStepThatRestoresThePayload),
-        ["CommandActionPayload.BytesBase64"] = nameof(SolutionSessionHistoryTests.CommandActionEdit_OfAddressSpeedAndDirection_IsOneStepEach),
         ["Workflow.Description"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
         ["AnnouncementActionPayload.Message"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
         ["WorkflowAction.Announcement"] = nameof(SolutionSessionHistoryTests.ActionPayloadEdits_OfEveryActionType_AreUndoable),
@@ -233,6 +232,7 @@ internal static class SolutionHistoryCoverageTests
         ["TrackPlanDocument.ZoomFactor"] = "Viewport zoom factor, deliberately outside solution undo/redo history.",
 
         // Immutable or non-user-editable metadata, legacy fields, and upcoming Domain stubs with no UI editors.
+        ["CommandActionPayload.BytesBase64"] = "No editor edits raw bytes directly; the editor only clears them when it converts a legacy or placeholder action (covered by the confirm and placeholder undo tests).",
         ["WorkflowAction.Type"] = "Immutable action discriminator assigned when the action wrapper is constructed; never edited in place.",
         ["Station.CityId"] = "City library lookup identifier; never edited after station creation (AddStationFromCity copies the station name).",
         ["Station.PlatformNumber"] = "Legacy flat platform number superseded by Station.Platforms; no ViewModel or XAML editor binds it.",

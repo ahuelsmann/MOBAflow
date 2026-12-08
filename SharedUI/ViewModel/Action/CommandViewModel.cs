@@ -64,6 +64,14 @@ public sealed class CommandViewModel : WorkflowActionViewModel
                 return;
 
             using var scope = BeginEditScope("Edit address");
+            if (value != 0 && Cmd.Encoding == null && !IsLegacyEncoding)
+            {
+                // A placeholder or raw command without a drive frame: the address starts a fresh drive action,
+                // so the stored bytes (never a trustworthy direction) are dropped instead of asking to confirm one.
+                Encoding = SpecEncoding;
+                BytesBase64 = null;
+            }
+
             Cmd.Address = value == 0 ? null : value;
             OnPropertyChanged(nameof(Address));
             RaiseDerived();
@@ -139,6 +147,23 @@ public sealed class CommandViewModel : WorkflowActionViewModel
         }
     }
 
+    /// <summary>Stored raw bytes of the payload (Base64); edited only by the editor's own conversion steps.</summary>
+    public string? BytesBase64
+    {
+        get => Cmd.BytesBase64;
+        set
+        {
+            if (Cmd.BytesBase64 == value)
+                return;
+
+            using var scope = BeginEditScope("Edit command bytes");
+            Cmd.BytesBase64 = value;
+            OnPropertyChanged(nameof(BytesBase64));
+            RaiseDerived();
+            scope?.Complete();
+        }
+    }
+
     /// <summary>
     /// Gets whether this is a drive action saved before the encoding marker existed: its direction is unconfirmed
     /// and it is not sent until <see cref="ConfirmDirection"/> has been used.
@@ -159,7 +184,7 @@ public sealed class CommandViewModel : WorkflowActionViewModel
         }
     }
 
-    /// <summary>Gets whether the editor offers the direction, address and speed inputs for editing.</summary>
+    /// <summary>Gets whether the direction input is enabled; address and speed stay editable for a legacy action.</summary>
     public bool CanEditDirection => !IsLegacyEncoding;
 
     /// <summary>
@@ -170,6 +195,8 @@ public sealed class CommandViewModel : WorkflowActionViewModel
     {
         get
         {
+            if (Cmd.Encoding is { } encoding && encoding != SpecEncoding)
+                return string.Empty;
             if (Cmd.Encoding == SpecEncoding)
                 return TryBuildDriveBytes(out var bytes) ? FormatHex(bytes) : string.Empty;
 
@@ -190,6 +217,8 @@ public sealed class CommandViewModel : WorkflowActionViewModel
                        "It is not sent and blocks its workflow until you confirm the direction below.";
             }
 
+            if (Cmd.Encoding is { } encoding && encoding != SpecEncoding)
+                return $"Command encoding {encoding} is not supported by this version, so the command is not sent.";
             if (Cmd.Encoding != SpecEncoding)
                 return string.Empty;
 
@@ -228,6 +257,7 @@ public sealed class CommandViewModel : WorkflowActionViewModel
         using var scope = BeginEditScope("Confirm direction");
         Encoding = SpecEncoding;
         Direction = canonical;
+        BytesBase64 = null;
         scope?.Complete();
     }
 
