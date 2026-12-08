@@ -261,7 +261,7 @@ internal sealed class WorkflowEffectPlannerTests
             Assert.That(result.IsValid, Is.False);
             Assert.That(result.Request, Is.Null);
             Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
-            Assert.That(result.Issues[0].Message, Does.Contain("old encoding"));
+            Assert.That(result.Issues[0].Message, Does.Contain("older format"));
         }
     }
 

@@ -503,101 +503,113 @@
     </DataTemplate>
 
     <DataTemplate x:Key="CommandActionTemplate">
-        <ScrollViewer>
-            <StackPanel Padding="0,0,16,16" Spacing="16">
-                <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="Command Action" />
+        <StackPanel Padding="0,0,16,16" Spacing="16">
+            <TextBlock Style="{ThemeResource SubtitleTextBlockStyle}" Text="Command Action" />
 
-                <!--  Legacy drive action (saved before the encoding marker): blocked until the direction is confirmed  -->
-                <InfoBar
-                    IsClosable="False"
-                    IsOpen="{Binding IsLegacyEncoding, Mode=OneWay}"
-                    Message="{Binding StateMessage, Mode=OneWay}"
-                    Severity="Warning"
-                    Title="Direction not confirmed">
-                    <InfoBar.Content>
-                        <StackPanel
-                            Margin="0,0,0,12"
-                            Orientation="Horizontal"
-                            Spacing="8">
-                            <Button
-                                AutomationProperties.Name="Confirm direction Forward"
-                                Command="{Binding ConfirmForwardCommand}"
-                                Content="Confirm Forward" />
-                            <Button
-                                AutomationProperties.Name="Confirm direction Backward"
-                                Command="{Binding ConfirmBackwardCommand}"
-                                Content="Confirm Backward" />
-                        </StackPanel>
-                    </InfoBar.Content>
-                </InfoBar>
+            <!--  Legacy drive action (saved before the drive format marker): blocked until the direction is confirmed  -->
+            <InfoBar
+                behavior:FocusAfterInfoBarCloses.TargetName="DirectionComboBox"
+                IsClosable="False"
+                IsOpen="{Binding IsLegacyEncoding, Mode=OneWay}"
+                Message="{Binding StateMessage, Mode=OneWay}"
+                Severity="Warning"
+                Title="Direction not confirmed">
+                <InfoBar.Content>
+                    <VariableSizedWrapGrid Margin="0,0,0,12" Orientation="Horizontal">
+                        <Button
+                            AutomationProperties.Name="Confirm direction Forward"
+                            Margin="0,0,8,8"
+                            Command="{Binding ConfirmForwardCommand}"
+                            Content="Confirm Forward" />
+                        <Button
+                            AutomationProperties.Name="Confirm direction Backward"
+                            Margin="0,0,8,8"
+                            Command="{Binding ConfirmBackwardCommand}"
+                            Content="Confirm Backward" />
+                    </VariableSizedWrapGrid>
+                </InfoBar.Content>
+            </InfoBar>
 
-                <!--  Missing or invalid fields of a current drive action  -->
+            <!--  Missing or invalid fields of a current drive action  -->
+            <StackPanel
+                Orientation="Horizontal"
+                Spacing="8"
+                Visibility="{Binding HasFieldProblem, Converter={StaticResource BoolToVisibilityConverter}}">
+                <FontIcon
+                    VerticalAlignment="Top"
+                    AutomationProperties.AccessibilityView="Raw"
+                    FontSize="16"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Glyph="&#xE7BA;" />
                 <TextBlock
+                    behavior:LiveRegionAnnouncer.AnnounceChanges="True"
                     AutomationProperties.LiveSetting="Polite"
                     Foreground="{ThemeResource SystemFillColorCautionBrush}"
                     Text="{Binding StateMessage, Mode=OneWay}"
-                    TextWrapping="Wrap"
-                    Visibility="{Binding HasFieldProblem, Converter={StaticResource BoolToVisibilityConverter}}" />
-
-                <TextBox
-                    AutomationProperties.Name="Action name"
-                    Header="Name"
-                    PlaceholderText="e.g., Stop Loco 101"
-                    Text="{Binding Name, Mode=TwoWay}" />
-
-                <!--  Address (0 = not set)  -->
-                <NumberBox
-                    AutomationProperties.Name="Locomotive address, 1 to 9999"
-                    Header="Address (1-9999)"
-                    Maximum="9999"
-                    Minimum="0"
-                    SpinButtonPlacementMode="Inline"
-                    Value="{Binding Address, Mode=TwoWay}" />
-
-                <!--  Speed step  -->
-                <NumberBox
-                    AutomationProperties.Name="Speed step, 0 to 126"
-                    Header="Speed step (0-126, 0 = stop)"
-                    Maximum="126"
-                    Minimum="0"
-                    SpinButtonPlacementMode="Inline"
-                    Value="{Binding Speed, Mode=TwoWay}" />
-
-                <!--  Direction: empty while a legacy action is unconfirmed  -->
-                <ComboBox
-                    HorizontalAlignment="Stretch"
-                    AutomationProperties.Name="Direction"
-                    Header="Direction"
-                    IsEnabled="{Binding CanEditDirection, Mode=OneWay}"
-                    ItemsSource="{Binding DirectionValues}"
-                    SelectedItem="{Binding DisplayDirection, Mode=TwoWay}" />
-
-                <NumberBox
-                    AutomationProperties.Name="Delay after this action in milliseconds"
-                    Header="Delay After (ms)"
-                    Maximum="60000"
-                    Minimum="0"
-                    SpinButtonPlacementMode="Inline"
-                    ToolTipService.ToolTip="Wait time after this command executes"
-                    Value="{Binding DelayAfterMs, Mode=TwoWay}" />
-
-                <!--  Preview of the bytes the command station receives (built from the fields, not stored)  -->
-                <TextBox
-                    Height="80"
-                    AcceptsReturn="True"
-                    AutomationProperties.Name="Command bytes preview"
-                    Header="Bytes sent to the command station (preview)"
-                    IsReadOnly="True"
-                    Text="{Binding BytesHex, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                    Style="{ThemeResource CaptionTextBlockStyle}"
-                    Text="The address, speed step and direction above are what is sent; the bytes are built from them when the action runs. Use Drag &amp; Drop to change execution order. The configured delay is applied after this action completes."
                     TextWrapping="Wrap" />
             </StackPanel>
-        </ScrollViewer>
+
+            <TextBox
+                AutomationProperties.Name="Action name"
+                Header="Name"
+                PlaceholderText="e.g., Stop Loco 101"
+                Text="{Binding Name, Mode=TwoWay}" />
+
+            <!--  Address (0 = not set)  -->
+            <NumberBox
+                AutomationProperties.Name="DCC address, 1 to 9999, 0 means not set"
+                Header="DCC address (1-9999, 0 = not set)"
+                Maximum="9999"
+                Minimum="0"
+                SpinButtonPlacementMode="Inline"
+                Value="{Binding Address, Mode=TwoWay}" />
+
+            <!--  Speed step  -->
+            <NumberBox
+                AutomationProperties.Name="Speed step, 0 to 126"
+                Header="Speed step (0-126, 0 = stop)"
+                Maximum="126"
+                Minimum="0"
+                SpinButtonPlacementMode="Inline"
+                Value="{Binding Speed, Mode=TwoWay}" />
+
+            <!--  Direction: empty while a legacy action is unconfirmed  -->
+            <ComboBox
+                x:Name="DirectionComboBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.Name="Direction"
+                Header="Direction"
+                IsEnabled="{Binding CanEditDirection, Mode=OneWay}"
+                ItemsSource="{Binding DirectionValues}"
+                PlaceholderText="Choose Forward or Backward"
+                SelectedItem="{Binding DisplayDirection, Mode=TwoWay}" />
+
+            <NumberBox
+                AutomationProperties.Name="Delay after this action in milliseconds"
+                Header="Delay After (ms)"
+                Maximum="60000"
+                Minimum="0"
+                SpinButtonPlacementMode="Inline"
+                ToolTipService.ToolTip="Wait time after this command executes"
+                Value="{Binding DelayAfterMs, Mode=TwoWay}" />
+
+            <!--  Preview of the bytes the command station receives (built from the fields, not stored)  -->
+            <TextBox
+                MinHeight="64"
+                AutomationProperties.Name="Command bytes preview (read-only)"
+                FontFamily="Consolas"
+                Header="Bytes sent to the command station (preview)"
+                IsReadOnly="True"
+                PlaceholderText="Available once address, speed step and direction are set"
+                Text="{Binding BytesHex, Mode=OneWay}"
+                TextWrapping="Wrap" />
+
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                Text="The address, speed step and direction above are what is sent; the bytes are built from them when the action runs. Use Drag &amp; Drop to change execution order. The configured delay is applied after this action completes."
+                TextWrapping="Wrap" />
+        </StackPanel>
     </DataTemplate>
 
     <DataTemplate x:Key="SelectSignalAspectActionTemplate">

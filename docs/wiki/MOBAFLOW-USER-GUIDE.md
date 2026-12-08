@@ -247,7 +247,8 @@ authoritative; the byte preview below them is read-only. A drive action saved by
 older version has no confirmed direction. It is not sent and blocks its workflow until
 you choose **Confirm Forward** or **Confirm Backward** (undoable). Entering an address
 on a placeholder command starts a fresh drive action. Commands with an unsupported
-encoding are not sent.
+format are not sent. Older raw commands that are not drive commands are still sent
+exactly as stored.
 
 The matrix action type exists in the data model but does not currently have a
 runtime handler.

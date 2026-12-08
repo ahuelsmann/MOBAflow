@@ -60,9 +60,9 @@ public sealed class WorkflowEffectPlanner : IWorkflowEffectPlanner
     private static WorkflowActionPlan PlanDriveCommand(WorkflowAction action, CommandActionPayload payload)
     {
         if (payload.Encoding == null)
-            return Invalid("command.encoding", "Saved with the old encoding, direction unconfirmed: open the action and confirm direction.");
+            return Invalid("command.encoding", "Saved in an older format, direction unconfirmed: open the action and confirm direction.");
         if (payload.Encoding != SpecDriveEncoding)
-            return Invalid("command.encoding", $"Command encoding {payload.Encoding} is not supported.");
+            return Invalid("command.encoding", $"Command format {payload.Encoding} is not supported.");
 
         if (payload.Address is not { } address || address < 1 || address > 9999)
             return Invalid("command.address", "Drive command requires a locomotive address from 1 to 9999.");

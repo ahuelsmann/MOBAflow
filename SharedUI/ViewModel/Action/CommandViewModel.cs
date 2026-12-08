@@ -217,12 +217,12 @@ public sealed class CommandViewModel : WorkflowActionViewModel
         {
             if (IsLegacyEncoding)
             {
-                return $"Drive action \"{Name}\" (step {Number}) was saved with an old encoding, so its direction is unconfirmed. " +
+                return $"Drive action \"{Name}\" (step {Number}) was saved in an older format, so its direction is unconfirmed. " +
                        "It is not sent and blocks its workflow until you confirm the direction below.";
             }
 
             if (Cmd.Encoding is { } encoding && encoding != SpecEncoding)
-                return $"Command encoding {encoding} is not supported by this version, so the command is not sent.";
+                return $"Command format {encoding} is not supported by this version, so the command is not sent.";
             if (Cmd.Encoding != SpecEncoding)
                 return string.Empty;
 

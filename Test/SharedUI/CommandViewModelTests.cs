@@ -192,6 +192,19 @@ internal static class CommandViewModelTests
     }
 
     [Test]
+    public static void StateMessages_UsePlainWordsInsteadOfEncodingJargon()
+    {
+        var legacy = Create(new CommandActionPayload { Address = 3, Speed = 50, Direction = "Forward" });
+        var unsupported = Create(new CommandActionPayload { Encoding = 3, BytesBase64 = "AQID" });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(legacy.StateMessage, Does.Contain("older format").And.Not.Contain("encoding"));
+            Assert.That(unsupported.StateMessage, Does.Contain("Command format 3 is not supported").And.Not.Contain("encoding"));
+        }
+    }
+
+    [Test]
     public static void EncodingOtherThan2_WithoutAddress_ShowsNotSupportedAndIsNotSent()
     {
         var command = Create(new CommandActionPayload { Encoding = 3, BytesBase64 = "AQID" });
