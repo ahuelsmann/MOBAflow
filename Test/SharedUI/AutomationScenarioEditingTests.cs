@@ -258,6 +258,7 @@ internal static class AutomationScenarioEditingTests
     {
         var tempDir = Directory.CreateTempSubdirectory("mobaflow-scenario-editing-");
         var solutionPath = Path.Combine(tempDir.FullName, "solution.json");
+        SolutionSession? session = null;
 
         try
         {
@@ -289,7 +290,7 @@ internal static class AutomationScenarioEditingTests
 
             var savedPayloads = new List<string>();
             var io = CreateTempDiskSolutionIo(savedPayloads);
-            var session = CreateSession(new Solution { Name = "Test Solution", Projects = [project] }, io);
+            session = CreateSession(new Solution { Name = "Test Solution", Projects = [project] }, io);
             session.CurrentSolutionPath = solutionPath;
 
             var scenarioVm = session.SelectedProject!.AutomationScenarios.Single();
@@ -315,7 +316,7 @@ internal static class AutomationScenarioEditingTests
             scenarioVm.InitialState = updatedInitialState;
             session.History.CommitCoalescing();
 
-            await WaitUntilAsync(() => GetSavedCount(savedPayloads) >= 3).ConfigureAwait(false);
+            await WaitUntilAsync(() => !session.HasUnsavedChanges && GetSavedCount(savedPayloads) >= 3).ConfigureAwait(false);
 
             using (Assert.EnterMultipleScope())
             {
@@ -340,6 +341,7 @@ internal static class AutomationScenarioEditingTests
             }
 
             // Undo all 3 edits in reverse order.
+            var savesBeforeHistoryReplay = GetSavedCount(savedPayloads);
             Assert.That(session.History.Undo(), Is.True);
             using (Assert.EnterMultipleScope())
             {
@@ -365,6 +367,9 @@ internal static class AutomationScenarioEditingTests
                 Assert.That(scenario.InitialState.CounterSeeds.Single().Count, Is.EqualTo(9UL));
             }
 
+            await WaitUntilAsync(() => !session.HasUnsavedChanges && GetSavedCount(savedPayloads) >= savesBeforeHistoryReplay + 6)
+                .ConfigureAwait(false);
+
             // Structured mutation for inputs & expectations is also undoable and triggers save.
             var savesBeforeMutation = GetSavedCount(savedPayloads);
             AutomationScenarioEditingService.ApplyScenarioMutation(
@@ -380,15 +385,25 @@ internal static class AutomationScenarioEditingTests
                     IsActive = true
                 }));
 
-            await WaitUntilAsync(() => GetSavedCount(savedPayloads) > savesBeforeMutation).ConfigureAwait(false);
+            await WaitUntilAsync(() => !session.HasUnsavedChanges && GetSavedCount(savedPayloads) >= savesBeforeMutation + 1)
+                .ConfigureAwait(false);
             Assert.That(scenarioVm.Inputs.Single().AtMilliseconds, Is.EqualTo(150.0));
+            var savesBeforeInputReplay = GetSavedCount(savedPayloads);
             session.History.Undo();
             Assert.That(scenarioVm.Inputs, Is.Empty);
             session.History.Redo();
             Assert.That(scenarioVm.Inputs, Has.Count.EqualTo(1));
+            await WaitUntilAsync(() => !session.HasUnsavedChanges && GetSavedCount(savedPayloads) >= savesBeforeInputReplay + 2)
+                .ConfigureAwait(false);
         }
         finally
         {
+            if (session is not null)
+            {
+                session.BeginShutdown();
+                await session.DrainPendingSaveAsync().ConfigureAwait(false);
+            }
+
             tempDir.Delete(recursive: true);
         }
     }
@@ -460,6 +475,7 @@ internal static class AutomationScenarioEditingTests
             }
 
             // 4. Nested CRUD helpers are each undoable, redoable, and keep read-only wrapper projections synchronized.
+            var savesBeforeNestedEdits = GetSavedCount(savedPayloads);
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(AutomationScenarioEditingService.SetJourneySelected(session, project, primaryVm, journey.Id, true), Is.True);
@@ -496,9 +512,15 @@ internal static class AutomationScenarioEditingTests
                 Assert.That(primaryVm.Expectations, Is.Empty);
             }
 
-            // Let pending Redo auto-save finish before baselining save counts for negative guard assertions.
-            await WaitUntilAsync(() => !session.HasUnsavedChanges).ConfigureAwait(false);
-            await Task.Delay(30).ConfigureAwait(false);
+            // Wait for all 12 queued saves from step 4 (10 nested edits + Undo + Redo) to complete before
+            // baselining save counts for negative guard assertions. Waiting only on !session.HasUnsavedChanges
+            // is insufficient because an earlier queued save can take a snapshot containing the latest
+            // _saveRequestedVersion and clear HasUnsavedChanges while subsequent queued saves are still pending.
+            const int expectedNestedEditSaves = 12;
+            await WaitUntilAsync(() => !session.HasUnsavedChanges
+                && GetSavedCount(savedPayloads) >= savesBeforeNestedEdits + expectedNestedEditSaves).ConfigureAwait(false);
+            Assert.That(session.HasUnsavedChanges, Is.False);
+            Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBeforeNestedEdits + expectedNestedEditSaves));
 
             // 5. Validation & exception rollback inside ApplyScenarioMutation:
             var undoBeforeGuards = session.History.UndoCount;
@@ -533,13 +555,14 @@ internal static class AutomationScenarioEditingTests
                 Assert.That(primary.Name, Is.EqualTo("Primary Updated"));
                 Assert.That(primary.PlaybackSpeed, Is.EqualTo(1.5));
                 Assert.That(session.History.UndoCount, Is.EqualTo(undoBeforeGuards));
+                Assert.That(session.HasUnsavedChanges, Is.False);
                 Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBeforeGuards));
             }
         }
         finally
         {
-            await WaitUntilAsync(() => GetSavedCount(savedPayloads) > 0).ConfigureAwait(false);
-            await Task.Delay(30).ConfigureAwait(false);
+            session.BeginShutdown();
+            await session.DrainPendingSaveAsync().ConfigureAwait(false);
             tempDir.Delete(recursive: true);
         }
     }
@@ -640,7 +663,7 @@ internal static class AutomationScenarioEditingTests
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        for (var i = 0; i < 200 && !condition(); i++)
+        for (var i = 0; i < 500 && !condition(); i++)
         {
             await Task.Delay(10).ConfigureAwait(false);
         }
