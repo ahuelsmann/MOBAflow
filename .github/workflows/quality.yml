@@ -499,9 +499,9 @@ jobs:
     name: SharedUI mutation testing
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mutation_shared_ui != 'false' }}
-    # A local Linux run with four Stryker processes takes about 63 minutes; the first CI run took 51 minutes.
+    # Largest mutation lane (~11,100+ executed mutants); allow headroom above the ~80-95 minute CI runtime.
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 180
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

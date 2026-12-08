@@ -519,8 +519,11 @@ internal static class AutomationScenarioEditingTests
             const int expectedNestedEditSaves = 12;
             await WaitUntilAsync(() => !session.HasUnsavedChanges
                 && GetSavedCount(savedPayloads) >= savesBeforeNestedEdits + expectedNestedEditSaves).ConfigureAwait(false);
-            Assert.That(session.HasUnsavedChanges, Is.False);
-            Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBeforeNestedEdits + expectedNestedEditSaves));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(session.HasUnsavedChanges, Is.False);
+                Assert.That(GetSavedCount(savedPayloads), Is.EqualTo(savesBeforeNestedEdits + expectedNestedEditSaves));
+            }
 
             // 5. Validation & exception rollback inside ApplyScenarioMutation:
             var undoBeforeGuards = session.History.UndoCount;
