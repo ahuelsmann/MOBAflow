@@ -8,7 +8,11 @@ using Moba.Domain;
 /// Exact-message validation tests for automation scenario definitions. They pin every issue text and branch so the
 /// Domain mutation lane (#583) detects removed checks, inverted conditions and blanked messages.
 /// </summary>
+// Issue lists are appended by sequential checks in source order, so exact-order assertions are deterministic by construction.
+// Messages embed numbers, so the culture is pinned to keep formatting (for example the minus sign) stable.
 [TestFixture]
+[SetCulture("en-US")]
+[SetUICulture("en-US")]
 internal static class AutomationDefinitionValidationTests
 {
     private static readonly Guid IdA = Guid.Parse("11111111-1111-1111-1111-111111111111");
@@ -493,7 +497,9 @@ internal static class AutomationDefinitionValidationTests
     public static void InitialState_WithProject_DuplicateJourneyIdsInProject_UseFirstWithoutThrowing()
     {
         var (project, _) = ProjectWithJourney(0);
-        project.Journeys.Add(new Journey { Id = IdA, Name = "J2" });
+        var second = new Journey { Id = IdA, Name = "J2" };
+        second.Stations.Add(new Station { Id = Guid.NewGuid(), Name = "Other" });
+        project.Journeys.Add(second);
         var state = new AutomationInitialState();
         state.JourneyStates.Add(new JourneyInitialState { JourneyId = IdA });
 
