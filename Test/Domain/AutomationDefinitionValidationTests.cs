@@ -15,6 +15,8 @@ internal static class AutomationDefinitionValidationTests
     private static readonly Guid IdB = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid IdC = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
+    private static string[] Issues(params string[] issues) => issues;
+
     private static AutomationScenario ValidScenario(string name = "S") => new() { Id = IdA, Name = name };
 
     private static (Project Project, Journey Journey) ProjectWithJourney(int stationCount)
@@ -35,9 +37,12 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void TimeWindow_ValidAndUnbounded_HasNoIssues()
     {
-        Assert.That(new AutomationTimeWindow().FindIssues(), Is.Empty);
-        Assert.That(new AutomationTimeWindow { FromTicks = 0, ToTicks = 0 }.FindIssues(), Is.Empty);
-        Assert.That(new AutomationTimeWindow { FromTicks = 1, ToTicks = 2 }.FindIssues(), Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new AutomationTimeWindow().FindIssues(), Is.Empty);
+            Assert.That(new AutomationTimeWindow { FromTicks = 0, ToTicks = 0 }.FindIssues(), Is.Empty);
+            Assert.That(new AutomationTimeWindow { FromTicks = 1, ToTicks = 2 }.FindIssues(), Is.Empty);
+        }
     }
 
     [Test]
@@ -45,7 +50,7 @@ internal static class AutomationDefinitionValidationTests
     {
         Assert.That(
             new AutomationTimeWindow { FromTicks = -1 }.FindIssues(),
-            Is.EqualTo(new[] { "TimeWindow FromTicks must be non-negative and within virtual clock range." }));
+            Is.EqualTo(Issues("TimeWindow FromTicks must be non-negative and within virtual clock range.")));
     }
 
     [Test]
@@ -53,7 +58,7 @@ internal static class AutomationDefinitionValidationTests
     {
         Assert.That(
             new AutomationTimeWindow { ToTicks = -1 }.FindIssues(),
-            Is.EqualTo(new[] { "TimeWindow ToTicks must be non-negative and within virtual clock range." }));
+            Is.EqualTo(Issues("TimeWindow ToTicks must be non-negative and within virtual clock range.")));
     }
 
     [Test]
@@ -61,7 +66,7 @@ internal static class AutomationDefinitionValidationTests
     {
         Assert.That(
             new AutomationTimeWindow { FromTicks = 5, ToTicks = 4 }.FindIssues(),
-            Is.EqualTo(new[] { "TimeWindow FromTicks must not exceed ToTicks." }));
+            Is.EqualTo(Issues("TimeWindow FromTicks must not exceed ToTicks.")));
     }
 
     // ---- AutomationVirtualClockBounds ----
@@ -84,10 +89,13 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void OccurrenceConstraint_ZeroMin_IsValid_AndNegativeMinReportsOnlyMinIssue()
     {
-        Assert.That(OccurrenceConstraint.Exact(0).FindIssues(), Is.Empty);
-        Assert.That(
-            OccurrenceConstraint.Range(-1, 3).FindIssues(),
-            Is.EqualTo(new[] { "OccurrenceConstraint MinCount must be non-negative." }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(OccurrenceConstraint.Exact(0).FindIssues(), Is.Empty);
+            Assert.That(
+                OccurrenceConstraint.Range(-1, 3).FindIssues(),
+                Is.EqualTo(Issues("OccurrenceConstraint MinCount must be non-negative.")));
+        }
     }
 
     [Test]
@@ -95,7 +103,7 @@ internal static class AutomationDefinitionValidationTests
     {
         Assert.That(
             OccurrenceConstraint.Range(3, 2).FindIssues(),
-            Is.EqualTo(new[] { "OccurrenceConstraint MaxCount must be greater than or equal to MinCount." }));
+            Is.EqualTo(Issues("OccurrenceConstraint MaxCount must be greater than or equal to MinCount.")));
     }
 
     // ---- Expectation base / effect / invocation ----
@@ -103,55 +111,60 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void Expectation_EmptyId_ReportsExactIssue_AndNonEmptyIdDoesNot()
     {
-        Assert.That(
-            new EffectExpectation { Id = Guid.Empty }.FindIssues(),
-            Is.EqualTo(new[] { "Expectation Id must not be empty." }));
-        Assert.That(new EffectExpectation { Id = IdA }.FindIssues(), Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                new EffectExpectation { Id = Guid.Empty }.FindIssues(),
+                Is.EqualTo(Issues("Expectation Id must not be empty.")));
+            Assert.That(new EffectExpectation { Id = IdA }.FindIssues(), Is.Empty);
+        }
     }
 
     [Test]
     public static void EffectExpectation_ZeroInPort_TimeWindowAndCount_AreValidated()
     {
-        var expectation = new EffectExpectation
+        using (Assert.EnterMultipleScope())
         {
-            Id = IdA,
-            InPort = 0,
-            TimeWindow = new AutomationTimeWindow { FromTicks = -1 },
-            Count = OccurrenceConstraint.Range(2, 1),
-        };
-
-        Assert.That(
-            expectation.FindIssues(),
-            Is.EqualTo(new[]
+            var expectation = new EffectExpectation
             {
-                "EffectExpectation InPort must be greater than zero when specified.",
-                "TimeWindow FromTicks must be non-negative and within virtual clock range.",
-                "OccurrenceConstraint MaxCount must be greater than or equal to MinCount.",
-            }));
-        Assert.That(new EffectExpectation { Id = IdA, InPort = 1 }.FindIssues(), Is.Empty);
+                Id = IdA,
+                InPort = 0,
+                TimeWindow = new AutomationTimeWindow { FromTicks = -1 },
+                Count = OccurrenceConstraint.Range(2, 1),
+            };
+
+            Assert.That(
+                expectation.FindIssues(),
+                Is.EqualTo(Issues(
+                    "EffectExpectation InPort must be greater than zero when specified.",
+                    "TimeWindow FromTicks must be non-negative and within virtual clock range.",
+                    "OccurrenceConstraint MaxCount must be greater than or equal to MinCount.")));
+            Assert.That(new EffectExpectation { Id = IdA, InPort = 1 }.FindIssues(), Is.Empty);
+        }
     }
 
     [Test]
     public static void InvocationExpectation_ZeroInPort_TimeWindowAndCount_AreValidated()
     {
-        var expectation = new InvocationExpectation
+        using (Assert.EnterMultipleScope())
         {
-            Id = IdA,
-            InPort = 0,
-            TimeWindow = new AutomationTimeWindow { ToTicks = -1 },
-            Count = OccurrenceConstraint.Range(-1, 1),
-        };
-
-        Assert.That(
-            expectation.FindIssues(),
-            Is.EqualTo(new[]
+            var expectation = new InvocationExpectation
             {
-                "InvocationExpectation InPort must be greater than zero when specified.",
-                "TimeWindow ToTicks must be non-negative and within virtual clock range.",
-                "OccurrenceConstraint MinCount must be non-negative.",
-            }));
-        Assert.That(new InvocationExpectation { Id = IdA, InPort = 1 }.FindIssues(), Is.Empty);
-        Assert.That(new InvocationExpectation { Id = IdA }.FindIssues(), Is.Empty);
+                Id = IdA,
+                InPort = 0,
+                TimeWindow = new AutomationTimeWindow { ToTicks = -1 },
+                Count = OccurrenceConstraint.Range(-1, 1),
+            };
+
+            Assert.That(
+                expectation.FindIssues(),
+                Is.EqualTo(Issues(
+                    "InvocationExpectation InPort must be greater than zero when specified.",
+                    "TimeWindow ToTicks must be non-negative and within virtual clock range.",
+                    "OccurrenceConstraint MinCount must be non-negative.")));
+            Assert.That(new InvocationExpectation { Id = IdA, InPort = 1 }.FindIssues(), Is.Empty);
+            Assert.That(new InvocationExpectation { Id = IdA }.FindIssues(), Is.Empty);
+        }
     }
 
     // ---- StateExpectation ----
@@ -159,10 +172,13 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void StateExpectation_CounterTarget_RequiresPositiveInPort()
     {
-        const string message = "Counter StateExpectation must specify a positive InPort.";
-        Assert.That(new StateExpectation { Id = IdA, InPort = null }.FindIssues(), Is.EqualTo(new[] { message }));
-        Assert.That(new StateExpectation { Id = IdA, InPort = 0 }.FindIssues(), Is.EqualTo(new[] { message }));
-        Assert.That(new StateExpectation { Id = IdA, InPort = 2 }.FindIssues(), Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            const string message = "Counter StateExpectation must specify a positive InPort.";
+            Assert.That(new StateExpectation { Id = IdA, InPort = null }.FindIssues(), Is.EqualTo(Issues(message)));
+            Assert.That(new StateExpectation { Id = IdA, InPort = 0 }.FindIssues(), Is.EqualTo(Issues(message)));
+            Assert.That(new StateExpectation { Id = IdA, InPort = 2 }.FindIssues(), Is.Empty);
+        }
     }
 
     [Test]
@@ -178,8 +194,8 @@ internal static class AutomationDefinitionValidationTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Create(null).FindIssues(), Is.EqualTo(new[] { message }));
-            Assert.That(Create(Guid.Empty).FindIssues(), Is.EqualTo(new[] { message }));
+            Assert.That(Create(null).FindIssues(), Is.EqualTo(Issues(message)));
+            Assert.That(Create(Guid.Empty).FindIssues(), Is.EqualTo(Issues(message)));
             Assert.That(Create(IdB).FindIssues(), Is.Empty);
         }
     }
@@ -190,13 +206,16 @@ internal static class AutomationDefinitionValidationTests
         const string message = "Initial and Final snapshot StateExpectations evaluate once and cannot specify TimeWindow or Count.";
         foreach (var scope in new[] { AutomationStateScope.Initial, AutomationStateScope.Final })
         {
-            Assert.That(
-                new StateExpectation { Id = IdA, InPort = 1, Scope = scope, TimeWindow = new AutomationTimeWindow() }.FindIssues(),
-                Is.EqualTo(new[] { message }));
-            Assert.That(
-                new StateExpectation { Id = IdA, InPort = 1, Scope = scope, Count = OccurrenceConstraint.Exact(1) }.FindIssues(),
-                Is.EqualTo(new[] { message }));
-            Assert.That(new StateExpectation { Id = IdA, InPort = 1, Scope = scope }.FindIssues(), Is.Empty);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(
+                    new StateExpectation { Id = IdA, InPort = 1, Scope = scope, TimeWindow = new AutomationTimeWindow() }.FindIssues(),
+                    Is.EqualTo(Issues(message)));
+                Assert.That(
+                    new StateExpectation { Id = IdA, InPort = 1, Scope = scope, Count = OccurrenceConstraint.Exact(1) }.FindIssues(),
+                    Is.EqualTo(Issues(message)));
+                Assert.That(new StateExpectation { Id = IdA, InPort = 1, Scope = scope }.FindIssues(), Is.Empty);
+            }
         }
 
         Assert.That(
@@ -225,11 +244,9 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             expectation.FindIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "TimeWindow FromTicks must not exceed ToTicks.",
-                "OccurrenceConstraint MaxCount must be greater than or equal to MinCount.",
-            }));
+                "OccurrenceConstraint MaxCount must be greater than or equal to MinCount.")));
     }
 
     // ---- AbsenceExpectation ----
@@ -239,36 +256,42 @@ internal static class AutomationDefinitionValidationTests
     {
         Assert.That(
             new AbsenceExpectation { Id = IdA }.FindIssues(),
-            Is.EqualTo(new[] { "AbsenceExpectation requires a Target predicate." }));
+            Is.EqualTo(Issues("AbsenceExpectation requires a Target predicate.")));
     }
 
     [Test]
     public static void AbsenceExpectation_UnsupportedTargets_ReportExactIssue()
     {
-        const string message = "AbsenceExpectation Target must be an effect, invocation, or transition state predicate.";
-        Assert.That(
-            new AbsenceExpectation { Id = IdA, Target = new OrderedGroupExpectation { Id = IdB } }.FindIssues(),
-            Is.EqualTo(new[] { message }));
-        Assert.That(
-            new AbsenceExpectation { Id = IdA, Target = new StateExpectation { Id = IdB, InPort = 1, Scope = AutomationStateScope.Final } }.FindIssues(),
-            Is.EqualTo(new[] { message }));
+        using (Assert.EnterMultipleScope())
+        {
+            const string message = "AbsenceExpectation Target must be an effect, invocation, or transition state predicate.";
+            Assert.That(
+                new AbsenceExpectation { Id = IdA, Target = new OrderedGroupExpectation { Id = IdB } }.FindIssues(),
+                Is.EqualTo(Issues(message)));
+            Assert.That(
+                new AbsenceExpectation { Id = IdA, Target = new StateExpectation { Id = IdB, InPort = 1, Scope = AutomationStateScope.Final } }.FindIssues(),
+                Is.EqualTo(Issues(message)));
+        }
     }
 
     [Test]
     public static void AbsenceExpectation_ValidTargets_AreAcceptedAndTheirIssuesPropagated()
     {
-        Assert.That(new AbsenceExpectation { Id = IdA, Target = new EffectExpectation { Id = IdB } }.FindIssues(), Is.Empty);
-        Assert.That(new AbsenceExpectation { Id = IdA, Target = new InvocationExpectation { Id = IdB } }.FindIssues(), Is.Empty);
-        Assert.That(
-            new AbsenceExpectation
-            {
-                Id = IdA,
-                Target = new StateExpectation { Id = IdB, InPort = 1, Scope = AutomationStateScope.Transition },
-            }.FindIssues(),
-            Is.Empty);
-        Assert.That(
-            new AbsenceExpectation { Id = IdA, Target = new EffectExpectation { Id = Guid.Empty } }.FindIssues(),
-            Is.EqualTo(new[] { "Expectation Id must not be empty." }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new AbsenceExpectation { Id = IdA, Target = new EffectExpectation { Id = IdB } }.FindIssues(), Is.Empty);
+            Assert.That(new AbsenceExpectation { Id = IdA, Target = new InvocationExpectation { Id = IdB } }.FindIssues(), Is.Empty);
+            Assert.That(
+                new AbsenceExpectation
+                {
+                    Id = IdA,
+                    Target = new StateExpectation { Id = IdB, InPort = 1, Scope = AutomationStateScope.Transition },
+                }.FindIssues(),
+                Is.Empty);
+            Assert.That(
+                new AbsenceExpectation { Id = IdA, Target = new EffectExpectation { Id = Guid.Empty } }.FindIssues(),
+                Is.EqualTo(Issues("Expectation Id must not be empty.")));
+        }
     }
 
     [Test]
@@ -285,8 +308,8 @@ internal static class AutomationDefinitionValidationTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Create(0, 0).FindIssues(), Is.Empty);
-            Assert.That(Create(1, 1).FindIssues(), Is.EqualTo(new[] { message }));
-            Assert.That(Create(0, 2).FindIssues(), Is.EqualTo(new[] { message }));
+            Assert.That(Create(1, 1).FindIssues(), Is.EqualTo(Issues(message)));
+            Assert.That(Create(0, 2).FindIssues(), Is.EqualTo(Issues(message)));
         }
     }
 
@@ -300,7 +323,7 @@ internal static class AutomationDefinitionValidationTests
                 Target = new EffectExpectation { Id = IdB },
                 TimeWindow = new AutomationTimeWindow { FromTicks = 2, ToTicks = 1 },
             }.FindIssues(),
-            Is.EqualTo(new[] { "TimeWindow FromTicks must not exceed ToTicks." }));
+            Is.EqualTo(Issues("TimeWindow FromTicks must not exceed ToTicks.")));
     }
 
     // ---- OrderedGroupExpectation ----
@@ -308,12 +331,15 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void OrderedGroup_TooFewSlots_ReportsExactIssue()
     {
-        var group = new OrderedGroupExpectation { Id = IdA };
-        group.SlotExpectationIds.Add(IdB);
-        Assert.That(group.FindIssues(), Is.EqualTo(new[] { "OrderedGroupExpectation must contain at least two slots." }));
+        using (Assert.EnterMultipleScope())
+        {
+            var group = new OrderedGroupExpectation { Id = IdA };
+            group.SlotExpectationIds.Add(IdB);
+            Assert.That(group.FindIssues(), Is.EqualTo(Issues("OrderedGroupExpectation must contain at least two slots.")));
 
-        group.SlotExpectationIds.Add(IdC);
-        Assert.That(group.FindIssues(), Is.Empty);
+            group.SlotExpectationIds.Add(IdC);
+            Assert.That(group.FindIssues(), Is.Empty);
+        }
     }
 
     [Test]
@@ -327,12 +353,10 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             group.FindIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "OrderedGroupExpectation slot reference must not be empty.",
                 "OrderedGroupExpectation cannot reference itself.",
-                $"OrderedGroupExpectation contains duplicate slot reference {IdB}.",
-            }));
+                $"OrderedGroupExpectation contains duplicate slot reference {IdB}.")));
     }
 
     // ---- SyntheticInput ----
@@ -344,7 +368,7 @@ internal static class AutomationDefinitionValidationTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(input.IsActive, Is.True);
-            Assert.That(input.InPort, Is.EqualTo(0u));
+            Assert.That(input.InPort, Is.Zero);
             Assert.That(input.Id, Is.Not.EqualTo(Guid.Empty));
         }
     }
@@ -362,27 +386,28 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             input.FindIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "Synthetic input Id must not be empty.",
                 "Synthetic input AtTicks (-5) must be non-negative and within virtual clock range.",
                 "Synthetic input Order (-2) must be non-negative.",
-                "Feedback synthetic input InPort must be greater than zero.",
-            }));
+                "Feedback synthetic input InPort must be greater than zero.")));
     }
 
     [Test]
     public static void SyntheticInput_BoundaryValues_AreValid()
     {
-        Assert.That(
-            new FeedbackSyntheticInput { Id = IdA, AtTicks = AutomationVirtualClockBounds.MaxRelativeTicks, Order = 0, InPort = 1 }.FindIssues(),
-            Is.Empty);
-        Assert.That(
-            new FeedbackSyntheticInput { Id = IdA, AtTicks = 0, Order = 1, InPort = 1 }.FindIssues(),
-            Is.Empty);
-        Assert.That(
-            new FeedbackSyntheticInput { Id = IdA, AtTicks = AutomationVirtualClockBounds.MaxRelativeTicks + 1, InPort = 1 }.FindIssues(),
-            Has.Count.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                new FeedbackSyntheticInput { Id = IdA, AtTicks = AutomationVirtualClockBounds.MaxRelativeTicks, Order = 0, InPort = 1 }.FindIssues(),
+                Is.Empty);
+            Assert.That(
+                new FeedbackSyntheticInput { Id = IdA, AtTicks = 0, Order = 1, InPort = 1 }.FindIssues(),
+                Is.Empty);
+            Assert.That(
+                new FeedbackSyntheticInput { Id = IdA, AtTicks = AutomationVirtualClockBounds.MaxRelativeTicks + 1, InPort = 1 }.FindIssues(),
+                Has.Count.EqualTo(1));
+        }
     }
 
     // ---- AutomationInitialState ----
@@ -398,12 +423,10 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             state.FindIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "Counter seeds must not contain null entries.",
                 "Counter seed InPort must be greater than zero.",
-                "Duplicate counter seed for InPort 4.",
-            }));
+                "Duplicate counter seed for InPort 4.")));
     }
 
     [Test]
@@ -417,12 +440,10 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             state.FindIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "Journey states must not contain null entries.",
                 "Journey initial state must reference a non-empty JourneyId.",
-                $"Duplicate initial state for journey {IdA}.",
-            }));
+                $"Duplicate initial state for journey {IdA}.")));
     }
 
     [Test]
@@ -441,10 +462,10 @@ internal static class AutomationDefinitionValidationTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Validate(null, null), Is.Empty);
-            Assert.That(Validate(IdB, null), Is.EqualTo(new[] { both }));
-            Assert.That(Validate(null, 0), Is.EqualTo(new[] { both }));
-            Assert.That(Validate(Guid.Empty, 0), Is.EqualTo(new[] { invalid }));
-            Assert.That(Validate(IdB, -1), Is.EqualTo(new[] { invalid }));
+            Assert.That(Validate(IdB, null), Is.EqualTo(Issues(both)));
+            Assert.That(Validate(null, 0), Is.EqualTo(Issues(both)));
+            Assert.That(Validate(Guid.Empty, 0), Is.EqualTo(Issues(invalid)));
+            Assert.That(Validate(IdB, -1), Is.EqualTo(Issues(invalid)));
             Assert.That(Validate(IdB, 0), Is.Empty);
             Assert.That(Validate(IdB, 3), Is.Empty);
         }
@@ -461,13 +482,11 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             state.FindIssues(project),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "Journey states must not contain null entries.",
                 "Journey initial state must reference a non-empty JourneyId.",
                 $"Journey initial state references unknown journey {IdB}.",
-                $"Missing explicit initial state for journey 'J1' ({IdA}).",
-            }));
+                $"Missing explicit initial state for journey 'J1' ({IdA}).")));
     }
 
     [Test]
@@ -484,18 +503,21 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void InitialState_WithProject_EmptyJourneyMustHaveNullStop()
     {
-        var (project, _) = ProjectWithJourney(0);
-        var state = new AutomationInitialState();
-        state.JourneyStates.Add(new JourneyInitialState { JourneyId = IdA, CurrentStopId = IdB });
-        const string message = "Empty journey 'J1' must leave CurrentStopId and CurrentStopIndex null.";
-        Assert.That(state.FindIssues(project), Is.EqualTo(new[] { message }));
+        using (Assert.EnterMultipleScope())
+        {
+            var (project, _) = ProjectWithJourney(0);
+            var state = new AutomationInitialState();
+            state.JourneyStates.Add(new JourneyInitialState { JourneyId = IdA, CurrentStopId = IdB });
+            const string message = "Empty journey 'J1' must leave CurrentStopId and CurrentStopIndex null.";
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(message)));
 
-        state.JourneyStates[0].CurrentStopId = null;
-        state.JourneyStates[0].CurrentStopIndex = 0;
-        Assert.That(state.FindIssues(project), Is.EqualTo(new[] { message }));
+            state.JourneyStates[0].CurrentStopId = null;
+            state.JourneyStates[0].CurrentStopIndex = 0;
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(message)));
 
-        state.JourneyStates[0].CurrentStopIndex = null;
-        Assert.That(state.FindIssues(project), Is.Empty);
+            state.JourneyStates[0].CurrentStopIndex = null;
+            Assert.That(state.FindIssues(project), Is.Empty);
+        }
     }
 
     [Test]
@@ -510,14 +532,14 @@ internal static class AutomationDefinitionValidationTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { missing }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(missing)));
 
             journeyState.CurrentStopId = journey.Stations[0].Id;
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { missing }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(missing)));
 
             journeyState.CurrentStopId = null;
             journeyState.CurrentStopIndex = 0;
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { missing }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(missing)));
 
             journeyState.CurrentStopId = journey.Stations[0].Id;
             journeyState.CurrentStopIndex = 0;
@@ -529,17 +551,17 @@ internal static class AutomationDefinitionValidationTests
 
             journeyState.CurrentStopId = journey.Stations[1].Id;
             journeyState.CurrentStopIndex = 0;
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { mismatch }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(mismatch)));
 
             journeyState.CurrentStopId = journey.Stations[0].Id;
             journeyState.CurrentStopIndex = -1;
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { mismatch }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(mismatch)));
 
             journeyState.CurrentStopIndex = 2;
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { mismatch }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(mismatch)));
 
             journeyState.CurrentStopIndex = 3;
-            Assert.That(state.FindIssues(project), Is.EqualTo(new[] { mismatch }));
+            Assert.That(state.FindIssues(project), Is.EqualTo(Issues(mismatch)));
         }
     }
 
@@ -552,7 +574,7 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             state.FindIssues(project),
-            Is.EqualTo(new[] { "Nonempty journey 'J1' must specify both CurrentStopId and CurrentStopIndex." }));
+            Is.EqualTo(Issues("Nonempty journey 'J1' must specify both CurrentStopId and CurrentStopIndex.")));
     }
 
     // ---- AutomationScenario ----
@@ -572,14 +594,17 @@ internal static class AutomationDefinitionValidationTests
     [Test]
     public static void Scenario_EmptyIdAndName_ReportExactIssues()
     {
-        var scenario = new AutomationScenario { Id = Guid.Empty, Name = "   " };
-        Assert.That(
-            scenario.FindDefinitionIssues(),
-            Is.EqualTo(new[] { "Scenario Id must not be empty.", "Scenario Name must not be empty." }));
+        using (Assert.EnterMultipleScope())
+        {
+            var scenario = new AutomationScenario { Id = Guid.Empty, Name = "   " };
+            Assert.That(
+                scenario.FindDefinitionIssues(),
+                Is.EqualTo(Issues("Scenario Id must not be empty.", "Scenario Name must not be empty.")));
 
-        scenario.Name = null!;
-        Assert.That(scenario.FindDefinitionIssues(), Does.Contain("Scenario Name must not be empty."));
-        Assert.That(ValidScenario().FindDefinitionIssues(), Is.Empty);
+            scenario.Name = null!;
+            Assert.That(scenario.FindDefinitionIssues(), Does.Contain("Scenario Name must not be empty."));
+            Assert.That(ValidScenario().FindDefinitionIssues(), Is.Empty);
+        }
     }
 
     [Test]
@@ -590,7 +615,7 @@ internal static class AutomationDefinitionValidationTests
         foreach (var speed in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
         {
             scenario.PlaybackSpeed = speed;
-            Assert.That(scenario.FindDefinitionIssues(), Is.EqualTo(new[] { message }), $"speed {speed}");
+            Assert.That(scenario.FindDefinitionIssues(), Is.EqualTo(Issues(message)), $"speed {speed}");
         }
 
         scenario.PlaybackSpeed = 0.5;
@@ -612,10 +637,10 @@ internal static class AutomationDefinitionValidationTests
                 Is.Empty);
             Assert.That(
                 scenario.FindDefinitionIssues(null, new[] { sameId }),
-                Is.EqualTo(new[] { $"Duplicate scenario Id {IdA}." }));
+                Is.EqualTo(Issues($"Duplicate scenario Id {IdA}.")));
             Assert.That(
                 scenario.FindDefinitionIssues(null, new[] { sameName }),
-                Is.EqualTo(new[] { "Duplicate scenario Name 'Alpha'." }));
+                Is.EqualTo(Issues("Duplicate scenario Name 'Alpha'.")));
         }
     }
 
@@ -626,7 +651,7 @@ internal static class AutomationDefinitionValidationTests
         var sibling = new AutomationScenario { Id = IdB, Name = string.Empty };
         Assert.That(
             scenario.FindDefinitionIssues(null, new[] { sibling }),
-            Is.EqualTo(new[] { "Scenario Name must not be empty." }));
+            Is.EqualTo(Issues("Scenario Name must not be empty.")));
     }
 
     [Test]
@@ -642,27 +667,28 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             scenario.FindDefinitionIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "SelectedJourneyIds must not contain empty Guids.",
                 $"SelectedJourneyIds contains duplicate Guid {IdB}.",
                 $"SelectedWorkflowIds contains duplicate Guid {IdC}.",
-                "SelectedWorkflowIds must not contain empty Guids.",
-            }));
+                "SelectedWorkflowIds must not contain empty Guids.")));
     }
 
     [Test]
     public static void Scenario_NullInitialState_IsReported_AndProjectRelativeIssuesAreIncluded()
     {
-        var scenario = ValidScenario();
-        scenario.InitialState = null!;
-        Assert.That(scenario.FindDefinitionIssues(), Is.EqualTo(new[] { "InitialState must not be null." }));
+        using (Assert.EnterMultipleScope())
+        {
+            var scenario = ValidScenario();
+            scenario.InitialState = null!;
+            Assert.That(scenario.FindDefinitionIssues(), Is.EqualTo(Issues("InitialState must not be null.")));
 
-        scenario.InitialState = new AutomationInitialState();
-        var (project, _) = ProjectWithJourney(0);
-        Assert.That(
-            scenario.FindDefinitionIssues(project),
-            Is.EqualTo(new[] { $"Missing explicit initial state for journey 'J1' ({IdA})." }));
+            scenario.InitialState = new AutomationInitialState();
+            var (project, _) = ProjectWithJourney(0);
+            Assert.That(
+                scenario.FindDefinitionIssues(project),
+                Is.EqualTo(Issues($"Missing explicit initial state for journey 'J1' ({IdA}).")));
+        }
     }
 
     [Test]
@@ -679,14 +705,12 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             scenario.FindDefinitionIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "Synthetic inputs must not contain null entries.",
                 "Synthetic input Id must not be empty.",
                 "Synthetic input Id must not be empty.",
                 $"Duplicate synthetic input Id {IdB}.",
-                "Duplicate synthetic input (AtTicks=5, Order=7) pair.",
-            }));
+                "Duplicate synthetic input (AtTicks=5, Order=7) pair.")));
     }
 
     [Test]
@@ -709,42 +733,41 @@ internal static class AutomationDefinitionValidationTests
 
         Assert.That(
             scenario.FindDefinitionIssues(),
-            Is.EqualTo(new[]
-            {
+            Is.EqualTo(Issues(
                 "Expectations must not contain null entries.",
                 "Expectation Id must not be empty.",
-                $"Duplicate expectation Id {IdB}.",
-            }));
+                $"Duplicate expectation Id {IdB}.")));
     }
 
     [Test]
     public static void Scenario_OrderedGroupSlots_MustResolveToOccurrenceExpectations()
     {
-        var effectId = Guid.NewGuid();
-        var invocationId = Guid.NewGuid();
-        var transitionId = Guid.NewGuid();
-        var finalStateId = Guid.NewGuid();
-        var unknownId = Guid.NewGuid();
-        var scenario = ValidScenario();
-        scenario.Expectations.Add(new EffectExpectation { Id = effectId });
-        scenario.Expectations.Add(new InvocationExpectation { Id = invocationId });
-        scenario.Expectations.Add(new StateExpectation { Id = transitionId, InPort = 1, Scope = AutomationStateScope.Transition });
-        scenario.Expectations.Add(new StateExpectation { Id = finalStateId, InPort = 1, Scope = AutomationStateScope.Final });
-        var group = new OrderedGroupExpectation { Id = IdB };
-        group.SlotExpectationIds.Add(effectId);
-        group.SlotExpectationIds.Add(invocationId);
-        group.SlotExpectationIds.Add(transitionId);
-        scenario.Expectations.Add(group);
-        Assert.That(scenario.FindDefinitionIssues(), Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            var effectId = Guid.NewGuid();
+            var invocationId = Guid.NewGuid();
+            var transitionId = Guid.NewGuid();
+            var finalStateId = Guid.NewGuid();
+            var unknownId = Guid.NewGuid();
+            var scenario = ValidScenario();
+            scenario.Expectations.Add(new EffectExpectation { Id = effectId });
+            scenario.Expectations.Add(new InvocationExpectation { Id = invocationId });
+            scenario.Expectations.Add(new StateExpectation { Id = transitionId, InPort = 1, Scope = AutomationStateScope.Transition });
+            scenario.Expectations.Add(new StateExpectation { Id = finalStateId, InPort = 1, Scope = AutomationStateScope.Final });
+            var group = new OrderedGroupExpectation { Id = IdB };
+            group.SlotExpectationIds.Add(effectId);
+            group.SlotExpectationIds.Add(invocationId);
+            group.SlotExpectationIds.Add(transitionId);
+            scenario.Expectations.Add(group);
+            Assert.That(scenario.FindDefinitionIssues(), Is.Empty);
 
-        group.SlotExpectationIds.Add(unknownId);
-        group.SlotExpectationIds.Add(finalStateId);
-        Assert.That(
-            scenario.FindDefinitionIssues(),
-            Is.EqualTo(new[]
-            {
-                $"OrderedGroupExpectation {IdB} references unknown slot expectation {unknownId}.",
-                $"OrderedGroupExpectation {IdB} slot {finalStateId} must reference an effect, invocation, or transition expectation.",
-            }));
+            group.SlotExpectationIds.Add(unknownId);
+            group.SlotExpectationIds.Add(finalStateId);
+            Assert.That(
+                scenario.FindDefinitionIssues(),
+                Is.EqualTo(Issues(
+                    $"OrderedGroupExpectation {IdB} references unknown slot expectation {unknownId}.",
+                    $"OrderedGroupExpectation {IdB} slot {finalStateId} must reference an effect, invocation, or transition expectation.")));
+        }
     }
 }

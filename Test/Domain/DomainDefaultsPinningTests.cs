@@ -58,8 +58,11 @@ internal static class DomainDefaultsPinningTests
     [Test]
     public static void Wagons_UseNoneAsDefaultClassification()
     {
-        Assert.That(new GoodsWagon().Cargo, Is.EqualTo(CargoType.None));
-        Assert.That(new PassengerWagon().WagonClass, Is.EqualTo(PassengerClass.None));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new GoodsWagon().Cargo, Is.EqualTo(CargoType.None));
+            Assert.That(new PassengerWagon().WagonClass, Is.EqualTo(PassengerClass.None));
+        }
     }
 
     [Test]
@@ -105,9 +108,13 @@ internal static class DomainDefaultsPinningTests
     {
         var locomotive = new Locomotive();
 
-        Assert.That(locomotive.SetFunctionSymbol(2, "light.png"), Is.True);
+        var changed = locomotive.SetFunctionSymbol(2, "light.png");
 
-        Assert.That(locomotive.FunctionSymbols, Is.EqualTo(new[] { string.Empty, string.Empty, "light.png" }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changed, Is.True);
+            Assert.That(locomotive.FunctionSymbols, Is.EqualTo(new[] { string.Empty, string.Empty, "light.png" }));
+        }
     }
 
     [Test]
@@ -116,13 +123,19 @@ internal static class DomainDefaultsPinningTests
         var solution = new Solution();
 
         var blank = await Assert.ThrowsAsync<ArgumentException>(() => solution.LoadAsync("  ")).ConfigureAwait(false);
-        Assert.That(blank!.Message, Does.StartWith("filePath is required"));
-        Assert.That(blank.ParamName, Is.EqualTo("filePath"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(blank!.Message, Does.StartWith("filePath is required"));
+            Assert.That(blank.ParamName, Is.EqualTo("filePath"));
+        }
 
         var missingPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "missing.json");
         var missing = await Assert.ThrowsAsync<FileNotFoundException>(() => solution.LoadAsync(missingPath)).ConfigureAwait(false);
-        Assert.That(missing!.Message, Does.StartWith("Solution file not found"));
-        Assert.That(missing.FileName, Is.EqualTo(missingPath));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(missing!.Message, Does.StartWith("Solution file not found"));
+            Assert.That(missing.FileName, Is.EqualTo(missingPath));
+        }
 
         var nullFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
         await File.WriteAllTextAsync(nullFile, "null").ConfigureAwait(false);
