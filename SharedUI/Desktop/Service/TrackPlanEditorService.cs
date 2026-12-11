@@ -585,8 +585,18 @@ public sealed class TrackPlanEditorService : IDisposable
             return false;
         }
 
-        return !IsExternallyReplaced(project);
+        if (IsExternallyReplaced(project))
+        {
+            ReportEditRefused();
+            return false;
+        }
+
+        return true;
     }
+
+    private void ReportEditRefused() =>
+        _solutionSession?.History.ReportStatus(
+            "Track plan edit not applied: the plan was replaced outside the editor. Reopen the track plan to continue editing.");
 
     private bool IsExternallyReplaced(Project project) =>
         _syncedProjectRef is not null
@@ -608,7 +618,6 @@ public sealed class TrackPlanEditorService : IDisposable
     {
         if (_isApplyingDocument
             || _historyService.IsApplyingHistory
-            || _solutionSession?.IsAutoSaveSuppressed == true
             || (_solutionSession is not null && _solutionSession.SelectedProject is null))
         {
             return SnapshotRecordOutcome.Rejected;
@@ -617,6 +626,7 @@ public sealed class TrackPlanEditorService : IDisposable
         var project = _solutionSession?.SelectedProject?.Model;
         if (project is not null && IsExternallyReplaced(project))
         {
+            ReportEditRefused();
             return SnapshotRecordOutcome.Rejected;
         }
 
@@ -675,9 +685,11 @@ public sealed class TrackPlanEditorService : IDisposable
             canApply: canApply,
             owner: project);
 
-        if (project is not null)
+        // Suppressed auto-save (loading, batch edits) keeps the undo step and Project.TrackPlan but stays unsaved,
+        // like every other history-recorded edit; the batch owner saves afterwards.
+        if (project is not null && _solutionSession!.IsAutoSaveSuppressed == false)
         {
-            _solutionSession!.NotifyProjectEdited(project);
+            _solutionSession.NotifyProjectEdited(project);
         }
 
         StateChanged?.Invoke(this, EventArgs.Empty);
