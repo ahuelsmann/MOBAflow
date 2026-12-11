@@ -1108,7 +1108,8 @@ public sealed partial class TrainControlViewModel : ObservableObject, IDisposabl
         }
 
         var suppressSave = false;
-        if (_projectContext is ISolutionSession session && _projectContext.SelectedProject?.Model is { } owner && IsAppearanceTargetInContext(session, locomotive, owner))
+        // The locomotive may belong to another project than the selected one (synced fleet): that project owns the step.
+        if (_projectContext is ISolutionSession session && FindAppearanceOwner(session, locomotive) is { } owner)
         {
             var afterSymbols = locomotive.FunctionSymbols?.ToList();
             var afterColors = locomotive.FunctionColors?.ToList();
@@ -1147,6 +1148,9 @@ public sealed partial class TrainControlViewModel : ObservableObject, IDisposabl
             vm.NotifyAllFunctionAppearanceChanged();
         }
     }
+
+    private static Project? FindAppearanceOwner(ISolutionSession session, Locomotive locomotive) =>
+        session.Solution?.Projects.FirstOrDefault(project => project.Locomotives.Contains(locomotive));
 
     private static bool IsAppearanceTargetInContext(ISolutionSession session, Locomotive locomotive, Project owner) =>
         (session.Solution?.Projects.Contains(owner) == true) && owner.Locomotives.Contains(locomotive);

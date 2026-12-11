@@ -1061,6 +1061,57 @@ internal static class TrackPlanUndoRedoAcceptanceTests
         }
     }
 
+    [Test]
+    public static void TrackPlanEdit_WhileAutoSaveSuppressed_StillRecordsUndoStepAndUpdatesProject()
+    {
+        var project = new Project { Name = "P" };
+        var session = TestSolutionSessions.Create(
+            new Solution { Projects = [project] }, CreateDispatcher(),
+            Mock.Of<IConnectionRuntime>(), TestFileServices.CreateMock().Object);
+        var plan = new EditableTrackPlan();
+        using var editorService = new TrackPlanEditorService(
+            plan, new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA), TrackPlanTestGeometry.PikoA,
+            new SelectionService(), session.History, session);
+        var segment = new PlacedSegment(new G231(), 0, 0, 0);
+
+        using (session.SuppressAutoSave())
+        {
+            editorService.PlaceSegment(segment, snapEnabled: false);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.TrackPlan?.Segments.Select(s => s.Id), Is.EqualTo(new[] { segment.Segment.No }));
+            Assert.That(session.History.CanUndo, Is.True);
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(plan.Segments, Is.Empty);
+        }
+    }
+
+    [Test]
+    public static void TrackPlanEdit_WhenPlanWasReplacedOutsideTheEditor_IsRefusedWithStatusMessage()
+    {
+        var project = new Project { Name = "P" };
+        var session = TestSolutionSessions.Create(
+            new Solution { Projects = [project] }, CreateDispatcher(),
+            Mock.Of<IConnectionRuntime>(), TestFileServices.CreateMock().Object);
+        var plan = new EditableTrackPlan();
+        using var editorService = new TrackPlanEditorService(
+            plan, new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA), TrackPlanTestGeometry.PikoA,
+            new SelectionService(), session.History, session);
+        editorService.PlaceSegment(new PlacedSegment(new G231(), 0, 0, 0), snapEnabled: false);
+        var undoCount = session.History.UndoCount;
+        project.TrackPlan = new TrackPlanDocument();
+
+        editorService.PlaceSegment(new PlacedSegment(new G231(), 500, 0, 0), snapEnabled: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.UndoCount, Is.EqualTo(undoCount));
+            Assert.That(session.History.StatusMessage, Is.Not.Null.And.Not.Empty);
+        }
+    }
+
     private static IUiDispatcher CreateDispatcher()
     {
         var dispatcher = new Mock<IUiDispatcher>();
