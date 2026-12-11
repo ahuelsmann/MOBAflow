@@ -230,7 +230,7 @@ internal sealed class LocomotiveManagementViewModelTests
         {
             Name = "Imported",
             Values = [new DecoderCvValue { Number = 1, Value = 7 }]
-        }));
+        })).ConfigureAwait(false);
         var picker = new Mock<IFilePickerService>();
         picker.Setup(candidate => candidate.BrowseForJsonFileAsync()).ReturnsAsync(path);
         var locomotive = new Locomotive();
@@ -248,14 +248,14 @@ internal sealed class LocomotiveManagementViewModelTests
 
         try
         {
-            await viewModel.ImportCvSnapshotCommand.ExecuteAsync(null);
+            await viewModel.ImportCvSnapshotCommand.ExecuteAsync(null).ConfigureAwait(false);
 
-            Assert.Multiple(() =>
+            using (Assert.EnterMultipleScope())
             {
                 Assert.That(locomotive.Decoder!.CvSnapshots.Single().Name, Is.EqualTo("Imported"));
                 Assert.That(viewModel.OperationStatus, Does.StartWith("CV backup imported, but saving the solution failed"));
                 Assert.That(viewModel.OperationStatus, Does.Not.Contain("CV import failed"));
-            });
+            }
         }
         finally
         {
