@@ -166,7 +166,7 @@ internal sealed class BuildScriptTests
             app,
             relative => relative.Split(Path.DirectorySeparatorChar)[0] is "node_modules" or "dist");
         await BuildScript.RunAsync(web, "-AppPath", app).ConfigureAwait(false);
-        var oldAsset = Directory.EnumerateFiles(Path.Combine(web, "assets"), "*.js").Select(Path.GetFileName).Single()!;
+        var oldAsset = await EntryAssetAsync(web).ConfigureAwait(false);
         var plantedFile = Path.Combine(web, "old.txt");
         await File.WriteAllTextAsync(plantedFile, "stale").ConfigureAwait(false);
 
@@ -174,7 +174,7 @@ internal sealed class BuildScriptTests
         await File.AppendAllTextAsync(main, "\nconsole.info(\"mobademo-hash-change-marker\");\n").ConfigureAwait(false);
         await BuildScript.RunAsync(web, "-AppPath", app).ConfigureAwait(false);
 
-        var newAsset = Directory.EnumerateFiles(Path.Combine(web, "assets"), "*.js").Select(Path.GetFileName).Single()!;
+        var newAsset = await EntryAssetAsync(web).ConfigureAwait(false);
         var oldReply = await FetchAsync(web, "/assets/" + oldAsset).ConfigureAwait(false);
         var newReply = await FetchAsync(web, "/assets/" + newAsset).ConfigureAwait(false);
         var indexReply = await FetchAsync(web, "/").ConfigureAwait(false);
@@ -370,6 +370,14 @@ internal sealed class BuildScriptTests
 
     private static bool IsTextAsset(string path) =>
         TextExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    // The app splits the demo shell into its own chunk, so the entry bundle is the module script index.html loads.
+    private static async Task<string> EntryAssetAsync(string web)
+    {
+        var index = await File.ReadAllTextAsync(Path.Combine(web, "index.html")).ConfigureAwait(false);
+        var match = Compile("<script\\b[^>]*\\bsrc=\"[^\"]*/assets/(?<name>[^\"/]+\\.js)\"").Matches(index).Single();
+        return match.Groups["name"].Value;
+    }
 
     private static Regex Compile(string pattern, RegexOptions options = RegexOptions.None) =>
         new(pattern, options | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
