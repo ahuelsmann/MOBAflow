@@ -17,20 +17,18 @@ export function App({ load }: Readonly<AppProps>) {
 
   useEffect(() => {
     let cancelled = false;
-    // The page modules parse their example files when they are imported, so import them here:
-    // a broken example file then rejects into the error view instead of leaving a blank page.
-    load()
-      .then(() => import('./shell/navigation/DemoShell'))
-      .then(
-        (module) => {
-          if (cancelled) return;
-          setPages(() => module.DemoShell);
-          setState('ready');
-        },
-        () => {
-          if (!cancelled) setState('error');
-        },
-      );
+    // The page modules parse their example files when they are imported. Importing them in parallel with
+    // the data load (no extra round trip) turns a broken example file or a failed chunk into the error view.
+    Promise.all([load(), import('./shell/navigation/DemoShell')]).then(
+      ([, module]) => {
+        if (cancelled) return;
+        setPages(() => module.DemoShell);
+        setState('ready');
+      },
+      () => {
+        if (!cancelled) setState('error');
+      },
+    );
     return () => {
       cancelled = true;
     };

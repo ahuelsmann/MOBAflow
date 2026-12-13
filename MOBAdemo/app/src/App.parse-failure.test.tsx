@@ -13,4 +13,10 @@ describe('App with a broken page example file', () => {
     expect(alert).toHaveTextContent('could not be loaded');
     expect(screen.queryByRole('main')).not.toBeInTheDocument();
   });
+
+  it('does not wait for the data load to report it (the page import starts in parallel)', async () => {
+    render(<App load={() => new Promise<void>(() => undefined)} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded');
+  });
 });
