@@ -317,9 +317,11 @@ describe('page example files show no host detail (FR-030)', () => {
   /** An allowed URL is https on a listed host with no port (not even an explicit default port, which URL normalizes away) and no user info; anything else (or unparsable) is not. */
   function isAllowedUrl(token: string): boolean {
     try {
-      // Reject any colon in the authority: an explicit port (even :443) or user:password.
-      if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*:/i.test(token)) return false;
       const url = new URL(token);
+      // The token must literally start with the canonical https://host form: this rules out
+      // explicit ports (URL normalizes :443 away), user info and malformed authorities like https:///.
+      const canonical = `https://${url.hostname}`;
+      if (token !== canonical && !token.startsWith(`${canonical}/`)) return false;
       return url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && URL_HOSTS.has(url.hostname);
     } catch {
       return false;
@@ -404,6 +406,7 @@ describe('page example files show no host detail (FR-030)', () => {
     ['URL', 'http://github.com/ahuelsmann'],
     ['URL', 'https://github.com:5100/ahuelsmann/MOBAflow'],
     ['URL', 'https://github.com:443/ahuelsmann/MOBAflow'],
+    ['URL', 'https:///github.com:443/ahuelsmann/MOBAflow'],
     ['URL', 'https://user@github.com/ahuelsmann/MOBAflow'],
     ['URL', 'https://user:secret@github.com/ahuelsmann/MOBAflow'],
     ['URL', 'https://github.com.evil.example/ahuelsmann'],
