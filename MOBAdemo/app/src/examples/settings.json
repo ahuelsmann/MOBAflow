@@ -46,7 +46,7 @@
           "min": 1,
           "max": 65535,
           "value": 4210,
-          "description": "Protocol v1.0 uses port 4210 by default."
+          "description": "Protocol v1.0 uses its default port."
         }
       ],
       "commands": []
@@ -98,8 +98,8 @@
           "label": "Piper Executable",
           "kind": "text",
           "value": "",
-          "placeholder": "Path to piper.exe",
-          "description": "Local Piper CLI executable, for example C:\\Tools\\piper\\piper.exe"
+          "placeholder": "Path to the Piper executable",
+          "description": "Local Piper CLI executable"
         },
         {
           "label": "Piper Model",
@@ -169,7 +169,7 @@
           "label": "Photo storage folder",
           "kind": "text",
           "value": "",
-          "placeholder": "Default: My Documents\\MOBAflow\\Photos",
+          "placeholder": "Default: the MOBAflow photos folder in your documents",
           "description": "Leave empty for default. Use a folder on OneDrive to sync photos across devices."
         }
       ],

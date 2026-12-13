@@ -304,3 +304,32 @@ describe('example data loader (FR-052 failed-load state)', () => {
     expect(screen.getByRole('button', { name: 'Warnings 1' })).toBeVisible();
   });
 });
+
+describe('page example files show no host detail (FR-030)', () => {
+  const files = import.meta.glob<unknown>('./*.json', { eager: true, import: 'default' });
+  const hostDetail: Record<string, RegExp> = {
+    'drive path': /[A-Za-z]:\\/,
+    'backslash path': /\w\\\w/,
+    'port in text': /\bports?\s*:?\s*\d{3,5}\b/i,
+    'IPv4 address': /\b\d{1,3}(\.\d{1,3}){3}\b/,
+  };
+
+  function allStrings(value: unknown): string[] {
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(allStrings);
+    if (value !== null && typeof value === 'object') return Object.values(value).flatMap(allStrings);
+    return [];
+  }
+
+  it('covers every example file', () => {
+    expect(Object.keys(files).length).toBeGreaterThanOrEqual(14);
+  });
+
+  it.each(Object.entries(hostDetail))('contains no %s in any page example file', (_name, pattern) => {
+    for (const [file, content] of Object.entries(files)) {
+      for (const text of allStrings(content)) {
+        expect(text, `${file}: ${text}`).not.toMatch(pattern);
+      }
+    }
+  });
+});
