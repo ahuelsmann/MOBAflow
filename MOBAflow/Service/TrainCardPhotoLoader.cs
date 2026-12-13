@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Moba.MOBAflow.Converter;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 /// <summary>
@@ -41,6 +42,38 @@ internal static class TrainCardPhotoLoader
 
     /// <summary>Returns whether the stored photo currently exists as a readable, non-empty file (no decoding).</summary>
     internal static bool HasReadablePhotoFile(string? relativePath) => TryResolveReadableFile(relativePath) is not null;
+
+    /// <summary>
+    /// Returns whether the stored photo is a readable file whose header an image decoder accepts,
+    /// so a corrupt file is treated like a missing one. Safe on any thread; never throws.
+    /// </summary>
+    internal static bool HasDecodablePhoto(string? relativePath)
+    {
+        var bytes = TryReadPhotoBytes(relativePath);
+        if (bytes is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream))
+            {
+                writer.WriteBytes(bytes);
+                _ = writer.StoreAsync().AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
+                writer.DetachStream();
+            }
+
+            stream.Seek(0);
+            var decoder = BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
+            return decoder.PixelWidth > 0 && decoder.PixelHeight > 0;
+        }
+        catch (Exception ex) when (ex is COMException or IOException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Returns the bytes of the stored photo, or <see langword="null"/> when it cannot be read.</summary>
     internal static byte[]? TryReadPhotoBytes(string? relativePath)
