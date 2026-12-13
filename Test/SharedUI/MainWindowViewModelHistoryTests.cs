@@ -151,6 +151,26 @@ internal static class MainWindowViewModelHistoryTests
         }
     }
 
+    [TestCase(HistoryShortcut.Undo)]
+    [TestCase(HistoryShortcut.Redo)]
+    public static void Shortcut_WhileAContentDialogIsOpen_YieldsAndLeavesTheSolutionAndHistoryUntouched(HistoryShortcut shortcut)
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, session) = Create(pages);
+        session.SelectedProject!.Name = "Edited";
+        viewModel.UndoCommand.Execute(null);
+        session.SelectedProject.Name = "Edited again";
+
+        var handled = viewModel.TryHandleHistoryShortcut(shortcut, new Button(), modalDialogOpen: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(handled, Is.False, "The key must pass on to the dialog, not be swallowed.");
+            Assert.That(session.SelectedProject.Name, Is.EqualTo("Edited again"));
+            Assert.That(session.History.CanUndo, Is.True);
+        }
+    }
+
     [Test]
     public static void Shortcut_OutsideATextInput_UndoesAndRedoes()
     {

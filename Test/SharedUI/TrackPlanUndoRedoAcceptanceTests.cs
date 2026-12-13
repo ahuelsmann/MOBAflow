@@ -650,6 +650,42 @@ internal static class TrackPlanUndoRedoAcceptanceTests
     }
 
     [Test]
+    public static void HistoryShortcuts_WhileAContentDialogIsOpen_RunNothingOnThePage()
+    {
+        var runtime = new Mock<IMobaRuntime>();
+        runtime.SetupGet(value => value.Current).Returns(MobaRuntimeSnapshot.Empty);
+        runtime.Setup(value => value.GetTrafficPackets()).Returns(Array.Empty<Z21TrafficPacket>());
+        var session = TestSolutionSessions.Create(
+            new Solution { Projects = [new Project { Name = "Original" }] },
+            CreateDispatcher(),
+            runtime.Object,
+            TestFileServices.CreateMock().Object);
+        var plan = new EditableTrackPlan();
+        using var editorService = new TrackPlanEditorService(
+            plan,
+            new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA),
+            TrackPlanTestGeometry.PikoA,
+            new SelectionService(),
+            session.History,
+            session);
+        using var trackPlanVm = new TrackPlanViewModel(
+            editorService,
+            Mock.Of<IDialogService>(),
+            TestLayouts.Create(new UiSettings()));
+        trackPlanVm.PlaceSegment(new PlacedSegment(new G231(), 0, 0, 0), snapEnabled: false);
+
+        var undo = trackPlanVm.TryHandleHistoryShortcut(HistoryShortcut.Undo, new Button(), modalDialogOpen: true);
+        var redo = trackPlanVm.TryHandleHistoryShortcut(HistoryShortcut.Redo, null, modalDialogOpen: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((undo, redo), Is.EqualTo((false, false)));
+            Assert.That(plan.Segments, Has.Count.EqualTo(1));
+            Assert.That(session.History.CanUndo, Is.True);
+        }
+    }
+
+    [Test]
     public static void HistoryShortcuts_RouteWithSingleExecution_YieldInsideTextInputs_AndTriggerShellFeedback()
     {
         using var pages = new TestRollingStockPages();

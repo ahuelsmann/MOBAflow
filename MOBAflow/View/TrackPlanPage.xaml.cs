@@ -19,6 +19,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Service;
 using SharedUI.Interface;
 using SharedUI.Desktop.Service;
 using SharedUI.Desktop.ViewModel;
@@ -327,13 +328,13 @@ public sealed partial class TrackPlanPage
     private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement());
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement(), DialogService.IsContentDialogOpen(XamlRoot));
     }
 
     private void OnRedoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         _ = sender;
-        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo, GetFocusedElement());
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo, GetFocusedElement(), DialogService.IsContentDialogOpen(XamlRoot));
     }
 
     private object? GetFocusedElement() =>
