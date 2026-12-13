@@ -314,22 +314,33 @@ describe('page example files show no host detail (FR-030)', () => {
   /** Hosts an https URL in an example may name; everything else with a scheme is rejected. */
   const URL_HOSTS = new Set(['github.com', 'ahuelsmann.github.io']);
 
+  /** An allowed URL is https on a listed host with no port and no user info; anything else (or unparsable) is not. */
+  function isAllowedUrl(token: string): boolean {
+    try {
+      const url = new URL(token);
+      return url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && URL_HOSTS.has(url.hostname);
+    } catch {
+      return false;
+    }
+  }
+
   /** The reasons a text is not allowed in an example file; empty when it is fine. */
   function violations(text: string): string[] {
     const reasons: string[] = [];
     if (/\b\d{1,3}(\.\d{1,3}){3}\b/.test(text)) reasons.push('IPv4 address');
     if (/\bports?\s*:?\s*\d{3,5}\b/i.test(text)) reasons.push('port in text');
-    for (const raw of text.split(/\s+/)) {
+    // Quotes, apostrophes, backticks and "=" separate tokens too, so they cannot hide a path (PhotoDir="/x").
+    for (const raw of text.split(/[\s=`"']+/)) {
       const token = raw.replace(/^[([{"'=<]+/, '').replace(/[)\]}"'>,;.!?]+$/, '');
       if (token === '') continue;
       if (token.includes('::')) reasons.push('double colon');
-      const scheme = /^([a-z][a-z0-9+.-]*):\/\/([^/:?#]*)/i.exec(token);
-      if (scheme !== null && !(scheme[1].toLowerCase() === 'https' && URL_HOSTS.has(scheme[2].toLowerCase()))) reasons.push('URL');
+      const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(token);
+      if (scheme && !isAllowedUrl(token)) reasons.push('URL');
       // A lone "/" is a separator ("A / B"), not a path; "/x" and "\x" start a path.
-      if (scheme === null && /(^|[=:,;])[/\\]./.test(token)) reasons.push('absolute path');
+      if (!scheme && /(^|[=:,;])[/\\]./.test(token)) reasons.push('absolute path');
       if (/^[A-Za-z]:[\\/]/.test(token)) reasons.push('drive path');
       if (/\w\\+\w/.test(token)) reasons.push('backslash path');
-      if (/:\d/.test(token) && !TIME.test(token) && !SCALE.test(token) && scheme === null) reasons.push('colon followed by digit');
+      if (/:\d/.test(token) && !TIME.test(token) && !SCALE.test(token) && !scheme) reasons.push('colon followed by digit');
       if (/(^|[^\w])localhost\b|\.(internal|local|lan)\b/i.test(token)) reasons.push('internal host');
     }
     return [...new Set(reasons)];
@@ -389,6 +400,14 @@ describe('page example files show no host detail (FR-030)', () => {
     ['URL', 'ftp://files.example.org/x'],
     ['URL', 'https://evil.example.org/path'],
     ['URL', 'http://github.com/ahuelsmann'],
+    ['URL', 'https://github.com:5100/ahuelsmann/MOBAflow'],
+    ['URL', 'https://user@github.com/ahuelsmann/MOBAflow'],
+    ['URL', 'https://user:secret@github.com/ahuelsmann/MOBAflow'],
+    ['URL', 'https://github.com.evil.example/ahuelsmann'],
+    ['absolute path', 'PhotoDir="/data/photos"'],
+    ['absolute path', "path='/etc'"],
+    ['absolute path', 'see `/var/log/app`'],
+    ['absolute path', 'dir="C:\\Tools"'],
   ])('rejects %s: "%s"', (_name, sample) => {
     expect(violations(sample), sample).not.toEqual([]);
   });
@@ -416,6 +435,7 @@ describe('page example files show no host detail (FR-030)', () => {
     'Drive an/aus and and/or on/off',
     'A / B',
     'https://github.com/ahuelsmann/MOBAflow',
+    'Repository `github.com/ahuelsmann/MOBAflow` and "docs/wiki/INDEX.md"',
     'ahuelsmann.github.io/MOBAflow',
     'plans/ROADMAP.md',
     'Version 1.0.0 and v1.0',
