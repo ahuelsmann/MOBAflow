@@ -307,17 +307,33 @@ describe('example data loader (FR-052 failed-load state)', () => {
 
 describe('page example files show no host detail (FR-030)', () => {
   const files = import.meta.glob<unknown>('./*.json', { eager: true, import: 'default' });
-  const hostDetail: Record<string, RegExp> = {
-    'drive path': /[A-Za-z]:[\\/]/,
-    'backslash path': /\w\\\w/,
-    'POSIX absolute path': /(^|[\s("'=:])\/[\w.-]+\/[\w.-]/,
-    'URL with host or port': /\b[a-z][a-z0-9+.-]*:\/\/|\blocalhost\b|\.(internal|local|lan)\b|\bhttps?:/i,
-    'POSIX system path': /(^|[\s("'=:])\/(etc|tmp|srv|root|home|Users|opt|var|usr|mnt|dev|proc|sys|bin|sbin|lib|run|boot|media|Volumes|private)\b/,
-    'host with port': /\b[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*:\d{2,5}\b/,
-    'IPv6 address': /\[[0-9a-f:.]*:[0-9a-f:.]*\]|(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])|(?<![\w:]):(?::[0-9a-f]{1,4}){1,7}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])/i,
-    'port in text': /\bports?\s*:?\s*\d{3,5}\b/i,
-    'IPv4 address': /\b\d{1,3}(\.\d{1,3}){3}\b/,
-  };
+  // Fail closed: instead of listing known-bad shapes, every token must be a plain word or one of the few
+  // forms the corpus needs. Anything with a colon, a leading slash, a scheme or a dotted quad is rejected.
+  const TIME = /^\d{1,2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/;
+  const SCALE = /^1:\d{1,3}$/;
+  /** Hosts an https URL in an example may name; everything else with a scheme is rejected. */
+  const URL_HOSTS = new Set(['github.com', 'ahuelsmann.github.io']);
+
+  /** The reasons a text is not allowed in an example file; empty when it is fine. */
+  function violations(text: string): string[] {
+    const reasons: string[] = [];
+    if (/\b\d{1,3}(\.\d{1,3}){3}\b/.test(text)) reasons.push('IPv4 address');
+    if (/\bports?\s*:?\s*\d{3,5}\b/i.test(text)) reasons.push('port in text');
+    for (const raw of text.split(/\s+/)) {
+      const token = raw.replace(/^[([{"'=<]+/, '').replace(/[)\]}"'>,;.!?]+$/, '');
+      if (token === '') continue;
+      if (token.includes('::')) reasons.push('double colon');
+      const scheme = /^([a-z][a-z0-9+.-]*):\/\/([^/:?#]*)/i.exec(token);
+      if (scheme !== null && !(scheme[1].toLowerCase() === 'https' && URL_HOSTS.has(scheme[2].toLowerCase()))) reasons.push('URL');
+      // A lone "/" is a separator ("A / B"), not a path; "/x" and "\x" start a path.
+      if (scheme === null && /(^|[=:,;])[/\\]./.test(token)) reasons.push('absolute path');
+      if (/^[A-Za-z]:[\\/]/.test(token)) reasons.push('drive path');
+      if (/\w\\+\w/.test(token)) reasons.push('backslash path');
+      if (/:\d/.test(token) && !TIME.test(token) && !SCALE.test(token) && scheme === null) reasons.push('colon followed by digit');
+      if (/(^|[^\w])localhost\b|\.(internal|local|lan)\b/i.test(token)) reasons.push('internal host');
+    }
+    return [...new Set(reasons)];
+  }
 
   function allStrings(value: unknown): string[] {
     if (typeof value === 'string') return [value];
@@ -328,8 +344,8 @@ describe('page example files show no host detail (FR-030)', () => {
 
   it.each([
     ['drive path', 'C:/Tools/piper/piper.exe'],
-    ['drive path', 'C:\\Tools\\piper.exe'],
-    ['backslash path', 'My Documents\\Photos'],
+    ['drive path', 'C:\\\\Tools\\\\piper.exe'],
+    ['backslash path', 'My Documents\\\\Photos'],
     ['POSIX absolute path', '/home/user/photos'],
     ['POSIX absolute path', 'Photos live in /Users/someone/Pictures'],
     ['POSIX absolute path', '/opt/mobaflow/data'],
@@ -360,9 +376,21 @@ describe('page example files show no host detail (FR-030)', () => {
     ['IPv6 address', '2001:db8::1'],
     ['IPv6 address', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
     ['IPv6 address', '[2001:db8::1]'],
-  ])('the %s pattern rejects "%s"', (name, sample) => {
-    expect(hostDetail[name], `no pattern named ${name}`).toBeInstanceOf(RegExp);
-    expect(sample).toMatch(hostDetail[name]);
+    ['data path', '/data'],
+    ['data path', '/data/photos'],
+    ['host with port', '3dprinter:5100'],
+    ['host with port', 'station:9'],
+    ['double colon', '::'],
+    ['double colon', 'a::b'],
+    ['slash path', '\\\\server\\\\share'],
+    ['slash path', '(/etc/passwd)'],
+    ['colon digit', 'key:5100'],
+    ['colon digit', '[host:5100]'],
+    ['URL', 'ftp://files.example.org/x'],
+    ['URL', 'https://evil.example.org/path'],
+    ['URL', 'http://github.com/ahuelsmann'],
+  ])('rejects %s: "%s"', (_name, sample) => {
+    expect(violations(sample), sample).not.toEqual([]);
   });
 
   it.each([
@@ -380,18 +408,30 @@ describe('page example files show no host detail (FR-030)', () => {
     '5100',
     'Protocol v1.0 uses its default port.',
     'Note: 5000 items',
+    '[10:14:22]',
+    '(10:14:22)',
+    '[10:14:22.120]',
+    'Start at 09:12, arrive 10:05.',
+    'Scale 1:87.',
+    'Drive an/aus and and/or on/off',
+    'A / B',
+    'https://github.com/ahuelsmann/MOBAflow',
+    'ahuelsmann.github.io/MOBAflow',
+    'plans/ROADMAP.md',
+    'Version 1.0.0 and v1.0',
+    'Example: Default: Z21: x',
   ])('keeps legitimate text "%s" allowed', (sample) => {
-    for (const pattern of Object.values(hostDetail)) expect(sample).not.toMatch(pattern);
+    expect(violations(sample), sample).toEqual([]);
   });
 
   it('covers every example file', () => {
     expect(Object.keys(files).length).toBeGreaterThanOrEqual(14);
   });
 
-  it.each(Object.entries(hostDetail))('contains no %s in any page example file', (_name, pattern) => {
+  it('contains no host detail in any page example file', () => {
     for (const [file, content] of Object.entries(files)) {
       for (const text of allStrings(content)) {
-        expect(text, `${file}: ${text}`).not.toMatch(pattern);
+        expect(violations(text), `${file}: ${text}`).toEqual([]);
       }
     }
   });
