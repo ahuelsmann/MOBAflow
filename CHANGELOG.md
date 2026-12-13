@@ -51,6 +51,8 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Undo and redo (Ctrl+Z / Ctrl+Y) no longer change the solution while a dialog is open, and a train card photo that
+  cannot be decoded is now left out of the card dialog like a missing photo (no empty image announced to screen readers).
 - Undo and redo follow-ups: a failed save after a CV backup import now says the backup was imported but not saved
   (instead of "CV import failed"), track plan edits made while auto-save is paused keep their undo step, track plan
   edits after the plan was replaced from outside show a status message, and function symbol or colour changes of
