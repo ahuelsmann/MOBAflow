@@ -312,6 +312,9 @@ describe('page example files show no host detail (FR-030)', () => {
     'backslash path': /\w\\\w/,
     'POSIX absolute path': /(^|[\s("'=:])\/[\w.-]+\/[\w.-]/,
     'URL with host or port': /\b[a-z][a-z0-9+.-]*:\/\/|\blocalhost\b|\.(internal|local|lan)\b|\bhttps?:/i,
+    'POSIX system path': /(^|[\s("'=:])\/(etc|tmp|srv|root|home|Users|opt|var|usr|mnt|dev|proc|sys|bin|sbin|lib|run|boot|media|Volumes|private)\b/,
+    'host with port': /\b[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*:\d{2,5}\b/,
+    'IPv6 address': /\[[0-9a-f:.]*:[0-9a-f:.]*\]|(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])|(?<![\w:]):(?::[0-9a-f]{1,4}){1,7}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])/i,
     'port in text': /\bports?\s*:?\s*\d{3,5}\b/i,
     'IPv4 address': /\b\d{1,3}(\.\d{1,3}){3}\b/,
   };
@@ -336,7 +339,29 @@ describe('page example files show no host detail (FR-030)', () => {
     ['URL with host or port', 'http://localhost:5001'],
     ['URL with host or port', 'ws://station.lan/feed'],
     ['port in text', 'listening on port 5100'],
+    ['POSIX system path', '/etc/mobaflow/settings.json'],
+    ['POSIX system path', 'Temp files go to /tmp/demo'],
+    ['POSIX system path', 'served from /srv/www'],
+    ['POSIX system path', '/root/.config'],
+    ['POSIX system path', 'log (/var/log/app)'],
+    ['POSIX system path', 'device /dev/ttyUSB0'],
+    ['POSIX system path', 'mounted at /mnt/data'],
+    ['POSIX system path', 'binary in /usr/local/bin'],
+    ['POSIX system path', 'cache=/run/user/1000'],
+    ['POSIX system path', '/tmp'],
+    ['host with port', 'demo-host:5100'],
+    ['host with port', 'raspberrypi.local:8080'],
+    ['host with port', 'connect to station-pc:4210 now'],
+    ['host with port', 'z21.example.org:21105'],
+    ['IPv6 address', '::1'],
+    ['IPv6 address', '[::1]:5100'],
+    ['IPv6 address', 'fe80::1'],
+    ['IPv6 address', 'fe80::a00:27ff:fe4e:66a1'],
+    ['IPv6 address', '2001:db8::1'],
+    ['IPv6 address', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
+    ['IPv6 address', '[2001:db8::1]'],
   ])('the %s pattern rejects "%s"', (name, sample) => {
+    expect(hostDetail[name], `no pattern named ${name}`).toBeInstanceOf(RegExp);
     expect(sample).toMatch(hostDetail[name]);
   });
 
@@ -346,6 +371,15 @@ describe('page example files show no host detail (FR-030)', () => {
     'Switch on/off and/or reset',
     'assets/photos/br211.webp',
     '10:14:06 Counter InPort 3 incremented',
+    '10:14:22',
+    '10:14:01.120',
+    '12:30',
+    '1:87',
+    'Scale 1:87 (H0)',
+    '4210',
+    '5100',
+    'Protocol v1.0 uses its default port.',
+    'Note: 5000 items',
   ])('keeps legitimate text "%s" allowed', (sample) => {
     for (const pattern of Object.values(hostDetail)) expect(sample).not.toMatch(pattern);
   });
