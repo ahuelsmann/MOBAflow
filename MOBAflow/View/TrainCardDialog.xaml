@@ -208,15 +208,15 @@
                                         Text="{x:Bind IdentityText}"
                                         TextWrapping="Wrap" />
 
-                                    <!--  Stored locomotive photo, decoded fresh from the file; collapsed and hidden from UI Automation when no image can be shown  -->
+                                    <!--  Stored locomotive photo. Starts collapsed (hidden from UI Automation, no empty image announced); the code-behind loads and validates the file once off the UI thread and shows the image only when it decoded.  -->
                                     <Image
                                         MaxHeight="160"
                                         HorizontalAlignment="Left"
                                         AutomationProperties.Name="{x:Bind Name}"
                                         ImageFailed="PhotoImage_ImageFailed"
-                                        Source="{x:Bind local:TrainCardDialog.LoadPhoto(PhotoPath)}"
+                                        Loaded="PhotoImage_Loaded"
                                         Stretch="Uniform"
-                                        Visibility="{x:Bind local:TrainCardDialog.PhotoVisibility(PhotoPath)}" />
+                                        Visibility="Collapsed" />
 
                                     <TextBlock
                                         FontWeight="SemiBold"

@@ -217,7 +217,8 @@ public sealed partial class TrackPlanViewModel : ObservableObject, IDisposable
         bool isZKey,
         bool isYKey,
         object? focusedElement,
-        ref bool handled)
+        ref bool handled,
+        bool modalDialogOpen = false)
     {
         if (handled || !isCtrlPressed)
         {
@@ -237,7 +238,7 @@ public sealed partial class TrackPlanViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        handled = TryHandleHistoryShortcut(shortcut.Value, focusedElement);
+        handled = TryHandleHistoryShortcut(shortcut.Value, focusedElement, modalDialogOpen);
         return true;
     }
 

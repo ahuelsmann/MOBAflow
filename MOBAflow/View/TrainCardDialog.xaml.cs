@@ -21,6 +21,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
     private bool _wasPrinting;
     private bool _pendingPrintFocusReturn;
     private XamlRoot? _subscribedXamlRoot;
+    private readonly CancellationTokenSource _photoLoadCancellation = new();
 
     public TrainCardDialog(TrainCardViewModel viewModel)
     {
@@ -66,12 +67,53 @@ internal sealed partial class TrainCardDialog : ContentDialog
     public static Visibility HasTextVisibility(string? value) =>
         string.IsNullOrWhiteSpace(value) ? Visibility.Collapsed : Visibility.Visible;
 
-    /// <summary>Decodes the current photo file fresh (no shared cache) so screen and print show the same, latest file.</summary>
-    public static ImageSource? LoadPhoto(string? photoPath) => TrainCardPhotoLoader.CreateScreenImage(photoPath);
+    private async void PhotoImage_Loaded(object sender, RoutedEventArgs e)
+    {
+        // async void is only the event-handler shell; everything inside is observed and never rethrows.
+        if (sender is Image { DataContext: TrainCardPosition { HasPhoto: true } position } image)
+        {
+            await LoadPhotoAsync(image, position.PhotoPath).ConfigureAwait(true);
+        }
+    }
 
-    /// <summary>Shows the photo only while a decodable image file exists; a missing or corrupt photo collapses the image and drops it from UI Automation.</summary>
-    public static Visibility PhotoVisibility(string? photoPath) =>
-        TrainCardPhotoLoader.HasDecodablePhoto(photoPath) ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>
+    /// Reads and validates the photo once off the UI thread, then shows it. The image stays collapsed until a decoded
+    /// photo is ready; a missing or damaged photo, a closed dialog or a recycled image leaves it collapsed.
+    /// </summary>
+    private async Task LoadPhotoAsync(Image image, string? photoPath)
+    {
+        var token = new object();
+        image.Tag = token;
+        image.Visibility = Visibility.Collapsed;
+        image.Source = null;
+        var cancellation = _photoLoadCancellation.Token;
+
+        try
+        {
+            var bytes = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(photoPath, cancellation).ConfigureAwait(true);
+            if (bytes is null || cancellation.IsCancellationRequested || !ReferenceEquals(image.Tag, token))
+            {
+                return;
+            }
+
+            var source = await TrainCardPhotoLoader.CreateImageAsync(bytes).ConfigureAwait(true);
+            if (source is null || cancellation.IsCancellationRequested || !ReferenceEquals(image.Tag, token))
+            {
+                return;
+            }
+
+            image.Source = source;
+            image.Visibility = Visibility.Visible;
+        }
+        catch (OperationCanceledException)
+        {
+            // The dialog closed during the load: nothing to show.
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            // Unreadable or undecodable photo: the card keeps its no-photo state.
+        }
+    }
 
     private void PhotoImage_ImageFailed(object sender, ExceptionRoutedEventArgs e)
     {
@@ -144,6 +186,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
     {
         _ = sender;
         _ = args;
+        _photoLoadCancellation.Cancel();
         _isOpened = false;
         _wasPrinting = false;
         _pendingPrintFocusReturn = false;

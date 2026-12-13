@@ -673,15 +673,23 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             Mock.Of<IDialogService>(),
             TestLayouts.Create(new UiSettings()));
         trackPlanVm.PlaceSegment(new PlacedSegment(new G231(), 0, 0, 0), snapEnabled: false);
+        trackPlanVm.PlaceSegment(new PlacedSegment(new G231(), 300, 0, 0), snapEnabled: false);
+        trackPlanVm.UndoCommand.Execute(null);
+        var (undoCount, redoCount) = (session.History.UndoCount, session.History.RedoCount);
 
         var undo = trackPlanVm.TryHandleHistoryShortcut(HistoryShortcut.Undo, new Button(), modalDialogOpen: true);
         var redo = trackPlanVm.TryHandleHistoryShortcut(HistoryShortcut.Redo, null, modalDialogOpen: true);
+        var keyDownHandled = false;
+        var keyDownReported = trackPlanVm.TryHandleHistoryKeyDown(true, false, true, false, null, ref keyDownHandled, modalDialogOpen: true);
 
         using (Assert.EnterMultipleScope())
         {
+            Assert.That((undoCount, redoCount), Is.EqualTo((1, 1)), "Fixture: one undo step and one redo step must be available.");
             Assert.That((undo, redo), Is.EqualTo((false, false)));
+            Assert.That((keyDownReported, keyDownHandled), Is.EqualTo((true, false)), "The KeyDown path must also leave the key to the dialog.");
             Assert.That(plan.Segments, Has.Count.EqualTo(1));
-            Assert.That(session.History.CanUndo, Is.True);
+            Assert.That((session.History.UndoCount, session.History.RedoCount), Is.EqualTo((undoCount, redoCount)));
+            Assert.That((session.History.CanUndo, session.History.CanRedo), Is.EqualTo((true, true)));
         }
     }
 

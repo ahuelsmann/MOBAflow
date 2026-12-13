@@ -40,41 +40,6 @@ internal static class TrainCardPhotoLoader
         }
     }
 
-    /// <summary>Returns whether the stored photo currently exists as a readable, non-empty file (no decoding).</summary>
-    internal static bool HasReadablePhotoFile(string? relativePath) => TryResolveReadableFile(relativePath) is not null;
-
-    /// <summary>
-    /// Returns whether the stored photo is a readable file whose header an image decoder accepts,
-    /// so a corrupt file is treated like a missing one. Safe on any thread; never throws.
-    /// </summary>
-    internal static bool HasDecodablePhoto(string? relativePath)
-    {
-        var bytes = TryReadPhotoBytes(relativePath);
-        if (bytes is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            using var stream = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(stream))
-            {
-                writer.WriteBytes(bytes);
-                _ = writer.StoreAsync().AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-                writer.DetachStream();
-            }
-
-            stream.Seek(0);
-            var decoder = BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            return decoder.PixelWidth > 0 && decoder.PixelHeight > 0;
-        }
-        catch (Exception ex) when (ex is COMException or IOException or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>Returns the bytes of the stored photo, or <see langword="null"/> when it cannot be read.</summary>
     internal static byte[]? TryReadPhotoBytes(string? relativePath)
     {
@@ -90,60 +55,102 @@ internal static class TrainCardPhotoLoader
     }
 
     /// <summary>
-    /// Decodes the current file content into a new, uncached image for the on-screen card so a replaced photo
-    /// (same path) is shown exactly as printed. Must run on the UI thread; <see langword="null"/> when missing or unreadable.
+    /// Reads the stored photo once and proves it can be decoded, entirely off the calling (UI) thread. The pixels are
+    /// really decoded (scaled down to the display width, which keeps memory bounded), so a valid header with damaged
+    /// or cut-off pixel data counts as no photo. Returns the validated file bytes, or <see langword="null"/> when the
+    /// photo is missing, unreadable or undecodable.
     /// </summary>
-    internal static BitmapImage? CreateScreenImage(string? relativePath)
-    {
-        var bytes = TryReadPhotoBytes(relativePath);
-        if (bytes is null)
+    /// <param name="relativePath">The stored relative photo path.</param>
+    /// <param name="cancellationToken">Cancels the load, for example when the dialog closes.</param>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    internal static Task<byte[]?> ReadDecodablePhotoBytesAsync(string? relativePath, CancellationToken cancellationToken) =>
+        Task.Run(async () =>
         {
-            return null;
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            var bytes = TryReadPhotoBytes(relativePath);
+            if (bytes is null)
+            {
+                return null;
+            }
 
+            try
+            {
+                using var stream = await CreateStreamAsync(bytes).ConfigureAwait(false);
+                var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+                if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0)
+                {
+                    return null;
+                }
+
+                var scale = Math.Min(1d, (double)MaxDecodePixelWidth / decoder.PixelWidth);
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = Math.Max(1u, (uint)(decoder.PixelWidth * scale)),
+                    ScaledHeight = Math.Max(1u, (uint)(decoder.PixelHeight * scale))
+                };
+                _ = await decoder.GetPixelDataAsync(
+                        BitmapPixelFormat.Bgra8,
+                        BitmapAlphaMode.Premultiplied,
+                        transform,
+                        ExifOrientationMode.IgnoreExifOrientation,
+                        ColorManagementMode.DoNotColorManage)
+                    .AsTask(cancellationToken)
+                    .ConfigureAwait(false);
+                return bytes;
+            }
+            catch (Exception ex) when (ex is COMException or IOException or ArgumentException or InvalidOperationException or NotSupportedException or OutOfMemoryException)
+            {
+                return null;
+            }
+        }, cancellationToken);
+
+    /// <summary>
+    /// Creates a new, uncached image from validated photo bytes so a replaced photo (same path) is shown exactly as
+    /// printed. Awaits the decode without blocking; call it on the UI thread. <see langword="null"/> when it fails.
+    /// </summary>
+    internal static async Task<BitmapImage?> CreateImageAsync(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        var loaded = await DecodeAsync(bytes).ConfigureAwait(true);
+        return loaded?.Image;
+    }
+
+    /// <summary>Decodes the stored photo; the file is read and validated off the UI thread. <see langword="null"/> when it is missing or unreadable.</summary>
+    internal static async Task<LoadedPhoto?> LoadAsync(string? relativePath)
+    {
+        var bytes = await ReadDecodablePhotoBytesAsync(relativePath, CancellationToken.None).ConfigureAwait(true);
+        return bytes is null ? null : await DecodeAsync(bytes).ConfigureAwait(true);
+    }
+
+    private static async Task<InMemoryRandomAccessStream> CreateStreamAsync(byte[] bytes)
+    {
+        var stream = new InMemoryRandomAccessStream();
         try
         {
-            using var stream = new InMemoryRandomAccessStream();
             using (var writer = new DataWriter(stream))
             {
                 writer.WriteBytes(bytes);
-                _ = writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+                _ = await writer.StoreAsync().AsTask().ConfigureAwait(false);
                 writer.DetachStream();
             }
 
             stream.Seek(0);
-            var image = new BitmapImage { DecodePixelWidth = MaxDecodePixelWidth };
-            image.SetSource(stream);
-            return image;
+            return stream;
         }
-        catch (Exception ex) when (ex is COMException or IOException or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch
         {
-            return null;
+            stream.Dispose();
+            throw;
         }
     }
 
-    /// <summary>Decodes the stored photo on the UI thread; <see langword="null"/> when it is missing or unreadable.</summary>
-    internal static async Task<LoadedPhoto?> LoadAsync(string? relativePath)
+    private static async Task<LoadedPhoto?> DecodeAsync(byte[] bytes)
     {
-        var bytes = TryReadPhotoBytes(relativePath);
-        if (bytes is null)
-        {
-            return null;
-        }
-
         try
         {
-            using var stream = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(stream))
-            {
-                writer.WriteBytes(bytes);
-                await writer.StoreAsync();
-                writer.DetachStream();
-            }
-
-            stream.Seek(0);
+            using var stream = await CreateStreamAsync(bytes).ConfigureAwait(true);
             var image = new BitmapImage { DecodePixelWidth = MaxDecodePixelWidth };
-            await image.SetSourceAsync(stream);
+            await image.SetSourceAsync(stream).AsTask().ConfigureAwait(true);
             return image.PixelWidth > 0 && image.PixelHeight > 0
                 ? new LoadedPhoto(image, image.PixelWidth, image.PixelHeight)
                 : null;

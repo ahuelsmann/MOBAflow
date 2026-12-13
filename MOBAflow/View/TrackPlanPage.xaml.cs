@@ -373,7 +373,8 @@ public sealed partial class TrackPlanPage
                         e.Key == VirtualKey.Z,
                         e.Key == VirtualKey.Y,
                         GetFocusedElement(),
-                        ref handled))
+                        ref handled,
+                        DialogService.IsContentDialogOpen(XamlRoot)))
                 {
                     e.Handled = handled;
                     return;
