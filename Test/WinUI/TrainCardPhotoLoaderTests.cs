@@ -50,6 +50,45 @@ internal static class TrainCardPhotoLoaderTests
     private static readonly byte[] ValidPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
 
+    [TestCase(4000u, 3000u, 1200u, 900u)]
+    [TestCase(3000u, 4000u, 900u, 1200u)]
+    [TestCase(16u, 20000u, 1u, 1200u)]
+    [TestCase(20000u, 16u, 1200u, 1u)]
+    [TestCase(800u, 600u, 800u, 600u)]
+    [TestCase(1u, 1u, 1u, 1u)]
+    public static void GetBoundedDecodeSize_CapsBothSidesKeepsTheAspectAndNeverUpscales(uint width, uint height, uint expectedWidth, uint expectedHeight)
+    {
+        Assert.That(TrainCardPhotoLoader.GetBoundedDecodeSize(width, height), Is.EqualTo((expectedWidth, expectedHeight)));
+    }
+
+    [Test]
+    public static async Task ReadDecodablePhotoBytesAsync_ATallHighlyCompressibleImage_IsValidatedWithBoundedPixelData()
+    {
+        var root = CreatePhotoRoot(out var folder);
+        try
+        {
+            // 16 x 20000, one colour: a tiny file whose full decode would need 1.28 MB here but gigabytes for wider/taller photos.
+            var tall = await CreateSolidPngAsync(16, 20000).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "tall.png"), tall).ConfigureAwait(false);
+            PhotoPathToImageConverter.SetPhotoBasePath(root);
+
+            var result = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync("photos/locomotives/tall.png", CancellationToken.None).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result, Is.Not.Null);
+                Assert.That((result!.PixelWidth, result.PixelHeight), Is.EqualTo((16u, 20000u)), "The original size is reported for display sizing.");
+                Assert.That(result.ValidatedByteCount, Is.LessThanOrEqualTo(1200L * 1200 * 4), "Validation must decode a bounded pixel budget, not the full image.");
+                Assert.That(result.ValidatedByteCount, Is.GreaterThan(0));
+            }
+        }
+        finally
+        {
+            PhotoPathToImageConverter.SetPhotoBasePath(null);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string CreatePhotoRoot(out string folder)
     {
         var root = Path.Combine(Path.GetTempPath(), "moba-card-photo-" + Guid.NewGuid().ToString("N"));
@@ -75,7 +114,7 @@ internal static class TrainCardPhotoLoaderTests
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(real, Is.EqualTo(ValidPng));
+                Assert.That(real?.Bytes, Is.EqualTo(ValidPng));
                 Assert.That(corrupt, Is.Null);
                 Assert.That(missing, Is.Null);
                 Assert.That(none, Is.Null);
@@ -114,7 +153,7 @@ internal static class TrainCardPhotoLoaderTests
             {
                 Assert.That(full, Has.Length.GreaterThan(20000), "The fixture must have a large IDAT chunk.");
                 Assert.That(truncated, Has.Length.LessThan(full.Length));
-                Assert.That(result, Is.Not.Null, "Measured: WIC decodes a cut-off PNG body instead of failing.");
+                Assert.That(result?.Bytes, Is.Not.Null, "Measured: WIC decodes a cut-off PNG body instead of failing.");
             }
         }
         finally
@@ -146,6 +185,13 @@ internal static class TrainCardPhotoLoaderTests
         }
     }
 
+    private static async Task<byte[]> CreateSolidPngAsync(int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+        Array.Fill(pixels, (byte)200);
+        return await EncodePngAsync(pixels, width, height).ConfigureAwait(false);
+    }
+
     private static async Task<byte[]> CreateNoisePngAsync(int width, int height)
     {
         var pixels = new byte[width * height * 4];
@@ -158,6 +204,12 @@ internal static class TrainCardPhotoLoaderTests
             state ^= state << 5;
             pixels[i] = (byte)state;
         }
+
+        return await EncodePngAsync(pixels, width, height).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> EncodePngAsync(byte[] pixels, int width, int height)
+    {
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)width, (uint)height, 96, 96, pixels);

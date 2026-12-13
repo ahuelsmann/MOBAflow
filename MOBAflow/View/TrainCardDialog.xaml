@@ -214,6 +214,7 @@
                                         HorizontalAlignment="Left"
                                         AutomationProperties.Name="{x:Bind Name}"
                                         ImageFailed="PhotoImage_ImageFailed"
+                                        DataContextChanged="PhotoImage_DataContextChanged"
                                         Loaded="PhotoImage_Loaded"
                                         Stretch="Uniform"
                                         Visibility="Collapsed" />

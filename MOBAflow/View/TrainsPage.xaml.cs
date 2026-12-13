@@ -135,7 +135,7 @@ internal sealed partial class TrainsPage
         _isTrainCardDialogOpen = true;
         try
         {
-            var dialog = new TrainCardDialog(CardViewModel)
+            var dialog = new TrainCardDialog(CardViewModel, _logger)
             {
                 XamlRoot = xamlRoot
             };

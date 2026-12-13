@@ -3,6 +3,7 @@ namespace Moba.MOBAflow.View;
 
 using System.ComponentModel;
 using System.Globalization;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Moba.MOBAflow.Service;
@@ -20,11 +21,14 @@ internal sealed partial class TrainCardDialog : ContentDialog
     private bool _wasPrinting;
     private bool _pendingPrintFocusReturn;
     private XamlRoot? _subscribedXamlRoot;
+    private readonly ILogger _logger;
     private bool _isClosed;
 
-    public TrainCardDialog(TrainCardViewModel viewModel)
+    public TrainCardDialog(TrainCardViewModel viewModel, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         ViewModel = viewModel;
         InitializeComponent();
 
@@ -66,48 +70,88 @@ internal sealed partial class TrainCardDialog : ContentDialog
     public static Visibility HasTextVisibility(string? value) =>
         string.IsNullOrWhiteSpace(value) ? Visibility.Collapsed : Visibility.Visible;
 
-    private async void PhotoImage_Loaded(object sender, RoutedEventArgs e)
+    private async void PhotoImage_Loaded(object sender, RoutedEventArgs e) => await RefreshPhotoAsync(sender).ConfigureAwait(true);
+
+    private async void PhotoImage_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) =>
+        await RefreshPhotoAsync(sender).ConfigureAwait(true);
+
+    /// <summary>
+    /// Top-level handler shell for an async void event: any non-fatal failure is logged and leaves the card in its
+    /// no-photo state instead of reaching App.OnUnhandledException, which would end the process.
+    /// </summary>
+    private async Task RefreshPhotoAsync(object sender)
     {
-        // async void is only the event-handler shell; everything inside is observed and never rethrows.
-        if (sender is Image { DataContext: TrainCardPosition { HasPhoto: true } position } image)
+        if (sender is not Image image)
         {
-            await LoadPhotoAsync(image, position.PhotoPath).ConfigureAwait(true);
+            return;
         }
+
+        try
+        {
+            await LoadPhotoAsync(image).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not AccessViolationException && LogPhotoFailure(ex))
+        {
+            ResetPhoto(image, position: null);
+        }
+    }
+
+    private bool LogPhotoFailure(Exception exception)
+    {
+        LogPhotoLoadFailed(_logger, exception);
+        return true;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Train card photo could not be loaded; the card is shown without it")]
+    private static partial void LogPhotoLoadFailed(ILogger logger, Exception exception);
+
+    /// <summary>Puts the image into the no-photo state and invalidates any load still in flight for it.</summary>
+    private static PhotoLoadState ResetPhoto(Image image, TrainCardPosition? position)
+    {
+        var state = new PhotoLoadState(position);
+        image.Tag = state;
+        image.Source = null;
+        image.Visibility = Visibility.Collapsed;
+        return state;
     }
 
     /// <summary>
     /// Reads and validates the photo once off the UI thread, then shows it. The image stays collapsed until a decoded
-    /// photo is ready; a missing or damaged photo, a closed dialog or a recycled image leaves it collapsed (nothing is updated after close).
+    /// photo is ready. A recycled image or a changed data context is reset first, so an item without a photo never
+    /// keeps a previous item's image; a closed dialog or a newer load leaves the image untouched.
     /// </summary>
-    private async Task LoadPhotoAsync(Image image, string? photoPath)
+    private async Task LoadPhotoAsync(Image image)
     {
-        var token = new object();
-        image.Tag = token;
-        image.Visibility = Visibility.Collapsed;
-        image.Source = null;
-
-        try
+        var position = image.DataContext as TrainCardPosition;
+        if (image.Tag is PhotoLoadState current && ReferenceEquals(current.Position, position))
         {
-            var bytes = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(photoPath, CancellationToken.None).ConfigureAwait(true);
-            if (bytes is null || _isClosed || !ReferenceEquals(image.Tag, token))
-            {
-                return;
-            }
-
-            var source = await TrainCardPhotoLoader.CreateImageAsync(bytes).ConfigureAwait(true);
-            if (source is null || _isClosed || !ReferenceEquals(image.Tag, token))
-            {
-                return;
-            }
-
-            image.Source = source;
-            image.Visibility = Visibility.Visible;
+            return;
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+
+        var state = ResetPhoto(image, position);
+        if (position is not { HasPhoto: true })
         {
-            // Unreadable or undecodable photo: the card keeps its no-photo state.
+            return;
         }
+
+        var photo = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(position.PhotoPath, CancellationToken.None).ConfigureAwait(true);
+        if (photo is null || _isClosed || !ReferenceEquals(image.Tag, state))
+        {
+            return;
+        }
+
+        var source = await TrainCardPhotoLoader.CreateImageAsync(photo).ConfigureAwait(true);
+        if (source is null || _isClosed || !ReferenceEquals(image.Tag, state))
+        {
+            return;
+        }
+
+        image.Source = source;
+        image.Visibility = Visibility.Visible;
     }
+
+    /// <summary>Marks which card position an image was last loaded for; a new instance invalidates pending loads.</summary>
+    private sealed record PhotoLoadState(TrainCardPosition? Position);
 
     private void PhotoImage_ImageFailed(object sender, ExceptionRoutedEventArgs e)
     {
