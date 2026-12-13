@@ -81,25 +81,23 @@ internal sealed partial class TrainCardDialog : ContentDialog
     /// </summary>
     private async Task RefreshPhotoAsync(object sender)
     {
-        if (sender is not Image image)
-        {
-            return;
-        }
-
-        try
+        if (sender is Image image)
         {
             await LoadPhotoAsync(image).ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is not AccessViolationException && LogPhotoFailure(ex))
-        {
-            ResetPhoto(image, position: null);
-        }
     }
 
-    private bool LogPhotoFailure(Exception exception)
+    /// <summary>Logs a photo failure; a failing logger must never turn into a second exception in an async void handler.</summary>
+    private void LogPhotoFailure(Exception exception)
     {
-        LogPhotoLoadFailed(_logger, exception);
-        return true;
+        try
+        {
+            LogPhotoLoadFailed(_logger, exception);
+        }
+        catch (Exception loggingFailure) when (loggingFailure is not AccessViolationException)
+        {
+            // Logging is best effort here: the card must stay usable even if the logger itself is broken.
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Train card photo could not be loaded; the card is shown without it")]
@@ -122,32 +120,47 @@ internal sealed partial class TrainCardDialog : ContentDialog
     /// </summary>
     private async Task LoadPhotoAsync(Image image)
     {
-        var position = image.DataContext as TrainCardPosition;
-        if (image.Tag is PhotoLoadState current && ReferenceEquals(current.Position, position))
+        PhotoLoadState? state = null;
+        try
         {
-            return;
-        }
+            var position = image.DataContext as TrainCardPosition;
+            if (image.Tag is PhotoLoadState current && ReferenceEquals(current.Position, position))
+            {
+                return;
+            }
 
-        var state = ResetPhoto(image, position);
-        if (position is not { HasPhoto: true })
+            state = ResetPhoto(image, position);
+            if (position is not { HasPhoto: true })
+            {
+                return;
+            }
+
+            var photo = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(position.PhotoPath, CancellationToken.None).ConfigureAwait(true);
+            if (photo is null || _isClosed || !ReferenceEquals(image.Tag, state))
+            {
+                return;
+            }
+
+            var source = await TrainCardPhotoLoader.CreateImageAsync(photo).ConfigureAwait(true);
+            if (source is null || _isClosed || !ReferenceEquals(image.Tag, state))
+            {
+                return;
+            }
+
+            image.Source = source;
+            image.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is not AccessViolationException)
         {
-            return;
-        }
+            // Top level of an async void event: never let a non-fatal failure end the process.
+            LogPhotoFailure(ex);
 
-        var photo = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(position.PhotoPath, CancellationToken.None).ConfigureAwait(true);
-        if (photo is null || _isClosed || !ReferenceEquals(image.Tag, state))
-        {
-            return;
+            // Only the load that still owns the image may clear it; a stale one must not wipe a newer photo.
+            if (state is not null && !_isClosed && ReferenceEquals(image.Tag, state))
+            {
+                ResetPhoto(image, state.Position);
+            }
         }
-
-        var source = await TrainCardPhotoLoader.CreateImageAsync(photo).ConfigureAwait(true);
-        if (source is null || _isClosed || !ReferenceEquals(image.Tag, state))
-        {
-            return;
-        }
-
-        image.Source = source;
-        image.Visibility = Visibility.Visible;
     }
 
     /// <summary>Marks which card position an image was last loaded for; a new instance invalidates pending loads.</summary>

@@ -78,8 +78,10 @@ internal static class TrainCardPhotoLoaderTests
             {
                 Assert.That(result, Is.Not.Null);
                 Assert.That((result!.PixelWidth, result.PixelHeight), Is.EqualTo((16u, 20000u)), "The original size is reported for display sizing.");
-                Assert.That(result.ValidatedByteCount, Is.LessThanOrEqualTo(1200L * 1200 * 4), "Validation must decode a bounded pixel budget, not the full image.");
-                Assert.That(result.ValidatedByteCount, Is.GreaterThan(0));
+                // 16 x 20000 scales to 1 x 1200 (see GetBoundedDecodeSize), 4 bytes per pixel: 4800 bytes, not the 1,280,000 of an unscaled decode.
+                var (boundedWidth, boundedHeight) = TrainCardPhotoLoader.GetBoundedDecodeSize(16, 20000);
+                Assert.That((boundedWidth, boundedHeight), Is.EqualTo((1u, 1200u)));
+                Assert.That(result.ValidatedByteCount, Is.EqualTo(4800L), "Validation must decode exactly the bounded size, not the full image.");
             }
         }
         finally
