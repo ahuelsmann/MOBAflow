@@ -64,8 +64,8 @@ internal static class TrainCardPhotoLoaderTests
         var root = CreatePhotoRoot(out var folder);
         try
         {
-            File.WriteAllBytes(Path.Combine(folder, "real.png"), ValidPng);
-            File.WriteAllBytes(Path.Combine(folder, "corrupt.jpg"), [1, 2, 3, 4, 5, 6, 7, 8]);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "real.png"), ValidPng).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "corrupt.jpg"), [1, 2, 3, 4, 5, 6, 7, 8]).ConfigureAwait(false);
             PhotoPathToImageConverter.SetPhotoBasePath(root);
 
             var real = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync("photos/locomotives/real.png", CancellationToken.None).ConfigureAwait(false);
@@ -105,7 +105,7 @@ internal static class TrainCardPhotoLoaderTests
             // A valid PNG of incompressible noise, so the IDAT data is large; the file is cut in the middle of it.
             var full = await CreateNoisePngAsync(96, 96).ConfigureAwait(false);
             var truncated = full[..(int)(full.Length * keepFraction)];
-            File.WriteAllBytes(Path.Combine(folder, "truncated.png"), truncated);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "truncated.png"), truncated).ConfigureAwait(false);
             PhotoPathToImageConverter.SetPhotoBasePath(root);
 
             var result = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync("photos/locomotives/truncated.png", CancellationToken.None).ConfigureAwait(false);
@@ -130,7 +130,7 @@ internal static class TrainCardPhotoLoaderTests
         var root = CreatePhotoRoot(out var folder);
         try
         {
-            File.WriteAllBytes(Path.Combine(folder, "real.png"), ValidPng);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "real.png"), ValidPng).ConfigureAwait(false);
             PhotoPathToImageConverter.SetPhotoBasePath(root);
             using var cts = new CancellationTokenSource();
             await cts.CancelAsync().ConfigureAwait(false);

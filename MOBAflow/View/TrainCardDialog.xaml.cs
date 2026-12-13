@@ -5,7 +5,6 @@ using System.ComponentModel;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Moba.MOBAflow.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
@@ -21,7 +20,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
     private bool _wasPrinting;
     private bool _pendingPrintFocusReturn;
     private XamlRoot? _subscribedXamlRoot;
-    private readonly CancellationTokenSource _photoLoadCancellation = new();
+    private bool _isClosed;
 
     public TrainCardDialog(TrainCardViewModel viewModel)
     {
@@ -78,7 +77,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
 
     /// <summary>
     /// Reads and validates the photo once off the UI thread, then shows it. The image stays collapsed until a decoded
-    /// photo is ready; a missing or damaged photo, a closed dialog or a recycled image leaves it collapsed.
+    /// photo is ready; a missing or damaged photo, a closed dialog or a recycled image leaves it collapsed (nothing is updated after close).
     /// </summary>
     private async Task LoadPhotoAsync(Image image, string? photoPath)
     {
@@ -86,28 +85,23 @@ internal sealed partial class TrainCardDialog : ContentDialog
         image.Tag = token;
         image.Visibility = Visibility.Collapsed;
         image.Source = null;
-        var cancellation = _photoLoadCancellation.Token;
 
         try
         {
-            var bytes = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(photoPath, cancellation).ConfigureAwait(true);
-            if (bytes is null || cancellation.IsCancellationRequested || !ReferenceEquals(image.Tag, token))
+            var bytes = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(photoPath, CancellationToken.None).ConfigureAwait(true);
+            if (bytes is null || _isClosed || !ReferenceEquals(image.Tag, token))
             {
                 return;
             }
 
             var source = await TrainCardPhotoLoader.CreateImageAsync(bytes).ConfigureAwait(true);
-            if (source is null || cancellation.IsCancellationRequested || !ReferenceEquals(image.Tag, token))
+            if (source is null || _isClosed || !ReferenceEquals(image.Tag, token))
             {
                 return;
             }
 
             image.Source = source;
             image.Visibility = Visibility.Visible;
-        }
-        catch (OperationCanceledException)
-        {
-            // The dialog closed during the load: nothing to show.
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
@@ -155,6 +149,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
         _ = sender;
         _ = args;
         _isOpened = true;
+        _isClosed = false;
         _wasPrinting = ViewModel.IsPrinting;
         _pendingPrintFocusReturn = false;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -186,7 +181,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
     {
         _ = sender;
         _ = args;
-        _photoLoadCancellation.Cancel();
+        _isClosed = true;
         _isOpened = false;
         _wasPrinting = false;
         _pendingPrintFocusReturn = false;
