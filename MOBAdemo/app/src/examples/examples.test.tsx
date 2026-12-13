@@ -314,9 +314,11 @@ describe('page example files show no host detail (FR-030)', () => {
   /** Hosts an https URL in an example may name; everything else with a scheme is rejected. */
   const URL_HOSTS = new Set(['github.com', 'ahuelsmann.github.io']);
 
-  /** An allowed URL is https on a listed host with no port and no user info; anything else (or unparsable) is not. */
+  /** An allowed URL is https on a listed host with no port (not even an explicit default port, which URL normalizes away) and no user info; anything else (or unparsable) is not. */
   function isAllowedUrl(token: string): boolean {
     try {
+      // Reject any colon in the authority: an explicit port (even :443) or user:password.
+      if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*:/i.test(token)) return false;
       const url = new URL(token);
       return url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && URL_HOSTS.has(url.hostname);
     } catch {
@@ -401,6 +403,7 @@ describe('page example files show no host detail (FR-030)', () => {
     ['URL', 'https://evil.example.org/path'],
     ['URL', 'http://github.com/ahuelsmann'],
     ['URL', 'https://github.com:5100/ahuelsmann/MOBAflow'],
+    ['URL', 'https://github.com:443/ahuelsmann/MOBAflow'],
     ['URL', 'https://user@github.com/ahuelsmann/MOBAflow'],
     ['URL', 'https://user:secret@github.com/ahuelsmann/MOBAflow'],
     ['URL', 'https://github.com.evil.example/ahuelsmann'],
