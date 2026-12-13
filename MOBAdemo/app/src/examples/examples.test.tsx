@@ -304,3 +304,161 @@ describe('example data loader (FR-052 failed-load state)', () => {
     expect(screen.getByRole('button', { name: 'Warnings 1' })).toBeVisible();
   });
 });
+
+describe('page example files show no host detail (FR-030)', () => {
+  const files = import.meta.glob<unknown>('./*.json', { eager: true, import: 'default' });
+  // Fail closed: instead of listing known-bad shapes, every token must be a plain word or one of the few
+  // forms the corpus needs. Anything with a colon, a leading slash, a scheme or a dotted quad is rejected.
+  const TIME = /^\d{1,2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/;
+  const SCALE = /^1:\d{1,3}$/;
+  /** Hosts an https URL in an example may name; everything else with a scheme is rejected. */
+  const URL_HOSTS = new Set(['github.com', 'ahuelsmann.github.io']);
+
+  /** An allowed URL is https on a listed host with no port (not even an explicit default port, which URL normalizes away) and no user info; anything else (or unparsable) is not. */
+  function isAllowedUrl(token: string): boolean {
+    try {
+      const url = new URL(token);
+      // The token must literally start with the canonical https://host form: this rules out
+      // explicit ports (URL normalizes :443 away), user info and malformed authorities like https:///.
+      const canonical = `https://${url.hostname}`;
+      if (token !== canonical && !token.startsWith(`${canonical}/`)) return false;
+      return url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && URL_HOSTS.has(url.hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The reasons a text is not allowed in an example file; empty when it is fine. */
+  function violations(text: string): string[] {
+    const reasons: string[] = [];
+    if (/\b\d{1,3}(\.\d{1,3}){3}\b/.test(text)) reasons.push('IPv4 address');
+    if (/\bports?\s*:?\s*\d{3,5}\b/i.test(text)) reasons.push('port in text');
+    // Quotes, apostrophes, backticks and "=" separate tokens too, so they cannot hide a path (PhotoDir="/x").
+    for (const raw of text.split(/[\s=`"']+/)) {
+      const token = raw.replace(/^[([{"'=<]+/, '').replace(/[)\]}"'>,;.!?]+$/, '');
+      if (token === '') continue;
+      if (token.includes('::')) reasons.push('double colon');
+      const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(token);
+      if (scheme && !isAllowedUrl(token)) reasons.push('URL');
+      // A lone "/" is a separator ("A / B"), not a path; "/x" and "\x" start a path.
+      if (!scheme && /(^|[=:,;])[/\\]./.test(token)) reasons.push('absolute path');
+      if (/^[A-Za-z]:[\\/]/.test(token)) reasons.push('drive path');
+      if (/\w\\+\w/.test(token)) reasons.push('backslash path');
+      if (/:\d/.test(token) && !TIME.test(token) && !SCALE.test(token) && !scheme) reasons.push('colon followed by digit');
+      if (/(^|[^\w])localhost\b|\.(internal|local|lan)\b/i.test(token)) reasons.push('internal host');
+    }
+    return [...new Set(reasons)];
+  }
+
+  function allStrings(value: unknown): string[] {
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(allStrings);
+    if (value !== null && typeof value === 'object') return Object.values(value).flatMap(allStrings);
+    return [];
+  }
+
+  it.each([
+    ['drive path', 'C:/Tools/piper/piper.exe'],
+    ['drive path', 'C:\\\\Tools\\\\piper.exe'],
+    ['backslash path', 'My Documents\\\\Photos'],
+    ['POSIX absolute path', '/home/user/photos'],
+    ['POSIX absolute path', 'Photos live in /Users/someone/Pictures'],
+    ['POSIX absolute path', '/opt/mobaflow/data'],
+    ['POSIX absolute path', 'see (/var/log/app)'],
+    ['URL with host or port', 'http://192.168.0.5:5100/api'],
+    ['URL with host or port', 'https://printer.internal:8443'],
+    ['URL with host or port', 'http://localhost:5001'],
+    ['URL with host or port', 'ws://station.lan/feed'],
+    ['port in text', 'listening on port 5100'],
+    ['POSIX system path', '/etc/mobaflow/settings.json'],
+    ['POSIX system path', 'Temp files go to /tmp/demo'],
+    ['POSIX system path', 'served from /srv/www'],
+    ['POSIX system path', '/root/.config'],
+    ['POSIX system path', 'log (/var/log/app)'],
+    ['POSIX system path', 'device /dev/ttyUSB0'],
+    ['POSIX system path', 'mounted at /mnt/data'],
+    ['POSIX system path', 'binary in /usr/local/bin'],
+    ['POSIX system path', 'cache=/run/user/1000'],
+    ['POSIX system path', '/tmp'],
+    ['host with port', 'demo-host:5100'],
+    ['host with port', 'raspberrypi.local:8080'],
+    ['host with port', 'connect to station-pc:4210 now'],
+    ['host with port', 'z21.example.org:21105'],
+    ['IPv6 address', '::1'],
+    ['IPv6 address', '[::1]:5100'],
+    ['IPv6 address', 'fe80::1'],
+    ['IPv6 address', 'fe80::a00:27ff:fe4e:66a1'],
+    ['IPv6 address', '2001:db8::1'],
+    ['IPv6 address', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
+    ['IPv6 address', '[2001:db8::1]'],
+    ['data path', '/data'],
+    ['data path', '/data/photos'],
+    ['host with port', '3dprinter:5100'],
+    ['host with port', 'station:9'],
+    ['double colon', '::'],
+    ['double colon', 'a::b'],
+    ['slash path', '\\\\server\\\\share'],
+    ['slash path', '(/etc/passwd)'],
+    ['colon digit', 'key:5100'],
+    ['colon digit', '[host:5100]'],
+    ['URL', 'ftp://files.example.org/x'],
+    ['URL', 'https://evil.example.org/path'],
+    ['URL', 'http://github.com/ahuelsmann'],
+    ['URL', 'https://github.com:5100/ahuelsmann/MOBAflow'],
+    ['URL', 'https://github.com:443/ahuelsmann/MOBAflow'],
+    ['URL', 'https:///github.com:443/ahuelsmann/MOBAflow'],
+    ['URL', 'https://user@github.com/ahuelsmann/MOBAflow'],
+    ['URL', 'https://user:secret@github.com/ahuelsmann/MOBAflow'],
+    ['URL', 'https://github.com.evil.example/ahuelsmann'],
+    ['absolute path', 'PhotoDir="/data/photos"'],
+    ['absolute path', "path='/etc'"],
+    ['absolute path', 'see `/var/log/app`'],
+    ['absolute path', 'dir="C:\\Tools"'],
+  ])('rejects %s: "%s"', (_name, sample) => {
+    expect(violations(sample), sample).not.toEqual([]);
+  });
+
+  it.each([
+    'docs/wiki/INDEX.md in the repository',
+    'github.com/ahuelsmann/MOBAflow',
+    'Switch on/off and/or reset',
+    'assets/photos/br211.webp',
+    '10:14:06 Counter InPort 3 incremented',
+    '10:14:22',
+    '10:14:01.120',
+    '12:30',
+    '1:87',
+    'Scale 1:87 (H0)',
+    '4210',
+    '5100',
+    'Protocol v1.0 uses its default port.',
+    'Note: 5000 items',
+    '[10:14:22]',
+    '(10:14:22)',
+    '[10:14:22.120]',
+    'Start at 09:12, arrive 10:05.',
+    'Scale 1:87.',
+    'Drive an/aus and and/or on/off',
+    'A / B',
+    'https://github.com/ahuelsmann/MOBAflow',
+    'Repository `github.com/ahuelsmann/MOBAflow` and "docs/wiki/INDEX.md"',
+    'ahuelsmann.github.io/MOBAflow',
+    'plans/ROADMAP.md',
+    'Version 1.0.0 and v1.0',
+    'Example: Default: Z21: x',
+  ])('keeps legitimate text "%s" allowed', (sample) => {
+    expect(violations(sample), sample).toEqual([]);
+  });
+
+  it('covers every example file', () => {
+    expect(Object.keys(files).length).toBeGreaterThanOrEqual(14);
+  });
+
+  it('contains no host detail in any page example file', () => {
+    for (const [file, content] of Object.entries(files)) {
+      for (const text of allStrings(content)) {
+        expect(violations(text), `${file}: ${text}`).toEqual([]);
+      }
+    }
+  });
+});

@@ -24,6 +24,21 @@ describe('MonitorPage (FR-080)', () => {
 });
 
 describe('RecorderPage (FR-080)', () => {
+  it('keeps keyboard focus on a session button after Start, Pause, Resume and Stop', () => {
+    render(<RecorderPage />);
+    const press = (pressed: string, focused: string) => {
+      const button = screen.getByRole('button', { name: pressed });
+      button.focus();
+      fireEvent.click(button);
+      expect(document.activeElement, `after ${pressed}`).toBe(screen.getByRole('button', { name: focused }));
+    };
+    press('Start', 'Pause');
+    press('Pause', 'Resume');
+    press('Resume', 'Pause');
+    press('Pause', 'Resume');
+    press('Stop', 'Start');
+  });
+
   it('runs the session state machine in memory', () => {
     render(<RecorderPage />);
     expect(screen.getByText('State: Idle')).toBeVisible();
