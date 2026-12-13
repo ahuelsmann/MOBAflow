@@ -308,8 +308,10 @@ describe('example data loader (FR-052 failed-load state)', () => {
 describe('page example files show no host detail (FR-030)', () => {
   const files = import.meta.glob<unknown>('./*.json', { eager: true, import: 'default' });
   const hostDetail: Record<string, RegExp> = {
-    'drive path': /[A-Za-z]:\\/,
+    'drive path': /[A-Za-z]:[\\/]/,
     'backslash path': /\w\\\w/,
+    'POSIX absolute path': /(^|[\s("'=:])\/[\w.-]+\/[\w.-]/,
+    'URL with host or port': /\b[a-z][a-z0-9+.-]*:\/\/|\blocalhost\b|\.(internal|local|lan)\b|\bhttps?:/i,
     'port in text': /\bports?\s*:?\s*\d{3,5}\b/i,
     'IPv4 address': /\b\d{1,3}(\.\d{1,3}){3}\b/,
   };
@@ -320,6 +322,33 @@ describe('page example files show no host detail (FR-030)', () => {
     if (value !== null && typeof value === 'object') return Object.values(value).flatMap(allStrings);
     return [];
   }
+
+  it.each([
+    ['drive path', 'C:/Tools/piper/piper.exe'],
+    ['drive path', 'C:\\Tools\\piper.exe'],
+    ['backslash path', 'My Documents\\Photos'],
+    ['POSIX absolute path', '/home/user/photos'],
+    ['POSIX absolute path', 'Photos live in /Users/someone/Pictures'],
+    ['POSIX absolute path', '/opt/mobaflow/data'],
+    ['POSIX absolute path', 'see (/var/log/app)'],
+    ['URL with host or port', 'http://192.168.0.5:5100/api'],
+    ['URL with host or port', 'https://printer.internal:8443'],
+    ['URL with host or port', 'http://localhost:5001'],
+    ['URL with host or port', 'ws://station.lan/feed'],
+    ['port in text', 'listening on port 5100'],
+  ])('the %s pattern rejects "%s"', (name, sample) => {
+    expect(sample).toMatch(hostDetail[name]);
+  });
+
+  it.each([
+    'docs/wiki/INDEX.md in the repository',
+    'github.com/ahuelsmann/MOBAflow',
+    'Switch on/off and/or reset',
+    'assets/photos/br211.webp',
+    '10:14:06 Counter InPort 3 incremented',
+  ])('keeps legitimate text "%s" allowed', (sample) => {
+    for (const pattern of Object.values(hostDetail)) expect(sample).not.toMatch(pattern);
+  });
 
   it('covers every example file', () => {
     expect(Object.keys(files).length).toBeGreaterThanOrEqual(14);
