@@ -34,6 +34,9 @@ concurrency:
   group: quality-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && github.ref || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
 
+# The eight mutation lanes (about 95 minutes) skip pushes to task branches; they run on main pushes, pull requests and
+# manual dispatch. No job needs them, so their skipped status blocks nothing. A build or test failure still fails the
+# branch run; a mutation regression is caught on main.
 jobs:
   # Documentation-only pushes to main and pull requests skip the build, test and firmware jobs. Changes that touch
   # neither the ESP32 firmware nor a given mutation lane's transitive inputs skip those parts, and only pushes/pull
@@ -345,7 +348,7 @@ jobs:
   mutation-common:
     name: Common mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_common != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_common != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     # Existing Common fixtures also cover Windows-specific stored photo paths.
     runs-on: windows-latest
     timeout-minutes: 20
@@ -381,7 +384,7 @@ jobs:
   mutation-speech-base:
     name: Speech.Base mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_speech_base != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_speech_base != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -416,7 +419,7 @@ jobs:
   mutation-contracts:
     name: Contracts mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_contracts != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_contracts != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -451,7 +454,7 @@ jobs:
   mutation-backend:
     name: Backend mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_backend != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_backend != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     # A local run with four Stryker processes takes about 35 minutes; hosted runners hit the old 60 minute limit
     # on 2026-12-13 (main) and 2026-12-14 (branch run), so the limit now leaves headroom.
     runs-on: ubuntu-latest
@@ -488,7 +491,7 @@ jobs:
   mutation-api:
     name: MOBApi mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_api != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_api != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     # A local run with four Stryker processes takes about two minutes.
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -524,7 +527,7 @@ jobs:
   mutation-shared-ui:
     name: SharedUI mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_shared_ui != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_shared_ui != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     # Largest mutation lane (~11,100+ executed mutants); allow headroom above the ~80-95 minute CI runtime.
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -560,7 +563,7 @@ jobs:
   mutation-track-plan-renderer:
     name: TrackPlan.Renderer mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation_track_plan_renderer != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation_track_plan_renderer != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -1060,7 +1063,7 @@ jobs:
   mutation-domain:
     name: Domain mutation testing
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mutation != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.mutation != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
