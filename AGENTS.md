@@ -5,6 +5,8 @@ on Windows and Linux.
 
 ## Working agreement
 
+- Read [maintainer preferences](docs/developer/MAINTAINER-PREFERENCES.md) at session start. Agent sessions do not
+  share chat or private memory, so when the maintainer states a lasting preference, add it there in the same slice.
 - Complete the requested work through implementation, relevant validation, and a concise handoff.
   Make routine, reversible decisions from repository evidence without asking for confirmation.
 - Ask only when missing information materially affects correctness or scope and cannot be inferred, or an action
