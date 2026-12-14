@@ -9,6 +9,8 @@ using Protocol;
 
 using ProjectRuntimes;
 
+using Simulation;
+
 using System.Net;
 
 /// <summary>
@@ -18,8 +20,14 @@ using System.Net;
 /// </summary>
 /// <param name="project">Returns the project whose Z21 the runtime uses; null when none is selected.</param>
 /// <param name="unavailableReason">Why the runtime must not connect, for example a Z21 another project uses.</param>
+/// <param name="solution">The solution whose project order decides which project owns a shared Z21.</param>
+/// <param name="transportPolicy">
+/// The startup Z21 transport policy; null in a host without simulator support, where every address of the
+/// simulation range is unavailable.
+/// </param>
 public sealed class ProjectZ21EndpointSource(
-    Func<Project?> project, string? unavailableReason = null, Func<Solution?>? solution = null) : IZ21EndpointSource
+    Func<Project?> project, string? unavailableReason = null, Func<Solution?>? solution = null,
+    Z21TransportPolicy? transportPolicy = null) : IZ21EndpointSource
 {
     private readonly Func<Project?> _project = project ?? throw new ArgumentNullException(nameof(project));
     private readonly string? _unavailableReason = unavailableReason;
@@ -29,8 +37,9 @@ public sealed class ProjectZ21EndpointSource(
     /// </summary>
     /// <param name="project">The project whose Z21 the runtime uses.</param>
     /// <param name="unavailableReason">Why the runtime must not connect, for example a Z21 another project uses.</param>
-    public ProjectZ21EndpointSource(Project project, string? unavailableReason = null)
-        : this(Fixed(project), unavailableReason)
+    /// <param name="transportPolicy">The startup Z21 transport policy; null in a host without simulator support.</param>
+    public ProjectZ21EndpointSource(Project project, string? unavailableReason = null, Z21TransportPolicy? transportPolicy = null)
+        : this(Fixed(project), unavailableReason, transportPolicy: transportPolicy)
     {
     }
 
@@ -69,6 +78,14 @@ public sealed class ProjectZ21EndpointSource(
         if (!IPAddress.TryParse(address, out var ipAddress))
         {
             return Task.FromResult(Z21EndpointResolution.Unavailable($"Invalid Z21 IP address '{address}'"));
+        }
+
+        var transportReason = transportPolicy is null
+            ? SimulatedZ21Address.IsReserved(ipAddress) ? Z21TransportPolicy.SimulatorNotSupportedReason : null
+            : transportPolicy.GetUnavailableReason(ipAddress);
+        if (transportReason is not null)
+        {
+            return Task.FromResult(Z21EndpointResolution.Unavailable(transportReason));
         }
 
         var port = selectedProject.Z21.Port > 0 ? selectedProject.Z21.Port : Z21Protocol.DefaultPort;
