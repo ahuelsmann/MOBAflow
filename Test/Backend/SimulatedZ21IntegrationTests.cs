@@ -1,0 +1,138 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+namespace Moba.Test.Backend;
+
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Moba.Backend.Protocol;
+using Moba.Backend.Simulation;
+using Moba.Common.Events;
+using Moba.Test.Helpers;
+
+/// <summary>
+/// The production <see cref="Moba.Backend.Z21"/> client connects to the simulated Z21 and works as with hardware;
+/// the wire capture shows exactly what the client sent (#476).
+/// </summary>
+[TestFixture]
+internal static class SimulatedZ21IntegrationTests
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    [Test]
+    public static async Task Connect_ConfirmsTheConnection_ReadsTheVersion_AndSendsTheLiteralHandshake()
+    {
+        using var transport = CreateTransport();
+        var z21 = TestRuntimes.CreateZ21(transport, new EventBus(NullLogger<EventBus>.Instance));
+        var hardwareKnown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        z21.OnVersionInfoChanged += info =>
+        {
+            if (info.HardwareTypeCode != 0 && info.SerialNumber != 0)
+            {
+                hardwareKnown.TrySetResult();
+            }
+        };
+
+        try
+        {
+            await z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+            await hardwareKnown.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            var sent = transport.GetWireFrames().Take(5).Select(frame => frame.Data.ToArray());
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(z21.IsConnected, Is.True);
+                Assert.That(z21.VersionInfo!.SerialNumber, Is.EqualTo(SimulatedZ21Device.SerialNumber));
+                Assert.That(z21.VersionInfo.HardwareTypeCode, Is.EqualTo(Z21Protocol.HardwareType.Z21New));
+                Assert.That(sent, Is.EqualTo(new[]
+                {
+                    new byte[] { 0x04, 0x00, 0x85, 0x00 },
+                    new byte[] { 0x08, 0x00, 0x50, 0x00, 0x03, 0x01, 0x00, 0x00 },
+                    new byte[] { 0x07, 0x00, 0x40, 0x00, 0x21, 0x24, 0x05 },
+                    new byte[] { 0x04, 0x00, 0x10, 0x00 },
+                    new byte[] { 0x04, 0x00, 0x1A, 0x00 }
+                }));
+            }
+        }
+        finally
+        {
+            await z21.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    [Test]
+    public static async Task TrackPowerOffAndStop_ReachTheClientAsSystemStateBroadcasts()
+    {
+        using var transport = CreateTransport();
+        var z21 = TestRuntimes.CreateZ21(transport, new EventBus(NullLogger<EventBus>.Instance));
+        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var trackOff = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        z21.OnConnectedChanged += isConnected =>
+        {
+            if (isConnected)
+            {
+                connected.TrySetResult();
+            }
+        };
+        z21.OnSystemStateChanged += state =>
+        {
+            if (state.CentralState == Z21Protocol.CentralState.TrackVoltageOff)
+            {
+                trackOff.TrySetResult();
+            }
+
+            if (state.CentralState == Z21Protocol.CentralState.EmergencyStop)
+            {
+                stopped.TrySetResult();
+            }
+        };
+
+        try
+        {
+            await z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+            await connected.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            await z21.SetTrackPowerOffAsync().ConfigureAwait(false);
+            await trackOff.Task.WaitAsync(Timeout).ConfigureAwait(false);
+            await z21.SetTrackPowerOnAsync().ConfigureAwait(false);
+            await z21.SetEmergencyStopAsync().ConfigureAwait(false);
+            await stopped.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            Assert.That(transport.GetState(), Is.EqualTo(new SimulatedZ21State(
+                TrackPowerOn: true, EmergencyStop: true, BroadcastFlags: Z21Protocol.BroadcastFlags.Basic)));
+        }
+        finally
+        {
+            await z21.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    [Test]
+    public static async Task ACancellationDuringTheHandshake_FailsTyped_AndDisconnectEndsTheSession()
+    {
+        using var transport = CreateTransport();
+        var z21 = TestRuntimes.CreateZ21(transport, new EventBus(NullLogger<EventBus>.Instance));
+        using var cancellation = new CancellationTokenSource();
+        transport.Received += (_, _) => cancellation.Cancel();
+
+        try
+        {
+            await Assert.CatchAsync<OperationCanceledException>(
+                () => z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress, cancellationToken: cancellation.Token)).ConfigureAwait(false);
+
+            await z21.DisconnectAsync().ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(transport.IsConnected, Is.False);
+                Assert.That(z21.IsConnected, Is.False);
+            }
+        }
+        finally
+        {
+            await z21.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static SimulatedZ21Transport CreateTransport() =>
+        new(NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System);
+}
