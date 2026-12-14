@@ -132,8 +132,14 @@ public class UdpWrapper : IUdpClientWrapper
             throw new ObjectDisposedException(nameof(UdpWrapper), "Cannot connect after disposal");
         }
 
-        // The simulation range never reaches a real socket, in any host and on any port.
-        SimulatedZ21Address.ThrowIfReserved(address);
+        // Validate and connect with a private copy: a caller mutating its IPAddress instance later (for example
+        // while a reconnect waits for StopAsync) cannot redirect the socket. The simulation range never reaches
+        // a real socket, in any host and on any port.
+        ArgumentNullException.ThrowIfNull(address);
+        var remoteAddress = address.AddressFamily == AddressFamily.InterNetworkV6
+            ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
+            : new IPAddress(address.GetAddressBytes());
+        SimulatedZ21Address.ThrowIfReserved(remoteAddress);
 
         // If already connected, stop the existing connection first
         if (_client != null)
@@ -142,10 +148,10 @@ public class UdpWrapper : IUdpClientWrapper
             await StopAsync().ConfigureAwait(false);
         }
 
-        _logger.LogInformation("Connecting to {Address}:{Port}", address, port);
+        _logger.LogInformation("Connecting to {Address}:{Port}", remoteAddress, port);
 
         _client = _createClient();
-        _client.Connect(address, port);
+        _client.Connect(remoteAddress, port);
         _client.DontFragment = false;
         _client.EnableBroadcast = false;
 

@@ -15,9 +15,16 @@ using System.Threading.Channels;
 /// Delivery contract: capturing a datagram, applying it to the device and queueing its replies run in one
 /// serialized section, so the reply order always equals the capture order. <see cref="SendAsync"/> never waits on
 /// the receiver; a full reply queue drops and counts the reply. One pump per session raises <see cref="Received"/>
-/// in order, outside that section. Stopping or reconnecting closes the session, waits until an in-flight delivery
-/// has finished (unless called from inside that delivery) and discards replies still queued; a new session's pump
-/// starts only after the previous pump has ended.
+/// in order, outside that section.
+/// </para>
+/// <para>
+/// Lifecycle contract: connects and stops run one at a time. Stopping or reconnecting closes the session, discards
+/// replies still queued and waits until an in-flight delivery has finished; a cancelled reconnect stops waiting and
+/// leaves the transport disconnected. A new session is installed only after every earlier pump has ended, so no
+/// callback of an old session runs while a new session is active and a send from such a callback fails.
+/// <see cref="Dispose"/> also waits for an in-flight delivery, and nothing is delivered after it returned. From
+/// inside a delivery, <see cref="StopAsync"/> and <see cref="Dispose"/> only close the session and never wait, and
+/// <see cref="ConnectAsync"/> fails, because waiting there would wait on the running callback itself.
 /// </para>
 /// </summary>
 public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Inspector
@@ -32,17 +39,19 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         LogLevel.Warning, new EventId(2, nameof(LogReplyDropped)),
         "Simulated Z21 reply queue is full; dropped replies so far: {DroppedCount}");
 
-    private static readonly AsyncLocal<Session?> DeliveringSession = new();
+    private static readonly AsyncLocal<Delivery?> CurrentDelivery = new();
 
     private readonly ILogger<SimulatedZ21Transport> _logger;
     private readonly SimulatedZ21Device _device;
     private readonly TimeProvider _timeProvider;
     private readonly int _replyCapacity;
     private readonly Lock _gate = new();
+    private readonly Lock _deliveryFence = new();
     private readonly List<SimulatedZ21WireFrame> _wireFrames = [];
     private readonly List<SimulatedZ21LogEntry> _log = [];
     private Session? _session;
     private Task _lastPump = Task.CompletedTask;
+    private Task _lifecycleTail = Task.CompletedTask;
     private long _sequence;
     private long _droppedReplies;
     private bool _disposed;
@@ -101,23 +110,37 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
             throw new ArgumentException($"The simulated Z21 transport only connects to {SimulatedZ21Address.SimulatorAddress}.", nameof(address));
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        await StopAsync().ConfigureAwait(false);
-        if (ConnectFault is { } fault)
+        if (IsInsideDelivery())
         {
-            throw fault;
+            throw new InvalidOperationException("The simulated Z21 cannot connect from inside its own Received callback.");
         }
 
-        lock (_gate)
+        cancellationToken.ThrowIfCancellationRequested();
+        var turn = await EnterLifecycleAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _session?.Close();
-            var session = new Session(new IPEndPoint(SimulatedZ21Address.SimulatorAddress, port), _replyCapacity);
-            var previousPump = _lastPump;
-            _device.StartSession();
-            session.Pump = Task.Run(() => PumpAsync(session, previousPump), CancellationToken.None);
-            _lastPump = session.Pump;
-            _session = session;
+            var previousPump = CloseCurrentSession();
+
+            // Every earlier pump ends before a new session exists; a cancelled wait installs nothing.
+            await previousPump.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (ConnectFault is { } fault)
+            {
+                throw fault;
+            }
+
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                var session = new Session(this, new IPEndPoint(SimulatedZ21Address.SimulatorAddress, port), _replyCapacity);
+                _device.StartSession();
+                session.Pump = Task.Run(() => PumpAsync(session), CancellationToken.None);
+                _lastPump = session.Pump;
+                _session = session;
+            }
+        }
+        finally
+        {
+            turn.TrySetResult();
         }
     }
 
@@ -128,7 +151,9 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (_disposed || _session is not { } session)
+            // A callback of an ended session never reaches a newer session.
+            if (_disposed || _session is not { } session || CurrentDelivery.Value is { IsActive: true } delivery
+                && ReferenceEquals(delivery.Session.Owner, this) && !ReferenceEquals(delivery.Session, session))
             {
                 throw new UdpNotConnectedException();
             }
@@ -153,21 +178,22 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// <inheritdoc />
     public async Task StopAsync()
     {
-        Session? session;
-        lock (_gate)
+        // Inside a delivery the running callback is the pump; closing is enough and the next connect waits for it.
+        if (IsInsideDelivery())
         {
-            session = _session;
-            _session = null;
-            session?.Close();
-        }
-
-        // From inside a delivery the pump cannot be awaited; it ends after this delivery and the next pump waits for it.
-        if (session is null || ReferenceEquals(DeliveringSession.Value, session))
-        {
+            _ = CloseCurrentSession();
             return;
         }
 
-        await session.Pump.ConfigureAwait(false);
+        var turn = await EnterLifecycleAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            await CloseCurrentSession().ConfigureAwait(false);
+        }
+        finally
+        {
+            turn.TrySetResult();
+        }
     }
 
     /// <inheritdoc />
@@ -211,12 +237,60 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
             _session?.Close();
             _session = null;
         }
+
+        // Fence: an in-flight delivery finishes before Dispose returns, and later ones see the closed state.
+        // The fence is re-entrant, so a Dispose from inside a delivery does not wait on itself.
+        lock (_deliveryFence)
+        {
+        }
     }
 
-    private async Task PumpAsync(Session session, Task previousPump)
+    /// <summary>
+    /// Waits for the lifecycle turn: connects and stops run one at a time, in call order. The returned turn must be
+    /// completed when the operation ends. A cancelled wait still hands the turn on only after the previous one ended.
+    /// </summary>
+    private async Task<TaskCompletionSource> EnterLifecycleAsync(CancellationToken cancellationToken)
     {
-        // A pump never faults, so awaiting the previous one only orders the sessions.
-        await previousPump.ConfigureAwait(false);
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task previous;
+        lock (_gate)
+        {
+            previous = _lifecycleTail;
+            _lifecycleTail = turn.Task;
+        }
+
+        try
+        {
+            await previous.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = previous.ContinueWith(
+                _ => turn.TrySetResult(),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
+
+        return turn;
+    }
+
+    private Task CloseCurrentSession()
+    {
+        lock (_gate)
+        {
+            _session?.Close();
+            _session = null;
+            return _lastPump;
+        }
+    }
+
+    private bool IsInsideDelivery() =>
+        CurrentDelivery.Value is { IsActive: true } delivery && ReferenceEquals(delivery.Session.Owner, this);
+
+    private async Task PumpAsync(Session session)
+    {
         await foreach (var reply in session.Replies.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
             if (session.IsClosed)
@@ -230,25 +304,49 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
     private void Deliver(Session session, ReadOnlyMemory<byte> reply)
     {
-        DeliveringSession.Value = session;
-        try
+        lock (_deliveryFence)
         {
-            Received?.Invoke(this, new UdpReceivedEventArgs(reply.ToArray(), session.Endpoint));
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Like a socket receiver, the pump survives a failing subscriber so later replies still arrive.
-            LogReceiverFailed(_logger, ex);
-        }
-        finally
-        {
-            DeliveringSession.Value = null;
+            if (session.IsClosed || Volatile.Read(ref _disposed))
+            {
+                return;
+            }
+
+            var delivery = new Delivery(session);
+            CurrentDelivery.Value = delivery;
+            try
+            {
+                Received?.Invoke(this, new UdpReceivedEventArgs(reply.ToArray(), session.Endpoint));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Like a socket receiver, the pump survives a failing subscriber so later replies still arrive.
+                LogReceiverFailed(_logger, ex);
+            }
+            finally
+            {
+                // Work the callback started keeps the marker through its execution context; it is only active now.
+                delivery.End();
+                CurrentDelivery.Value = null;
+            }
         }
     }
 
-    private sealed class Session(IPEndPoint endpoint, int replyCapacity)
+    private sealed class Delivery(Session session)
+    {
+        private int _ended;
+
+        public Session Session { get; } = session;
+
+        public bool IsActive => Volatile.Read(ref _ended) == 0;
+
+        public void End() => Interlocked.Exchange(ref _ended, 1);
+    }
+
+    private sealed class Session(SimulatedZ21Transport owner, IPEndPoint endpoint, int replyCapacity)
     {
         private int _closed;
+
+        public SimulatedZ21Transport Owner { get; } = owner;
 
         public IPEndPoint Endpoint { get; } = endpoint;
 

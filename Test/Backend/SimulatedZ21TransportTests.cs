@@ -191,7 +191,7 @@ internal static class SimulatedZ21TransportTests
         await transport.SendAsync(Handshake).ConfigureAwait(false);
 
         var reconnect = Task.Run(() => transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress));
-        await Task.Delay(100).ConfigureAwait(false);
+        Assert.That(SpinWait.SpinUntil(() => !transport.IsConnected, Timeout), Is.True, "Reconnect closes the old session first.");
         var completedWhileDelivering = reconnect.IsCompleted;
         release.Set();
         await reconnect.WaitAsync(Timeout).ConfigureAwait(false);
@@ -218,12 +218,15 @@ internal static class SimulatedZ21TransportTests
     public static async Task StopFromInsideADelivery_DoesNotDeadlock_AndDeliversNothingMore()
     {
         using var transport = CreateTransport();
+        using var secondQueued = new ManualResetEventSlim();
         var deliveries = 0;
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         transport.Received += (_, _) =>
         {
             if (Interlocked.Increment(ref deliveries) == 1)
             {
+                // Hold the first delivery until the second reply is queued, so the stop always discards it.
+                secondQueued.Wait(Timeout);
                 transport.StopAsync().GetAwaiter().GetResult();
                 stopped.TrySetResult();
             }
@@ -231,15 +234,157 @@ internal static class SimulatedZ21TransportTests
         await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
         await transport.SendAsync(Handshake).ConfigureAwait(false);
         await transport.SendAsync(Handshake).ConfigureAwait(false);
+        secondQueued.Set();
 
         await stopped.Task.WaitAsync(Timeout).ConfigureAwait(false);
-        await Task.Delay(100).ConfigureAwait(false);
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(deliveries, Is.EqualTo(1));
-            Assert.That(transport.IsConnected, Is.False);
+            Assert.That(transport.GetWireFrames(), Has.Count.EqualTo(2));
         }
+    }
+
+    [Test]
+    public static async Task ConcurrentReconnects_WaitForTheOldCallback_AndItsLateSendNeverReachesTheNewSession()
+    {
+        using var transport = CreateTransport();
+        using var handlerEntered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var lateSend = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.Received += (_, e) =>
+        {
+            if (e.Buffer[2] != 0x84 || handlerEntered.IsSet)
+            {
+                return;
+            }
+
+            handlerEntered.Set();
+            release.Wait(Timeout);
+            try
+            {
+                transport.SendAsync(GetSerialNumber).GetAwaiter().GetResult();
+                lateSend.TrySetResult(null);
+            }
+            catch (UdpNotConnectedException ex)
+            {
+                lateSend.TrySetResult(ex);
+            }
+        };
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        Assert.That(handlerEntered.Wait(Timeout), Is.True);
+
+        var first = Task.Run(() => transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress));
+        Assert.That(SpinWait.SpinUntil(() => !transport.IsConnected, Timeout), Is.True);
+        var second = Task.Run(() => transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress));
+        await Task.Delay(50).ConfigureAwait(false);
+        var connectedWhileOldCallbackRuns = transport.IsConnected;
+        release.Set();
+        var lateSendFailure = await lateSend.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        await Task.WhenAll(first, second).WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(connectedWhileOldCallbackRuns, Is.False, "No new session while the old callback still runs.");
+            Assert.That(lateSendFailure, Is.InstanceOf<UdpNotConnectedException>());
+            Assert.That(transport.GetWireFrames(), Has.Count.EqualTo(1), "The stale send is never captured.");
+            Assert.That(transport.IsConnected, Is.True);
+        }
+    }
+
+    [Test]
+    public static async Task ConnectFromInsideADelivery_FailsInsteadOfDeadlocking()
+    {
+        using var transport = CreateTransport();
+        var outcome = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.Received += (_, _) =>
+        {
+            try
+            {
+                transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).GetAwaiter().GetResult();
+                transport.StopAsync().GetAwaiter().GetResult();
+                outcome.TrySetResult(null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                outcome.TrySetResult(ex);
+            }
+        };
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        var failure = await outcome.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+        Assert.That(failure, Is.InstanceOf<InvalidOperationException>());
+    }
+
+    [Test]
+    public static async Task Dispose_WaitsForTheInFlightCallback_AndNothingIsDeliveredAfterwards()
+    {
+        // The explicit Dispose below is under test; the using only repeats it, which is a no-op.
+        using var transport = CreateTransport();
+        using var handlerEntered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var deliveries = 0;
+        transport.Received += (_, _) =>
+        {
+            Interlocked.Increment(ref deliveries);
+            handlerEntered.Set();
+            release.Wait(Timeout);
+        };
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        Assert.That(handlerEntered.Wait(Timeout), Is.True);
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+
+        var dispose = Task.Run(transport.Dispose);
+        await Task.Delay(50).ConfigureAwait(false);
+        var disposedWhileDelivering = dispose.IsCompleted;
+        release.Set();
+        await dispose.WaitAsync(Timeout).ConfigureAwait(false);
+        var deliveriesWhenDisposed = Volatile.Read(ref deliveries);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(disposedWhileDelivering, Is.False, "Dispose returns only after the in-flight callback.");
+            Assert.That(deliveriesWhenDisposed, Is.EqualTo(1));
+            Assert.That(Volatile.Read(ref deliveries), Is.EqualTo(1), "Nothing is delivered after Dispose returned.");
+        }
+    }
+
+    [Test]
+    public static async Task ACancelledReconnect_WhileWaitingForTheOldCallback_InstallsNoSession()
+    {
+        using var transport = CreateTransport();
+        using var handlerEntered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        transport.Received += (_, _) =>
+        {
+            handlerEntered.Set();
+            release.Wait(Timeout);
+        };
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        Assert.That(handlerEntered.Wait(Timeout), Is.True);
+        using var cancellation = new CancellationTokenSource();
+
+        var reconnect = Task.Run(() => transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress, cancellationToken: cancellation.Token));
+        Assert.That(SpinWait.SpinUntil(() => !transport.IsConnected, Timeout), Is.True);
+        await cancellation.CancelAsync().ConfigureAwait(false);
+        await Assert.CatchAsync<OperationCanceledException>(() => reconnect.WaitAsync(Timeout)).ConfigureAwait(false);
+        release.Set();
+        await Task.Delay(50).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(transport.IsConnected, Is.False);
+            Assert.That(transport.GetWireFrames(), Has.Count.EqualTo(1));
+        }
+
+        await Assert.ThrowsAsync<UdpNotConnectedException>(() => transport.SendAsync(Handshake)).ConfigureAwait(false);
     }
 
     [Test]

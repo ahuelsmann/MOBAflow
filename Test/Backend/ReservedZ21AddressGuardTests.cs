@@ -154,6 +154,33 @@ internal static class ReservedZ21AddressGuardTests
         }
     }
 
+    [Test]
+    public static async Task UdpWrapper_ConnectsWithASnapshot_SoAMutatedCallerAddressCannotReachTheReservedRange()
+    {
+        // 198.51.100.7 (RFC 5737 TEST-NET-2) passes the guard; a UDP connect sends nothing.
+        var callerAddress = IPAddress.Parse("198.51.100.7");
+        UdpClient? created = null;
+        using var wrapper = new UdpWrapper(NullLogger<UdpWrapper>.Instance, () =>
+        {
+            // The caller rewrites its instance after the guard ran, before the socket connects. The obsolete but
+            // still working IPv4 setter IPAddress.Address is the mutation path, reached by reflection.
+            typeof(IPAddress).GetProperty("Address")!.SetValue(
+                callerAddress, (long)BitConverter.ToUInt32(SimulatedZ21Address.SimulatorAddress.GetAddressBytes()));
+            created = new UdpClient();
+            return created;
+        });
+
+        await wrapper.ConnectAsync(callerAddress).ConfigureAwait(false);
+        var remote = (IPEndPoint?)created?.Client.RemoteEndPoint;
+        await wrapper.StopAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(callerAddress, Is.EqualTo(SimulatedZ21Address.SimulatorAddress), "The caller really mutated its instance.");
+            Assert.That(remote?.Address, Is.EqualTo(IPAddress.Parse("198.51.100.7")), "The socket uses the validated snapshot.");
+        }
+    }
+
     private sealed class SocketCounter
     {
         private int _count;
