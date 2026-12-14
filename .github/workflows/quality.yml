@@ -2,7 +2,18 @@ name: Quality
 
 on:
   push:
-    branches: [main]
+    # Task branches run Quality before the Master fast-forwards them onto main (see master-coordination step 7).
+    # dependabot/** is intentionally absent: Dependabot changes arrive as pull requests, which run once.
+    branches:
+      - main
+      - 'fix/**'
+      - 'feat/**'
+      - 'test/**'
+      - 'docs/**'
+      - 'chore/**'
+      - 'refactor/**'
+      - 'perf/**'
+      - 'ci/**'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -16,10 +27,12 @@ permissions:
   contents: read
 
 concurrency:
-  # Pull requests cancel superseded runs on the same branch. Main pushes and manual dispatches each get a
-  # run-specific group so an intermediate main push (and its scoped jobs) is never dropped before validation.
-  group: quality-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Pull requests and task-branch pushes cancel superseded runs on the same ref. Main pushes and manual dispatches
+  # each get a run-specific group so an intermediate main push (and its scoped jobs) is never dropped before validation.
+  # A branch with an open pull request runs twice (push and pull_request, different refs); no pull requests are used
+  # since 2026-11-27, so this is accepted instead of adding an API lookup.
+  group: quality-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && github.ref || format('{0}-{1}', github.event_name, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
 
 jobs:
   # Documentation-only pushes to main and pull requests skip the build, test and firmware jobs. Changes that touch
@@ -51,7 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 20
+          # A task-branch push diffs against the merge-base with origin/main, which needs the full history.
+          fetch-depth: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 0 || 20 }}
 
       - name: Classify changed paths
         id: scope
@@ -60,6 +74,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event.before }}
           EVENT_SHA: ${{ github.sha }}
+          EVENT_REF: ${{ github.ref }}
         run: |
           if ($env:EVENT_NAME -eq 'pull_request') {
             # The pull-request checkout is the merge commit; its first parent is the base branch.
@@ -67,7 +82,17 @@ jobs:
             exit 0
           }
 
-          if ($env:EVENT_NAME -eq 'push' -and
+          if ($env:EVENT_NAME -eq 'push' -and $env:EVENT_REF -ne 'refs/heads/main') {
+            # Task branch: github.event.before is all zeros on the first push, so compare with the merge-base of
+            # origin/main instead. A missing main or merge-base falls through to the fail-closed run-everything outputs.
+            git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' 2>$null | Out-Null
+            $mergeBase = (git merge-base refs/remotes/origin/main $env:EVENT_SHA 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $mergeBase -match '^[0-9a-f]{40}$') {
+              ./scripts/Get-QualityChangeScope.ps1 -BaseRef $mergeBase -HeadRef $env:EVENT_SHA | Out-Null
+              exit 0
+            }
+          }
+          elseif ($env:EVENT_NAME -eq 'push' -and
               $env:EVENT_BEFORE -match '^[0-9a-f]{40}$' -and
               $env:EVENT_BEFORE -ne ('0' * 40)) {
             git cat-file -e "$($env:EVENT_BEFORE)^{commit}" 2>$null
