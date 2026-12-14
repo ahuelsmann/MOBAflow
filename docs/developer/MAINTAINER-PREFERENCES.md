@@ -19,3 +19,4 @@ line), not only to a tool's private memory, so that every other agent learns it 
 | 2026-12-04 | Finish open work before new features. Exception approved 2026-12-14: simulated Z21 (#476), because it unblocks hardware-free acceptance. |
 | 2026-12-14 | Propose improvement ideas (product and process) proactively in status reports, unasked. Lead with what changes or gets removed. |
 | 2026-12-14 | Quality must run green on the pushed task branch before it is fast-forwarded into main. Web demo changes also run the .NET MOBAdemo tests. |
+| 2026-12-14 | No pull requests, not even as an overview: reviews and records stay in issue comments, delivery stays direct to main. |
