@@ -61,6 +61,22 @@ internal sealed class WorkflowValidatorTests
         }
     }
 
+    [TestCase("AA==", "Stop BR 103", 2u, TestName = "{m}(IncompleteRawFrame)")]
+    [TestCase("", "Stop BR 103", 2u, TestName = "{m}(EmptyRawBytes)")]
+    public void RawCommandWithoutCompleteFrame_IsReportedWithItsNameAndStepSoTheUserKnowsWhichActionToOpen(string base64, string name, uint step)
+    {
+        var blocked = new WorkflowAction { Name = name, Number = step, Type = ActionType.Command, Command = new() { BytesBase64 = base64 } };
+
+        var issue = Validate(new Workflow { Actions = [Command(), blocked] }).Issues.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(issue.StepId, Is.EqualTo(blocked.Id));
+            Assert.That(issue.FieldPath, Is.EqualTo("actions[1].command.bytesBase64"));
+            Assert.That(issue.Message, Does.Contain("\"Stop BR 103\"").And.Contain("step 2"));
+        }
+    }
+
     [Test]
     public void DuplicateActionIds_AreRejected()
     {

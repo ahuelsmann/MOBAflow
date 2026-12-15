@@ -11,27 +11,27 @@ using Moba.Backend.Protocol;
 [TestFixture]
 internal static class Z21CommandFrameTests
 {
-    [TestCase("04 00 10 00", TestName = "IsCompleteFrameSequence_SingleFrame_IsComplete")]
-    [TestCase("04 00 10 00 04 00 1A 00", TestName = "IsCompleteFrameSequence_TwoConcatenatedFrames_IsComplete")]
-    [TestCase("05 00 10 00 01", TestName = "IsCompleteFrameSequence_FiveByteFrame_IsComplete")]
-    [TestCase("0A 00 40 00 E4 13 00 03 B3 47", TestName = "IsCompleteFrameSequence_DriveFrame_IsComplete")]
+    [TestCase("04 00 10 00", TestName = "{m}(IsCompleteFrameSequence_SingleFrame_IsComplete)")]
+    [TestCase("04 00 10 00 04 00 1A 00", TestName = "{m}(IsCompleteFrameSequence_TwoConcatenatedFrames_IsComplete)")]
+    [TestCase("05 00 10 00 01", TestName = "{m}(IsCompleteFrameSequence_FiveByteFrame_IsComplete)")]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 47", TestName = "{m}(IsCompleteFrameSequence_DriveFrame_IsComplete)")]
     public static void IsCompleteFrameSequence_WellFormedPackets_ReturnsTrue(string hex) =>
         Assert.That(Z21Command.IsCompleteFrameSequence(FrameTestData.Hex(hex)), Is.True);
 
-    [TestCase("", TestName = "IsCompleteFrameSequence_Empty_IsNotComplete")]
-    [TestCase("00", TestName = "IsCompleteFrameSequence_SingleZeroByte_IsNotComplete")]
-    [TestCase("04", TestName = "IsCompleteFrameSequence_OnlyLengthLowByte_IsNotComplete")]
-    [TestCase("03 00 10", TestName = "IsCompleteFrameSequence_LengthThree_IsNotComplete")]
-    [TestCase("02 00 10 00", TestName = "IsCompleteFrameSequence_LengthTwo_IsNotComplete")]
-    [TestCase("00 00 10 00", TestName = "IsCompleteFrameSequence_LengthZero_IsNotComplete")]
-    [TestCase("08 00 10 00", TestName = "IsCompleteFrameSequence_LengthPastTheEnd_IsNotComplete")]
-    [TestCase("FF FF 10 00", TestName = "IsCompleteFrameSequence_LengthFFFF_IsNotCompleteAndDoesNotOverflow")]
-    [TestCase("04 00 10 00 FF", TestName = "IsCompleteFrameSequence_TrailingJunkByte_IsNotComplete")]
-    [TestCase("04 00 10 00 04 00", TestName = "IsCompleteFrameSequence_TrailingHalfHeader_IsNotComplete")]
-    [TestCase("04 00 10 00 04 00 10 00 04 00", TestName = "IsCompleteFrameSequence_ValidFramesThenTruncatedHeader_IsNotComplete")]
-    [TestCase("0A 00 10 00 00", TestName = "IsCompleteFrameSequence_SumDoesNotMatch_IsNotComplete")]
-    [TestCase("01 02 03", TestName = "IsCompleteFrameSequence_OldPlaceholder_IsNotComplete")]
-    [TestCase("04 05 06", TestName = "IsCompleteFrameSequence_OldSecondPlaceholder_IsNotComplete")]
+    [TestCase("", TestName = "{m}(IsCompleteFrameSequence_Empty_IsNotComplete)")]
+    [TestCase("00", TestName = "{m}(IsCompleteFrameSequence_SingleZeroByte_IsNotComplete)")]
+    [TestCase("04", TestName = "{m}(IsCompleteFrameSequence_OnlyLengthLowByte_IsNotComplete)")]
+    [TestCase("03 00 10", TestName = "{m}(IsCompleteFrameSequence_LengthThree_IsNotComplete)")]
+    [TestCase("02 00 10 00", TestName = "{m}(IsCompleteFrameSequence_LengthTwo_IsNotComplete)")]
+    [TestCase("00 00 10 00", TestName = "{m}(IsCompleteFrameSequence_LengthZero_IsNotComplete)")]
+    [TestCase("08 00 10 00", TestName = "{m}(IsCompleteFrameSequence_LengthPastTheEnd_IsNotComplete)")]
+    [TestCase("FF FF 10 00", TestName = "{m}(IsCompleteFrameSequence_LengthFFFF_IsNotCompleteAndDoesNotOverflow)")]
+    [TestCase("04 00 10 00 FF", TestName = "{m}(IsCompleteFrameSequence_TrailingJunkByte_IsNotComplete)")]
+    [TestCase("04 00 10 00 04 00", TestName = "{m}(IsCompleteFrameSequence_TrailingHalfHeader_IsNotComplete)")]
+    [TestCase("04 00 10 00 04 00 10 00 04 00", TestName = "{m}(IsCompleteFrameSequence_ValidFramesThenTruncatedHeader_IsNotComplete)")]
+    [TestCase("0A 00 10 00 00", TestName = "{m}(IsCompleteFrameSequence_SumDoesNotMatch_IsNotComplete)")]
+    [TestCase("01 02 03", TestName = "{m}(IsCompleteFrameSequence_OldPlaceholder_IsNotComplete)")]
+    [TestCase("04 05 06", TestName = "{m}(IsCompleteFrameSequence_OldSecondPlaceholder_IsNotComplete)")]
     public static void IsCompleteFrameSequence_MalformedPackets_ReturnsFalse(string hex) =>
         Assert.That(Z21Command.IsCompleteFrameSequence(FrameTestData.Hex(hex)), Is.False);
 

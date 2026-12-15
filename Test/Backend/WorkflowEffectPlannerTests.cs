@@ -184,10 +184,10 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
-    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "Plan_HeaderShapedDriveFrameWithAddressZero_IsBlocked")]
-    [TestCase("0A 00 40 00 E4 13 27 10 80 40", TestName = "Plan_HeaderShapedDriveFrameWithAddress10000_IsBlocked")]
-    [TestCase("0A 00 40 00 E4 13 00 03 B3 00", TestName = "Plan_HeaderShapedDriveFrameWithBadChecksum_IsBlocked")]
-    [TestCase("0A 00 40 00 E4 12 00 03 B3 46", TestName = "Plan_HeaderShapedDriveFrameWith28StepMode_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "{m}(Plan_HeaderShapedDriveFrameWithAddressZero_IsBlocked)")]
+    [TestCase("0A 00 40 00 E4 13 27 10 80 40", TestName = "{m}(Plan_HeaderShapedDriveFrameWithAddress10000_IsBlocked)")]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 00", TestName = "{m}(Plan_HeaderShapedDriveFrameWithBadChecksum_IsBlocked)")]
+    [TestCase("0A 00 40 00 E4 12 00 03 B3 46", TestName = "{m}(Plan_HeaderShapedDriveFrameWith28StepMode_IsBlocked)")]
     public void Plan_HeaderShapedDriveFrameWithoutAddressField_IsBlockedAndNothingIsSent(string hex)
     {
         var frame = hex.Split(' ').Select(part => Convert.ToByte(part, 16)).ToArray();
@@ -294,8 +294,8 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
-    [TestCase(3, "AQID", TestName = "Plan_UnsupportedEncodingWithRawBytesAndNoAddress_IsBlocked")]
-    [TestCase(0, "AA==", TestName = "Plan_EncodingZeroWithPlaceholderByte_IsBlocked")]
+    [TestCase(3, "AQID", TestName = "{m}(Plan_UnsupportedEncodingWithRawBytesAndNoAddress_IsBlocked)")]
+    [TestCase(0, "AA==", TestName = "{m}(Plan_EncodingZeroWithPlaceholderByte_IsBlocked)")]
     public void Plan_UnsupportedEncodingWithoutAddress_IsBlockedAndNothingIsSent(int encoding, string base64)
     {
         var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = encoding, BytesBase64 = base64 }));
@@ -308,8 +308,8 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
-    [TestCase("AA==", TestName = "Plan_Encoding2WithStoredPlaceholderByte_IsBlocked")]
-    [TestCase("AQID", TestName = "Plan_Encoding2WithStoredRawBytes_IsBlocked")]
+    [TestCase("AA==", TestName = "{m}(Plan_Encoding2WithStoredPlaceholderByte_IsBlocked)")]
+    [TestCase("AQID", TestName = "{m}(Plan_Encoding2WithStoredRawBytes_IsBlocked)")]
     public void Plan_Encoding2WithoutAddressButWithStoredNonDriveBytes_IsBlockedAndNothingIsSent(string base64)
     {
         var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Speed = 0, Direction = "Forward", BytesBase64 = base64 }));
@@ -322,8 +322,8 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
-    [TestCase("04 00 10 00", TestName = "Plan_RawSingleCompleteFrame_IsSentUnchanged")]
-    [TestCase("04 00 10 00 04 00 1A 00", TestName = "Plan_RawTwoConcatenatedFrames_AreSentUnchanged")]
+    [TestCase("04 00 10 00", TestName = "{m}(Plan_RawSingleCompleteFrame_IsSentUnchanged)")]
+    [TestCase("04 00 10 00 04 00 1A 00", TestName = "{m}(Plan_RawTwoConcatenatedFrames_AreSentUnchanged)")]
     public void Plan_RawCompleteFrames_PassThroughByteForByte(string hex)
     {
         var frame = FrameTestData.Hex(hex);
@@ -337,13 +337,13 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
-    [TestCase("03 00 10", TestName = "Plan_RawLengthBelowFour_IsBlocked")]
-    [TestCase("08 00 10 00", TestName = "Plan_RawLengthPastTheEnd_IsBlocked")]
-    [TestCase("04 00 10 00 FF", TestName = "Plan_RawTrailingJunk_IsBlocked")]
-    [TestCase("00 00 10 00", TestName = "Plan_RawLengthZero_IsBlocked")]
-    [TestCase("00", TestName = "Plan_RawSingleZeroByte_IsBlocked")]
-    [TestCase("0A 00 10 00 00", TestName = "Plan_RawFrameWhoseSumDoesNotMatch_IsBlocked")]
-    [TestCase("01 02 03", TestName = "Plan_RawOldPlaceholder_IsBlocked")]
+    [TestCase("03 00 10", TestName = "{m}(Plan_RawLengthBelowFour_IsBlocked)")]
+    [TestCase("08 00 10 00", TestName = "{m}(Plan_RawLengthPastTheEnd_IsBlocked)")]
+    [TestCase("04 00 10 00 FF", TestName = "{m}(Plan_RawTrailingJunk_IsBlocked)")]
+    [TestCase("00 00 10 00", TestName = "{m}(Plan_RawLengthZero_IsBlocked)")]
+    [TestCase("00", TestName = "{m}(Plan_RawSingleZeroByte_IsBlocked)")]
+    [TestCase("0A 00 10 00 00", TestName = "{m}(Plan_RawFrameWhoseSumDoesNotMatch_IsBlocked)")]
+    [TestCase("01 02 03", TestName = "{m}(Plan_RawOldPlaceholder_IsBlocked)")]
     public void Plan_RawIncompleteFrame_IsBlockedAndNothingIsSent(string hex)
     {
         var base64 = Convert.ToBase64String(FrameTestData.Hex(hex));
@@ -356,13 +356,13 @@ internal sealed class WorkflowEffectPlannerTests
             Assert.That(result.Request, Is.Null);
             Assert.That(result.Issues, Has.Count.EqualTo(1));
             Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.bytesBase64"));
-            Assert.That(result.Issues[0].Message, Is.EqualTo("not a complete Z21 frame"));
+            Assert.That(result.Issues[0].Message, Is.EqualTo("Command bytes must form a complete Z21 dataset sequence."));
         }
     }
 
-    [TestCase("", TestName = "Plan_RawEmptyBase64_KeepsTheNonEmptyBytesMessage")]
-    [TestCase("   ", TestName = "Plan_RawWhitespaceBase64_KeepsTheNonEmptyBytesMessage")]
-    [TestCase("!!!", TestName = "Plan_RawUndecodableBase64_KeepsTheNonEmptyBytesMessage")]
+    [TestCase("", TestName = "{m}(Plan_RawEmptyBase64_KeepsTheNonEmptyBytesMessage)")]
+    [TestCase("   ", TestName = "{m}(Plan_RawWhitespaceBase64_KeepsTheNonEmptyBytesMessage)")]
+    [TestCase("!!!", TestName = "{m}(Plan_RawUndecodableBase64_KeepsTheNonEmptyBytesMessage)")]
     public void Plan_RawEmptyOrUndecodableBytes_KeepTheExistingMessage(string base64)
     {
         var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = base64 }));
@@ -399,7 +399,7 @@ internal sealed class WorkflowEffectPlannerTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.Request, Is.Null);
-            Assert.That(result.Issues[0].Message, Is.EqualTo("not a complete Z21 frame"));
+            Assert.That(result.Issues[0].Message, Is.EqualTo("Command bytes must form a complete Z21 dataset sequence."));
         }
     }
 

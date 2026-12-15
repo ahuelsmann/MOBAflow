@@ -212,15 +212,15 @@ internal sealed class Z21CommandTests
         }
     }
 
-    [TestCase("0A 00 40 00 E4 13 00 03 B3 46", TestName = "TryParseSetLocoDrive_BadChecksum")]
-    [TestCase("0B 00 40 00 E4 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_BadDeclaredLength")]
-    [TestCase("0A 00 40 01 E4 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_BadHeaderHighByte")]
-    [TestCase("0A 00 41 00 E4 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_BadHeaderLowByte")]
-    [TestCase("0A 00 40 00 E3 13 00 03 B3 47", TestName = "TryParseSetLocoDrive_WrongXHeader")]
-    [TestCase("0A 00 40 00 E4 14 00 03 B3 40", TestName = "TryParseSetLocoDrive_UnknownDb0")]
-    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "TryParseSetLocoDrive_AddressZero")]
-    [TestCase("09 00 40 00 E4 13 00 03 B3", TestName = "TryParseSetLocoDrive_TooShort")]
-    [TestCase("0B 00 40 00 E4 13 00 03 B3 47 00", TestName = "TryParseSetLocoDrive_TooLong")]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 46", TestName = "{m}(TryParseSetLocoDrive_BadChecksum)")]
+    [TestCase("0B 00 40 00 E4 13 00 03 B3 47", TestName = "{m}(TryParseSetLocoDrive_BadDeclaredLength)")]
+    [TestCase("0A 00 40 01 E4 13 00 03 B3 47", TestName = "{m}(TryParseSetLocoDrive_BadHeaderHighByte)")]
+    [TestCase("0A 00 41 00 E4 13 00 03 B3 47", TestName = "{m}(TryParseSetLocoDrive_BadHeaderLowByte)")]
+    [TestCase("0A 00 40 00 E3 13 00 03 B3 47", TestName = "{m}(TryParseSetLocoDrive_WrongXHeader)")]
+    [TestCase("0A 00 40 00 E4 14 00 03 B3 40", TestName = "{m}(TryParseSetLocoDrive_UnknownDb0)")]
+    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "{m}(TryParseSetLocoDrive_AddressZero)")]
+    [TestCase("09 00 40 00 E4 13 00 03 B3", TestName = "{m}(TryParseSetLocoDrive_TooShort)")]
+    [TestCase("0B 00 40 00 E4 13 00 03 B3 47 00", TestName = "{m}(TryParseSetLocoDrive_TooLong)")]
     public void TryParseSetLocoDrive_RejectsMalformedFrames(string hex)
     {
         Assert.That(Z21Command.TryParseSetLocoDrive(Hex(hex), out _, out _, out _, out _), Is.False);

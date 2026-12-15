@@ -255,9 +255,9 @@ internal static class CommandViewModelTests
         Assert.That((command.ToWorkflowAction().Command!.Encoding, command.BytesHex), Is.EqualTo(((int?)2, string.Empty)));
     }
 
-    [TestCase("00", TestName = "RawIncompleteFrame_PlaceholderByte_ShowsTheNotCompleteMessage")]
-    [TestCase("08 00 10 00", TestName = "RawIncompleteFrame_LengthPastTheEnd_ShowsTheNotCompleteMessage")]
-    [TestCase("04 00 10 00 FF", TestName = "RawIncompleteFrame_TrailingJunk_ShowsTheNotCompleteMessage")]
+    [TestCase("00", TestName = "{m}(RawIncompleteFrame_PlaceholderByte_ShowsTheNotCompleteMessage)")]
+    [TestCase("08 00 10 00", TestName = "{m}(RawIncompleteFrame_LengthPastTheEnd_ShowsTheNotCompleteMessage)")]
+    [TestCase("04 00 10 00 FF", TestName = "{m}(RawIncompleteFrame_TrailingJunk_ShowsTheNotCompleteMessage)")]
     public static void RawIncompleteFrame_WithoutEncodingOrAddress_ShowsAWarningAndIsNotSent(string hex)
     {
         var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.FrameTestData.Hex(hex)) });
@@ -273,8 +273,8 @@ internal static class CommandViewModelTests
         }
     }
 
-    [TestCase("04 00 10 00", TestName = "RawCompleteFrame_SingleFrame_ShowsNoMessage")]
-    [TestCase("04 00 10 00 04 00 1A 00", TestName = "RawCompleteFrame_TwoFrames_ShowsNoMessage")]
+    [TestCase("04 00 10 00", TestName = "{m}(RawCompleteFrame_SingleFrame_ShowsNoMessage)")]
+    [TestCase("04 00 10 00 04 00 1A 00", TestName = "{m}(RawCompleteFrame_TwoFrames_ShowsNoMessage)")]
     public static void RawCompleteFrame_ShowsNoWarning(string hex)
     {
         var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.FrameTestData.Hex(hex)) });
@@ -287,9 +287,9 @@ internal static class CommandViewModelTests
         }
     }
 
-    [TestCase(null, TestName = "RawNoBytes_ShowsNoRawFrameMessage")]
-    [TestCase("", TestName = "RawEmptyBase64_ShowsNoRawFrameMessage")]
-    [TestCase("!!!", TestName = "RawUndecodableBase64_ShowsNoRawFrameMessage")]
+    [TestCase(null, TestName = "{m}(RawNoBytes_ShowsNoRawFrameMessage)")]
+    [TestCase("", TestName = "{m}(RawEmptyBase64_ShowsNoRawFrameMessage)")]
+    [TestCase("!!!", TestName = "{m}(RawUndecodableBase64_ShowsNoRawFrameMessage)")]
     public static void RawEmptyOrUndecodableBytes_LeaveThePlannerMessageToTheValidator(string? base64)
     {
         var command = Create(new CommandActionPayload { BytesBase64 = base64 });
