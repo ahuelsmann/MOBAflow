@@ -76,8 +76,10 @@ test/analyzer/build-only tooling):
    already have their design in `specs/`; their slices reference the relevant requirements instead.
    Class `H` notes add an **edge-case list** for the slice's safety question (for example "real or simulated?"):
    ordering and races, stale or cached state, identity (address, serial, provenance), cancellation and disposal,
-   switching between modes. The writer turns every listed case into a test before asking for review, and adds any
-   case a reviewer finds later to the list in the issue. Reason: on #476 S2 each review round found one more such
+   switching between modes. The authoritative list lives in the linked issue, also when the note itself is posted on
+   `SwarmBus` and for class `H` Spec Kit slices that otherwise only reference `specs/`. The writer turns every listed
+   case into a test before the first implementation review; a case a reviewer finds later is added to the list,
+   with a regression test, before the next review round. Reason: on #476 S2 each review round found one more such
    case; listing them up front saves those rounds.
 4. **Test first for features.** For new product behavior, the acceptance tests from the specification are written
    first and fail; the implementation makes them pass. Behavior-preserving refactorings rely on the existing tests
