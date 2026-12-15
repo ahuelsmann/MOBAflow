@@ -165,13 +165,13 @@ internal static class SimulatedZ21DeviceTests
         }
     }
 
-    [TestCase(new byte[0], TestName = "Empty frame")]
-    [TestCase(new byte[] { 0x04, 0x00, 0x85 }, TestName = "Truncated header")]
-    [TestCase(new byte[] { 0x05, 0x00, 0x85, 0x00 }, TestName = "Declared length longer than the frame")]
-    [TestCase(new byte[] { 0x04, 0x00, 0x85, 0x01 }, TestName = "Non-zero header MSB")]
-    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x21, 0x81, 0xA1 }, TestName = "LAN_X frame with a bad XOR")]
-    [TestCase(new byte[] { 0x05, 0x00, 0x40, 0x00, 0x21 }, TestName = "LAN_X frame without a checksum byte")]
-    [TestCase(new byte[] { 0x07, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00 }, TestName = "Short broadcast flags frame")]
+    [TestCase(new byte[0], TestName = "{m}(Empty frame)")]
+    [TestCase(new byte[] { 0x04, 0x00, 0x85 }, TestName = "{m}(Truncated header)")]
+    [TestCase(new byte[] { 0x05, 0x00, 0x85, 0x00 }, TestName = "{m}(Declared length longer than the frame)")]
+    [TestCase(new byte[] { 0x04, 0x00, 0x85, 0x01 }, TestName = "{m}(Non-zero header MSB)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x21, 0x81, 0xA1 }, TestName = "{m}(LAN_X frame with a bad XOR)")]
+    [TestCase(new byte[] { 0x05, 0x00, 0x40, 0x00, 0x21 }, TestName = "{m}(LAN_X frame without a checksum byte)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00 }, TestName = "{m}(Short broadcast flags frame)")]
     public static void MalformedFrames_AreRejectedWithoutAReply(byte[] frame)
     {
         var device = new SimulatedZ21Device();

@@ -603,8 +603,8 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         }
     }
 
-    [TestCase(true, TestName = "Drive during the emergency stop")]
-    [TestCase(false, TestName = "Drive while track power is off")]
+    [TestCase(true, TestName = "{m}(Drive during the emergency stop)")]
+    [TestCase(false, TestName = "{m}(Drive while track power is off)")]
     public static void Case30_ADriveDuringStopOrPowerOff_IsReportedTheSameBeforeAndAfterPowerOn(bool emergencyStop)
     {
         var device = new SimulatedZ21Device();
@@ -752,10 +752,10 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         }
     }
 
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x10, 0x00, 0x00, 0x80, 0x74 }, "address 0", TestName = "14 steps, address 0")]
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x40, 0x03, 0x80, 0x35 }, "partial 0xC0 marker", TestName = "28 steps, partial marker")]
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x27, 0x10, 0x80, 0x41 }, "above 9999", TestName = "28 steps, address above 9999")]
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0xF8, 0x00, 0x00, 0x01, 0x1D }, "address 0", TestName = "Function, address 0")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x10, 0x00, 0x00, 0x80, 0x74 }, "address 0", TestName = "{m}(14 steps, address 0)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x40, 0x03, 0x80, 0x35 }, "partial 0xC0 marker", TestName = "{m}(28 steps, partial marker)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x27, 0x10, 0x80, 0x41 }, "above 9999", TestName = "{m}(28 steps, address above 9999)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0xF8, 0x00, 0x00, 0x01, 0x1D }, "address 0", TestName = "{m}(Function, address 0)")]
     public static void Review1_AnInvalidAddress_IsRejected_BeforeTheSpeedModeOrFunctionIsJudged(byte[] frame, string reason)
     {
         var device = new SimulatedZ21Device();
@@ -770,11 +770,11 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         }
     }
 
-    [TestCase(new byte[] { 0x06, 0x00, 0x40, 0x00, 0x21, 0x21 }, "needs 7 bytes", TestName = "Truncated 0x21 frame")]
-    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x21, 0x81, 0x00, 0xA0 }, "needs 7 bytes", TestName = "Long 0x21 frame")]
-    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x80, 0x80, 0x00 }, "LAN_X_SET_STOP needs 6 bytes", TestName = "Long 0x80 frame")]
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0x53, 0x00, 0xC8, 0x89, 0x00, 0x12 }, "needs 9 bytes", TestName = "Long 0x53 frame")]
-    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0xC8, 0x00, 0x8B }, "needs 8 bytes", TestName = "Long 0x43 frame")]
+    [TestCase(new byte[] { 0x06, 0x00, 0x40, 0x00, 0x21, 0x21 }, "needs 7 bytes", TestName = "{m}(Truncated 0x21 frame)")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x21, 0x81, 0x00, 0xA0 }, "needs 7 bytes", TestName = "{m}(Long 0x21 frame)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x80, 0x80, 0x00 }, "LAN_X_SET_STOP needs 6 bytes", TestName = "{m}(Long 0x80 frame)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0x53, 0x00, 0xC8, 0x89, 0x00, 0x12 }, "needs 9 bytes", TestName = "{m}(Long 0x53 frame)")]
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0xC8, 0x00, 0x8B }, "needs 8 bytes", TestName = "{m}(Long 0x43 frame)")]
     public static void Case35_KnownXHeadersWithTheWrongLength_AreRejected_NotUnhandled(byte[] frame, string reason)
     {
         var device = new SimulatedZ21Device();
@@ -790,10 +790,10 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         }
     }
 
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0xF8, 0x00, 0x03, 0x40, 0x5F }, TestName = "LAN_X_SET_LOCO_FUNCTION")]
-    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0x53, 0x00, 0xC8, 0x89, 0x12 }, TestName = "LAN_X_SET_TURNOUT")]
-    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x43, 0x00, 0xC8, 0x8B }, TestName = "LAN_X_GET_TURNOUT_INFO")]
-    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0x54, 0x00, 0x05, 0x03, 0x00, 0x52 }, TestName = "LAN_X_SET_EXT_ACCESSORY")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0xF8, 0x00, 0x03, 0x40, 0x5F }, TestName = "{m}(LAN_X_SET_LOCO_FUNCTION)")]
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0x53, 0x00, 0xC8, 0x89, 0x12 }, TestName = "{m}(LAN_X_SET_TURNOUT)")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x43, 0x00, 0xC8, 0x8B }, TestName = "{m}(LAN_X_GET_TURNOUT_INFO)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0x54, 0x00, 0x05, 0x03, 0x00, 0x52 }, TestName = "{m}(LAN_X_SET_EXT_ACCESSORY)")]
     public static void Case36_FunctionAndAccessoryFrames_AreNotModelledYet_WithoutReplyOrState(byte[] frame)
     {
         var device = new SimulatedZ21Device();
@@ -813,8 +813,8 @@ internal static class SimulatedZ21LocoEdgeCaseTests
 
     // ---------------------------------------------------------------- Subscription flags
 
-    [TestCase(0x0000_0000u, TestName = "Flags 0")]
-    [TestCase(0x0000_0001u, TestName = "Flags 0x01")]
+    [TestCase(0x0000_0000u, TestName = "{m}(Flags 0)")]
+    [TestCase(0x0000_0001u, TestName = "{m}(Flags 0x01)")]
     public static void Case37And38_TheRequester_GetsExactlyOneReplyPerStopOrPowerCommand(uint flags)
     {
         var device = new SimulatedZ21Device();
