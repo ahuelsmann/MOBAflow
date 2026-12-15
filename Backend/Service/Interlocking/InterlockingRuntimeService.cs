@@ -347,8 +347,11 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             else
             {
                 // ZZ=00 says this one decoder was never switched; it says nothing about the others or the connection.
-                _deferredTurnoutObservations?.RemoveAll(item => item.FunctionAddress == observation.FunctionAddress);
-                _coordinator.InvalidateFeedback(observation.FunctionAddress, observation.CorrelationId);
+                // Queued replies of the address are withdrawn only when the coordinator accepted the invalidation;
+                // a rejected or duplicate one must not lose a valid queued reply.
+                var invalidation = _coordinator.InvalidateFeedback(observation.FunctionAddress, observation.CorrelationId);
+                if (invalidation.Any(item => item.Status == TurnoutRuntimeTransitionStatus.Accepted))
+                    _deferredTurnoutObservations?.RemoveAll(item => item.FunctionAddress == observation.FunctionAddress);
             }
             RefreshState();
         }

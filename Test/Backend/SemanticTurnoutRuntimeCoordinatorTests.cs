@@ -195,6 +195,62 @@ internal sealed class SemanticTurnoutRuntimeCoordinatorTests
         });
     }
 
+    [Test]
+    public async Task InvalidateFeedback_ForAPendingTurnout_KeepsTheCommandAndTheOriginalDeadlineStillFails()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 7, 20, 10, 0, 0, TimeSpan.Zero));
+        var coordinator = CreateCoordinator(new RecordingTurnoutEffectGateway(), clock);
+        var commandCorrelation = Guid.NewGuid();
+        await coordinator.RequestAsync(TurnoutId, TurnoutPosition.Straight, commandCorrelation);
+        var pending = coordinator.Snapshot[TurnoutId];
+        clock.Advance(TimeSpan.FromSeconds(2));
+
+        var transition = coordinator.InvalidateFeedback(500, Guid.NewGuid()).Single();
+        clock.Advance(TimeSpan.FromSeconds(4));
+        var expired = coordinator.ExpirePending(Guid.NewGuid()).Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(transition.Status, Is.EqualTo(TurnoutRuntimeTransitionStatus.Accepted));
+            Assert.That(transition.State, Is.EqualTo(pending), "Command, correlation and deadline are untouched.");
+            Assert.That(expired.Code, Is.EqualTo("turnout.confirmation.timeout"));
+            Assert.That(expired.State.Lifecycle, Is.EqualTo(TurnoutLifecycle.Failed));
+        });
+    }
+
+    [Test]
+    public async Task InvalidateFeedback_ForARequestedTurnout_KeepsTheCommandAndALaterMatchingReplyConfirms()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 7, 20, 10, 0, 0, TimeSpan.Zero));
+        var gateway = new BlockingTurnoutEffectGateway();
+        var coordinator = CreateCoordinator(gateway, clock);
+        var commandCorrelation = Guid.NewGuid();
+        var request = coordinator.RequestAsync(TurnoutId, TurnoutPosition.Straight, commandCorrelation);
+        await gateway.CommandStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        coordinator.InvalidateFeedback(500, Guid.NewGuid());
+        var whileRequested = coordinator.Snapshot[TurnoutId];
+        gateway.Complete(new TurnoutEffectResult(TurnoutEffectStatus.Succeeded));
+        await request;
+        coordinator.ObserveFeedback(500, true, Guid.NewGuid());
+        var confirmed = coordinator.ObserveFeedback(501, false, Guid.NewGuid()).Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(whileRequested.Lifecycle, Is.EqualTo(TurnoutLifecycle.Requested));
+            Assert.That(whileRequested.CommandCorrelationId, Is.EqualTo(commandCorrelation));
+            Assert.That(confirmed.State.Lifecycle, Is.EqualTo(TurnoutLifecycle.Confirmed));
+        });
+    }
+
+    [Test]
+    public void InvalidateFeedback_ForAnAddressNobodyConfigured_IsANoOp()
+    {
+        var coordinator = CreateCoordinator(new RecordingTurnoutEffectGateway());
+
+        Assert.That(coordinator.InvalidateFeedback(7, Guid.NewGuid()), Is.Empty);
+    }
+
     private static SemanticTurnoutRuntimeCoordinator CreateCoordinator(
         ITurnoutEffectGateway gateway,
         TimeProvider? timeProvider = null)
