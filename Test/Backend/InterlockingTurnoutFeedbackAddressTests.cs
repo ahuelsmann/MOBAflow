@@ -2,7 +2,6 @@
 
 namespace Moba.Test.Backend;
 
-using global::Moba.Backend.Events;
 using global::Moba.Backend.Interface;
 using global::Moba.Backend.Protocol;
 using global::Moba.Backend.Service.Interlocking;
@@ -21,16 +20,16 @@ using Moq;
 /// turnout that was never switched (ZZ=00) must not reset the others.
 /// </summary>
 [TestFixture]
-internal sealed class InterlockingTurnoutFeedbackAddressTests
+internal static class InterlockingTurnoutFeedbackAddressTests
 {
     // Request (LAN_X_GET_TURNOUT_INFO) and reply (LAN_X_TURNOUT_INFO, ZZ=10 means P=1) as literal bytes.
     [TestCase(1, "08 00 40 00 43 00 00 43", "09 00 40 00 43 00 00 02 41", TestName = "{m}(address 1, FAdr 0)")]
     [TestCase(100, "08 00 40 00 43 00 63 20", "09 00 40 00 43 00 63 02 22", TestName = "{m}(address 100, FAdr 99)")]
     [TestCase(2044, "08 00 40 00 43 07 FB BF", "09 00 40 00 43 07 FB 02 BD", TestName = "{m}(address 2044, FAdr 2043)")]
-    public async Task RequestAndLiteralReplyBytes_ThroughTheRealZ21_ConfirmTheRequestedTurnout(
+    public static async Task RequestAndLiteralReplyBytes_ThroughTheRealZ21_ConfirmTheRequestedTurnout(
         int address, string requestHex, string replyHex)
     {
-        var udp = new FakeUdpClientWrapper();
+        using var udp = new FakeUdpClientWrapper();
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         using var z21 = TestRuntimes.CreateZ21(udp, eventBus);
         var turnout = Turnout(100, Map(TurnoutPosition.Straight, (address, true)));
@@ -51,14 +50,15 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task AdjacentTurnouts_EachShowTheirOwnPosition()
+    public static async Task AdjacentTurnouts_EachShowTheirOwnPosition()
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (5, true)), Map(TurnoutPosition.DivergingLeft, (5, false))),
-            Turnout(102, Map(TurnoutPosition.Straight, (6, true)), Map(TurnoutPosition.DivergingLeft, (6, false))));
+            Turnout(102, Map(TurnoutPosition.Straight, (6, true)), Map(TurnoutPosition.DivergingLeft, (6, false)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
 
-        await rig.ObserveAsync(5, Zz.P1);
-        await rig.ObserveAsync(6, Zz.P0);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(6, Zz.P0).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -69,13 +69,14 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task AReplyForAnAddressNobodyConfigured_ChangesNoTurnoutState()
+    public static async Task AReplyForAnAddressNobodyConfigured_ChangesNoTurnoutState()
     {
-        await using var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.Straight, (5, true))));
-        await rig.ObserveAsync(5, Zz.P1);
+        var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.Straight, (5, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
 
-        await rig.ObserveAsync(7, Zz.P1);
-        await rig.ObserveAsync(7, Zz.NotSwitched);
+        await rig.ObserveAsync(7, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(7, Zz.NotSwitched).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -87,15 +88,16 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     [TestCase("5,6,7", TestName = "{m}(order 5 6 7)")]
     [TestCase("7,6,5", TestName = "{m}(order 7 6 5)")]
     [TestCase("6,7,5", TestName = "{m}(order 6 7 5)")]
-    public async Task ATurnoutThatWasNeverSwitched_DoesNotResetTheKnownOnes(string order)
+    public static async Task ATurnoutThatWasNeverSwitched_DoesNotResetTheKnownOnes(string order)
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (5, true))),
             Turnout(102, Map(TurnoutPosition.Straight, (6, true))),
-            Turnout(103, Map(TurnoutPosition.Straight, (7, true))));
+            Turnout(103, Map(TurnoutPosition.Straight, (7, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
 
         foreach (var address in order.Split(',').Select(int.Parse))
-            await rig.ObserveAsync(address, address == 7 ? Zz.NotSwitched : Zz.P1);
+            await rig.ObserveAsync(address, address == 7 ? Zz.NotSwitched : Zz.P1).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -107,15 +109,16 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task NotSwitched_ForAConfirmedTurnout_MakesOnlyThatTurnoutUnknown()
+    public static async Task NotSwitched_ForAConfirmedTurnout_MakesOnlyThatTurnoutUnknown()
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (5, true))),
-            Turnout(102, Map(TurnoutPosition.Straight, (6, true))));
-        await rig.ObserveAsync(5, Zz.P1);
-        await rig.ObserveAsync(6, Zz.P1);
+            Turnout(102, Map(TurnoutPosition.Straight, (6, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(6, Zz.P1).ConfigureAwait(false);
 
-        await rig.ObserveAsync(5, Zz.NotSwitched);
+        await rig.ObserveAsync(5, Zz.NotSwitched).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -126,20 +129,21 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
 
     [TestCase(false, TurnoutLifecycle.Pending, TestName = "{m}(command pending)")]
     [TestCase(true, TurnoutLifecycle.Requested, TestName = "{m}(command requested)")]
-    public async Task NotSwitched_ForAnotherAddress_DoesNotTouchACommandedTurnout(bool holdDispatch, TurnoutLifecycle expected)
+    public static async Task NotSwitched_ForAnotherAddress_DoesNotTouchACommandedTurnout(bool holdDispatch, TurnoutLifecycle expected)
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (5, true))),
-            Turnout(102, Map(TurnoutPosition.Straight, (20, true))));
-        await rig.ObserveAsync(5, Zz.P1);
+            Turnout(102, Map(TurnoutPosition.Straight, (20, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
         var command = rig.StartCommand(1, holdDispatch);
         if (holdDispatch)
-            await rig.DispatchStarted;
+            await rig.DispatchStarted.ConfigureAwait(false);
         else
-            await command;
-        await rig.Runtime.WhenIdleAsync();
+            await command.ConfigureAwait(false);
+        await rig.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
-        await rig.ObserveAsync(5, Zz.NotSwitched);
+        await rig.ObserveAsync(5, Zz.NotSwitched).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -148,18 +152,19 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
         }
 
         rig.ReleaseDispatch();
-        await command;
+        await command.ConfigureAwait(false);
     }
 
     [Test]
-    public async Task NotSwitched_ForTheCommandedTurnoutItself_KeepsTheCommandUntilAMatchingReplyConfirms()
+    public static async Task NotSwitched_ForTheCommandedTurnoutItself_KeepsTheCommandUntilAMatchingReplyConfirms()
     {
-        await using var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.Straight, (20, true))));
-        await rig.StartCommand(0, hold: false);
+        var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.Straight, (20, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        await rig.StartCommand(0, hold: false).ConfigureAwait(false);
 
-        await rig.ObserveAsync(20, Zz.NotSwitched);
+        await rig.ObserveAsync(20, Zz.NotSwitched).ConfigureAwait(false);
         var afterNotSwitched = rig.Lifecycle(0);
-        await rig.ObserveAsync(20, Zz.P1);
+        await rig.ObserveAsync(20, Zz.P1).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -169,20 +174,21 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task ThreeWayTurnout_WhenOneAddressIsNotSwitched_KeepsNoStaleConfirmation()
+    public static async Task ThreeWayTurnout_WhenOneAddressIsNotSwitched_KeepsNoStaleConfirmation()
     {
-        await using var rig = await Rig.CreateAsync(Turnout(
+        var rig = await Rig.CreateAsync(Turnout(
             101,
             Map(TurnoutPosition.Straight, (10, false), (11, false)),
             Map(TurnoutPosition.DivergingLeft, (10, true), (11, false)),
-            Map(TurnoutPosition.DivergingRight, (10, false), (11, true))));
-        await rig.ObserveAsync(10, Zz.P1);
-        await rig.ObserveAsync(11, Zz.P0);
+            Map(TurnoutPosition.DivergingRight, (10, false), (11, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        await rig.ObserveAsync(10, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(11, Zz.P0).ConfigureAwait(false);
         var confirmed = rig.Position(0);
 
-        await rig.ObserveAsync(11, Zz.NotSwitched);
+        await rig.ObserveAsync(11, Zz.NotSwitched).ConfigureAwait(false);
         var afterNotSwitched = rig.Lifecycle(0);
-        await rig.ObserveAsync(10, Zz.P1);
+        await rig.ObserveAsync(10, Zz.P1).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -193,15 +199,16 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task TwoTurnoutsSharingAFunctionAddress_BothReact()
+    public static async Task TwoTurnoutsSharingAFunctionAddress_BothReact()
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (5, true))),
-            Turnout(102, Map(TurnoutPosition.DivergingLeft, (5, true))));
+            Turnout(102, Map(TurnoutPosition.DivergingLeft, (5, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
 
-        await rig.ObserveAsync(5, Zz.P1);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
         var both = (rig.Lifecycle(0), rig.Lifecycle(1));
-        await rig.ObserveAsync(5, Zz.NotSwitched);
+        await rig.ObserveAsync(5, Zz.NotSwitched).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -212,22 +219,23 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task DeferredObservationsOfOtherAddresses_SurviveANotSwitchedReplyDuringACommand()
+    public static async Task DeferredObservationsOfOtherAddresses_SurviveANotSwitchedReplyDuringACommand()
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (4, true))),
             Turnout(102, Map(TurnoutPosition.Straight, (5, true))),
-            Turnout(103, Map(TurnoutPosition.Straight, (6, true))));
+            Turnout(103, Map(TurnoutPosition.Straight, (6, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
         var command = rig.StartCommand(0, hold: true);
-        await rig.DispatchStarted;
-        await rig.Runtime.WhenIdleAsync();
+        await rig.DispatchStarted.ConfigureAwait(false);
+        await rig.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
-        await rig.ObserveAsync(5, Zz.P1);
-        await rig.ObserveAsync(6, Zz.P1);
-        await rig.ObserveAsync(6, Zz.NotSwitched);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(6, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(6, Zz.NotSwitched).ConfigureAwait(false);
         rig.ReleaseDispatch();
-        await command;
-        await rig.Runtime.WhenIdleAsync();
+        await command.ConfigureAwait(false);
+        await rig.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -237,16 +245,17 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task ARealConnectionLoss_StillResetsEveryTurnout()
+    public static async Task ARealConnectionLoss_StillResetsEveryTurnout()
     {
-        await using var rig = await Rig.CreateAsync(
+        var rig = await Rig.CreateAsync(
             Turnout(101, Map(TurnoutPosition.Straight, (5, true))),
-            Turnout(102, Map(TurnoutPosition.Straight, (6, true))));
-        await rig.ObserveAsync(5, Zz.P1);
-        await rig.ObserveAsync(6, Zz.P1);
+            Turnout(102, Map(TurnoutPosition.Straight, (6, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        await rig.ObserveAsync(5, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(6, Zz.P1).ConfigureAwait(false);
 
         rig.EventBus.Publish(new Z21ConnectionLostEvent());
-        await rig.Runtime.WhenIdleAsync();
+        await rig.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -256,13 +265,14 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
     }
 
     [Test]
-    public async Task TheSameCorrelationIdTwice_IsProcessedOnce()
+    public static async Task TheSameCorrelationIdTwice_IsProcessedOnce()
     {
-        await using var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.Straight, (5, true))));
+        var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.Straight, (5, true)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
         var correlation = Guid.NewGuid();
-        await rig.ObserveAsync(5, Zz.P1, correlation);
+        await rig.ObserveAsync(5, Zz.P1, correlation).ConfigureAwait(false);
 
-        await rig.ObserveAsync(5, Zz.NotSwitched, correlation);
+        await rig.ObserveAsync(5, Zz.NotSwitched, correlation).ConfigureAwait(false);
 
         Assert.That(rig.Lifecycle(0), Is.EqualTo(TurnoutLifecycle.Confirmed));
     }
@@ -366,7 +376,7 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
             await Runtime.WhenIdleAsync().ConfigureAwait(false);
         }
 
-        public Task StartCommand(int index, bool hold)
+        public Task<TurnoutCoordinatorResult> StartCommand(int index, bool hold)
         {
             _hold = hold;
             return Runtime.SetTurnoutAsync(Definition.Turnouts[index].Id, TurnoutPosition.Straight, Guid.NewGuid());
