@@ -322,6 +322,105 @@ internal sealed class WorkflowEffectPlannerTests
         }
     }
 
+    [TestCase("04 00 10 00", TestName = "Plan_RawSingleCompleteFrame_IsSentUnchanged")]
+    [TestCase("04 00 10 00 04 00 1A 00", TestName = "Plan_RawTwoConcatenatedFrames_AreSentUnchanged")]
+    public void Plan_RawCompleteFrames_PassThroughByteForByte(string hex)
+    {
+        var frame = Z21CommandFrameTests.Hex(hex);
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(frame) }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.True);
+            Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(frame));
+        }
+    }
+
+    [TestCase("03 00 10", TestName = "Plan_RawLengthBelowFour_IsBlocked")]
+    [TestCase("08 00 10 00", TestName = "Plan_RawLengthPastTheEnd_IsBlocked")]
+    [TestCase("04 00 10 00 FF", TestName = "Plan_RawTrailingJunk_IsBlocked")]
+    [TestCase("00 00 10 00", TestName = "Plan_RawLengthZero_IsBlocked")]
+    [TestCase("00", TestName = "Plan_RawSingleZeroByte_IsBlocked")]
+    [TestCase("0A 00 10 00 00", TestName = "Plan_RawFrameWhoseSumDoesNotMatch_IsBlocked")]
+    [TestCase("01 02 03", TestName = "Plan_RawOldPlaceholder_IsBlocked")]
+    public void Plan_RawIncompleteFrame_IsBlockedAndNothingIsSent(string hex)
+    {
+        var base64 = Convert.ToBase64String(Z21CommandFrameTests.Hex(hex));
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = base64 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues, Has.Count.EqualTo(1));
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.bytesBase64"));
+            Assert.That(result.Issues[0].Message, Is.EqualTo("not a complete Z21 frame"));
+        }
+    }
+
+    [TestCase("", TestName = "Plan_RawEmptyBase64_KeepsTheNonEmptyBytesMessage")]
+    [TestCase("   ", TestName = "Plan_RawWhitespaceBase64_KeepsTheNonEmptyBytesMessage")]
+    [TestCase("!!!", TestName = "Plan_RawUndecodableBase64_KeepsTheNonEmptyBytesMessage")]
+    public void Plan_RawEmptyOrUndecodableBytes_KeepTheExistingMessage(string base64)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = base64 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.bytesBase64"));
+            Assert.That(result.Issues[0].Message, Is.EqualTo("Command action requires non-empty Base64 command bytes."));
+        }
+    }
+
+    [Test]
+    public void Plan_RawFourByteFrameFollowedBy260ByteFrame_IsAcceptedAndPreservedExactly()
+    {
+        var packet = Z21CommandFrameTests.LongSequence();
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(packet) }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.True);
+            Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(packet));
+        }
+    }
+
+    [Test]
+    public void Plan_RawLongSequenceMissingItsLastByte_IsBlocked()
+    {
+        var packet = Z21CommandFrameTests.LongSequence()[..^1];
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(packet) }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].Message, Is.EqualTo("not a complete Z21 frame"));
+        }
+    }
+
+    [Test]
+    public void Plan_Encoding2WithAddress_IsUnaffectedByStoredIncompleteBytes()
+    {
+        var junk = Convert.ToBase64String([0x00]);
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = 3, Speed = 50, Direction = "Forward", BytesBase64 = junk }));
+
+        Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(Z21Command.BuildSetLocoDrive(3, 50, forward: true)));
+    }
+
+    [Test]
+    public void Plan_RawIncompleteFrameOnAnAddressedLegacyDrive_KeepsTheDirectionMessage()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Address = 3, BytesBase64 = Convert.ToBase64String([0x00]) }));
+
+        Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+    }
+
     [Test]
     public void Plan_RawFunctionFrame_PassesThroughUnchanged()
     {
