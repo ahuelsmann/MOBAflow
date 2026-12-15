@@ -121,7 +121,8 @@ internal static class WorkflowDriveCommandWireTests
     {
         // Legacy: no encoding marker, with or without semantic fields or stored bytes.
         yield return Case("LegacyBytesOnly_DriveShapedFrame", new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Hex("0A 00 40 00 E4 13 00 03 B3 47")) });
-        yield return Case("LegacyBytesWithEmergencyStopV1", new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Hex("0A 00 40 00 E4 13 00 03 81 71")) });
+        // Valid frame (XOR E4^13^00^03^81 = 75), so it is rejected as legacy and not as malformed.
+        yield return Case("LegacyBytesWithEmergencyStopV1", new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Hex("0A 00 40 00 E4 13 00 03 81 75")) });
         yield return Case("LegacySemanticFieldsWithoutEncoding", new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" });
         yield return Case("LegacyEncodingZero", new CommandActionPayload { Encoding = 0, Address = 3, Speed = 10, Direction = "Forward" });
 
@@ -148,7 +149,13 @@ internal static class WorkflowDriveCommandWireTests
         {
             await rig.RunAsync(action).ConfigureAwait(false);
 
-            Assert.That(rig.LocoFrames(), Is.Empty, "no drive frame may reach the wire");
+            // Connect awaits the whole handshake, and the 30 s keepalive and polling timers cannot fire inside a test, so
+            // after setup the capture must stay exactly as it was: no drive frame, no LAN_X_SET_STOP, nothing at all.
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(rig.Transport.GetWireFrames(), Has.Count.EqualTo(rig.SetupFrameCount), "no outbound frame after setup");
+                Assert.That(rig.LocoFrames(), Is.Empty, "no drive frame may reach the wire");
+            }
         }).ConfigureAwait(false);
     }
 
@@ -229,12 +236,15 @@ internal static class WorkflowDriveCommandWireTests
 
         public Z21 Z21 { get; }
 
+        /// <summary>Gets the number of datagrams captured once connect and handshake have completed.</summary>
+        public int SetupFrameCount { get; private set; }
+
         public static async Task<Rig> StartAsync()
         {
             var transport = new SimulatedZ21Transport(NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System);
             var z21 = TestRuntimes.CreateZ21(transport, new EventBus(NullLogger<EventBus>.Instance));
             await z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
-            return new Rig(transport, z21);
+            return new Rig(transport, z21) { SetupFrameCount = transport.GetWireFrames().Count };
         }
 
         public Task RunAsync(WorkflowAction action) => _handler.ExecuteAsync(action, _context);
