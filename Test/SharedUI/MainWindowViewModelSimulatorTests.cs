@@ -141,7 +141,7 @@ internal static class MainWindowViewModelSimulatorTests
         {
             Assert.That(afterSelection.Z21SimulatorAnnouncement, Is.Empty);
             Assert.That(afterSelection.Z21StatusAccessibleName, Is.EqualTo("Z21: Connected"));
-            Assert.That(afterSelection.IsSimulatedZ21Selected, Is.True, "The tag shows the assignment at once.");
+            Assert.That(afterSelection.IsSimulatedZ21Selected, Is.True, "The assignment is known at once; the connection is not.");
             Assert.That(whileConnecting, Is.Empty);
             Assert.That(viewModel.Z21SimulatorAnnouncement, Is.EqualTo(MainWindowViewModel.SimulatedZ21ConnectedAnnouncement));
             Assert.That(viewModel.Z21StatusAccessibleName, Is.EqualTo("Simulated Z21, no hardware: Connected"));
@@ -200,12 +200,47 @@ internal static class MainWindowViewModelSimulatorTests
         }
     }
 
+    [Test]
+    public static void ARealZ21ReportingTheSimulatorsSerialNumber_IsNotCalledSimulated()
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21);
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: true, fromSimulator: true)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsSimulatedZ21Connected, Is.False);
+            Assert.That(viewModel.Z21SimulatorAnnouncement, Is.Empty);
+            Assert.That(viewModel.ShowSimulatedZ21Tag, Is.False);
+            Assert.That(viewModel.Z21StatusAccessibleName, Is.EqualTo("Z21: Connected"));
+        }
+    }
+
+    [Test]
+    public static void BeforeTheSerialNumberArrives_TheSimulatedConnectionIsAlreadyNamedSimulated()
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: true, serialNumber: "-")));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsSimulatedZ21Connected, Is.True);
+            Assert.That(viewModel.ShowSimulatedZ21Tag, Is.True);
+            Assert.That(viewModel.Z21StatusAccessibleName, Is.EqualTo("Simulated Z21, no hardware: Connected"));
+        }
+    }
+
     private static Guid SelectedId(SolutionSession session) => session.SelectedProject!.Model.Id;
 
-    private static MobaRuntimeSnapshot Snapshot(Guid projectId, bool isConnected, bool fromSimulator = false) => new()
+    private static MobaRuntimeSnapshot Snapshot(
+        Guid projectId, bool isConnected, bool fromSimulator = false, string? serialNumber = null) => new()
     {
         ProjectId = projectId,
-        SerialNumber = fromSimulator ? SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture) : "1001",
+        SerialNumber = serialNumber
+            ?? (fromSimulator ? SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture) : "1001"),
         IsConnected = isConnected,
         IsZ21Connecting = false,
         HasSeenSuccessfulConnection = isConnected,

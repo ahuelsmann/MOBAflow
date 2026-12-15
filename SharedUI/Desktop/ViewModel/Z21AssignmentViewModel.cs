@@ -30,6 +30,9 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
     private IReadOnlyList<DiscoveredZ21> _found = [];
     private bool _hasSearched;
 
+    /// <summary>The message of a network search failure whose fallback list is shown; null otherwise.</summary>
+    private string? _searchFailureMessage;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="Z21AssignmentViewModel"/> class.
     /// </summary>
@@ -109,6 +112,7 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
     {
         IsSearching = true;
         StatusText = "Searching for Z21 command stations...";
+        _searchFailureMessage = null;
         try
         {
             _found = await _discovery.DiscoverAllAsync().ConfigureAwait(true);
@@ -120,10 +124,8 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
             LogSearchFailed(_logger, ex);
             _found = ex.Found;
             _hasSearched = false;
+            _searchFailureMessage = ex.Message;
             RebuildUnassigned();
-            StatusText = UnassignedZ21s.Count > 0
-                ? $"The network search failed; only the simulated Z21 is listed. {ex.Message}"
-                : $"The network search failed; the simulated Z21 is already assigned to a project. {ex.Message}";
             return;
         }
         catch (SocketException ex)
@@ -199,6 +201,15 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
         {
             UnassignedZ21s.Add(new Z21AssignmentCandidate(
                 z21.IpAddress, z21.Port, z21.SerialNumber, SimulatedZ21DiscoveryService.IsOwnEntry(z21)));
+        }
+
+        if (_searchFailureMessage is { } failure)
+        {
+            // The fallback list changes with every assignment, so the failure text follows it.
+            StatusText = UnassignedZ21s.Count > 0
+                ? $"The network search failed; only the simulated Z21 is listed. {failure}"
+                : $"The network search failed; the simulated Z21 is already assigned to a project. {failure}";
+            return;
         }
 
         if (!_hasSearched)

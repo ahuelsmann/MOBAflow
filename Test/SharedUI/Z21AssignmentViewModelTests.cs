@@ -278,6 +278,32 @@ internal sealed class Z21AssignmentViewModelTests
     }
 
     [Test]
+    public async Task AfterANetworkSearchFailure_TheStatusFollowsTheSimulatedZ21sAssignment()
+    {
+        var discovery = new Mock<IZ21DiscoveryService>();
+        discovery.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Z21NetworkSearchFailedException(
+                (DiscoveredZ21[])[SimulatedZ21DiscoveryService.SimulatedZ21],
+                new System.Net.Sockets.SocketException(10050)));
+        var session = CreateSession(TwoProjects(firstProjectZ21: string.Empty));
+        var viewModel = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
+        await viewModel.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
+        var project = session.SolutionViewModel!.Projects[0];
+
+        viewModel.AssignToProject(viewModel.UnassignedZ21s[0], project);
+        var afterAssigning = viewModel.StatusText;
+        project.Z21IpAddress = string.Empty;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterAssigning,
+                Does.StartWith("The network search failed; the simulated Z21 is already assigned to a project."));
+            Assert.That(viewModel.UnassignedZ21s, Has.Count.EqualTo(1));
+            Assert.That(viewModel.StatusText, Does.StartWith("The network search failed; only the simulated Z21 is listed."));
+        }
+    }
+
+    [Test]
     public void OneZ21AddressEdit_SavesAndRecreatesTheRuntimeOnce()
     {
         // The derived Z21 summary and simulated flag change with the address; they are not edits of their own.

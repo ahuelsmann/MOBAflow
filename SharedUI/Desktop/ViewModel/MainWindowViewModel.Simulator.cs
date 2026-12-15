@@ -43,9 +43,11 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Gets a value indicating whether the active connection is the simulated Z21: the latest runtime snapshot belongs
-    /// to the selected project, reports a connection and carries the simulated device's serial number. The selected
-    /// project's address alone never makes a connection simulated, because the selection changes before the new
-    /// project's runtime publishes its first snapshot.
+    /// to the selected project, reports a connection, the project is assigned to the simulator address (the transport
+    /// selector routes only that address to the simulator) and the snapshot carries the simulated device's serial
+    /// number, or no serial number yet ("-") right after connecting. Neither the address nor the serial number alone is
+    /// enough: the selection changes before the new project's runtime publishes its first snapshot, and a real Z21
+    /// could report the same serial number.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Z21StatusAccessibleName))]
@@ -70,6 +72,9 @@ public partial class MainWindowViewModel
     public string Z21StatusAccessibleName => NamesTheZ21Simulated
         ? $"Simulated Z21, no hardware: {StatusText}"
         : $"Z21: {StatusText}";
+
+    /// <summary>The runtime reports "-" until the Z21 has answered the serial number request.</summary>
+    private const string SerialNumberNotYetKnown = "-";
 
     private static readonly string SimulatedSerialNumber =
         SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture);
@@ -101,18 +106,19 @@ public partial class MainWindowViewModel
 
     private void ApplySimulatorConnection(MobaRuntimeSnapshot snapshot)
     {
-        IsSimulatedZ21Connected = _z21TransportPolicy is { Mode: not Z21TransportMode.Off }
-            && _session.SelectedProject is { } selected
-            && snapshot.ProjectId == selected.Model.Id
+        IsSimulatedZ21Connected = ComputeIsSimulatedZ21Selected()
+            && snapshot.ProjectId == _session.SelectedProject!.Model.Id
             && snapshot.IsConnected
-            && string.Equals(snapshot.SerialNumber, SimulatedSerialNumber, StringComparison.Ordinal);
+            && snapshot.SerialNumber is var serialNumber
+            && (string.Equals(serialNumber, SimulatedSerialNumber, StringComparison.Ordinal)
+                || string.Equals(serialNumber, SerialNumberNotYetKnown, StringComparison.Ordinal));
     }
 
     private void OnSessionChangedForZ21Simulator(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ISolutionSession.SelectedProject))
         {
-            // Only the tag follows the selection; the connection state waits for the new runtime's own snapshot.
+            // The assignment of the new project is known at once; the connection state waits for its own snapshot.
             IsSimulatedZ21Connected = false;
             IsSimulatedZ21Selected = ComputeIsSimulatedZ21Selected();
         }
@@ -125,6 +131,7 @@ public partial class MainWindowViewModel
             || (sender is ProjectViewModel && e.PropertyName == nameof(ProjectViewModel.Z21IpAddress)))
         {
             IsSimulatedZ21Selected = ComputeIsSimulatedZ21Selected();
+            ApplySimulatorConnection(_latestRuntimeSnapshot);
         }
     }
 
