@@ -260,7 +260,7 @@ internal static class CommandViewModelTests
     [TestCase("04 00 10 00 FF", TestName = "{m}(RawIncompleteFrame_TrailingJunk_ShowsTheNotCompleteMessage)")]
     public static void RawIncompleteFrame_WithoutEncodingOrAddress_ShowsAWarningAndIsNotSent(string hex)
     {
-        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.FrameTestData.Hex(hex)) });
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Convert.FromHexString(hex.Replace(" ", string.Empty, StringComparison.Ordinal))) });
 
         using (Assert.EnterMultipleScope())
         {
@@ -277,7 +277,7 @@ internal static class CommandViewModelTests
     [TestCase("04 00 10 00 04 00 1A 00", TestName = "{m}(RawCompleteFrame_TwoFrames_ShowsNoMessage)")]
     public static void RawCompleteFrame_ShowsNoWarning(string hex)
     {
-        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.FrameTestData.Hex(hex)) });
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Convert.FromHexString(hex.Replace(" ", string.Empty, StringComparison.Ordinal))) });
 
         using (Assert.EnterMultipleScope())
         {

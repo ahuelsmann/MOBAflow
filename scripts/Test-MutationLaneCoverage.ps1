@@ -147,6 +147,14 @@ foreach ($selected in $selectedLanes) {
     if ($missing.Count -gt 0) {
         throw "Registered tests missing from Stryker host '$($selected.name)':`n - $($missing -join "`n - ")"
     }
+    # Stryker drops a renamed case from its report unless the name keeps the method name, and the run guard then rejects
+    # the whole lane (#588). Only "{m}..." names are allowed; task branches skip the lanes, so this is checked here.
+    $renamed = @($expectedFiles | Where-Object {
+        (Get-Content -Raw -LiteralPath $_) -cmatch '\bTestName\s*=\s*(?![\s=]|"\{m\})|\.SetName\(\s*(?!\s|"\{m\})'
+    })
+    if ($renamed.Count -gt 0) {
+        throw "Test case names without the method name in lane '$($selected.name)'; use TestName = `"{m}(label)`" or SetArgDisplayNames:`n - $($renamed -join "`n - ")"
+    }
     Write-Host "Active lane '$($selected.name)': all $($expectedFiles.Count) registered test files are compiled."
     if ($PassThru) {
         [pscustomobject] @{
