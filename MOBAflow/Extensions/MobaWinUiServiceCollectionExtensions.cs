@@ -227,8 +227,9 @@ public static class MobaWinUiServiceCollectionExtensions
     /// </summary>
     private static void AddMobaWinUiZ21Transports(this IServiceCollection services)
     {
+        // Without the settings service (a partial composition) the configured settings are the loaded ones.
         services.AddSingleton(sp => Z21TransportPolicy.FromStartup(
-            sp.GetRequiredService<ISettingsService>().GetSettings().Z21.Simulator.Enabled,
+            (sp.GetService<ISettingsService>()?.GetSettings() ?? sp.GetRequiredService<AppSettings>()).Z21.Simulator.Enabled,
             Environment.GetCommandLineArgs()));
         services.AddSingleton<IUdpClientWrapper>(CreateZ21Transport);
         services.AddSingleton<IZ21DiscoveryService>(sp => new SimulatedZ21DiscoveryService(
