@@ -69,6 +69,7 @@ internal static class WorkflowFixtureFrameGuardTests
             void Options() { var a = Convert.ToBase64String(new byte[] { 4, 0, 16, 0 }, Base64FormattingOptions.None); }
             void OptionsInVariable() { var a = Convert.ToBase64String(new byte[] { 0x0C }, options); }
             void OptionsNamedFirst() { var a = Convert.ToBase64String(options: o, inArray: new byte[] { 0x0D }); }
+            void SpanOptionsReversed() { var a = Convert.ToBase64String(options: o, bytes: [0x0E]); var b = Convert.ToBase64String(bytes: [0x0F]); }
             void SizedZero() { var a = Convert.ToBase64String(new byte[0u]); }
             void Widths() { var a = Convert.ToBase64String([(byte)0u, 0x05L, 7UL, 255, 1u]); var b = Convert.ToBase64String([256, 1]); }
         #if WINDOWS
@@ -90,6 +91,7 @@ internal static class WorkflowFixtureFrameGuardTests
         "N.Samples.Options:04 00 10 00",
         "N.Samples.OptionsInVariable:0C",
         "N.Samples.OptionsNamedFirst:0D",
+        "N.Samples.SpanOptionsReversed:0E", "N.Samples.SpanOptionsReversed:0F",
         "N.Samples.SizedZero:<empty>",
         "N.Samples.Widths:00 05 07 FF 01",
         "N.Samples.OnlyOnWindows:0B",
@@ -285,7 +287,7 @@ internal static class WorkflowFixtureFrameGuardTests
                 // the offset and length overloads (3 or 4 arguments) are not evaluated.
                 if (arguments.Count == 2)
                 {
-                    scanned = arguments.FirstOrDefault(argument => argument.NameColon?.Name.Identifier.Text == "inArray") ?? arguments[0];
+                    scanned = arguments.FirstOrDefault(argument => argument.NameColon?.Name.Identifier.Text is "inArray" or "bytes") ?? arguments[0];
                 }
                 else
                 {
