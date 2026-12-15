@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Backend.Simulation;
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 using Network;
 
 using System.Net;
@@ -19,16 +22,25 @@ using System.Net.Sockets;
 /// A refused connect creates no transport and therefore no socket. A failed simulated connect is reported as it is
 /// and never falls back to the real transport. Transports are created on first use and decided on a private copy of
 /// the address, so a caller that changes its instance afterwards cannot redirect the connection.
+/// <see cref="Dispose"/> disposes every created transport even when one fails; it logs each failure and never throws.
 /// </summary>
 public sealed class Z21TransportSelector : IUdpClientWrapper
 {
+    private const int NoTransport = 0;
+    private const int RealTransport = 1;
+    private const int SimulatedTransport = 2;
+
+    private static readonly Action<ILogger, Exception?> LogDisposeFailed = LoggerMessage.Define(
+        LogLevel.Warning, new EventId(1, nameof(LogDisposeFailed)), "Disposing a Z21 transport failed");
+
     private readonly Z21TransportPolicy _policy;
     private readonly Func<IUdpClientWrapper> _createRealTransport;
     private readonly Func<IUdpClientWrapper> _createSimulatedTransport;
+    private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private IUdpClientWrapper? _real;
     private IUdpClientWrapper? _simulated;
-    private IUdpClientWrapper? _active;
+    private int _activeTransport;
     private bool _disposed;
 
     /// <summary>
@@ -37,10 +49,12 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     /// <param name="policy">The startup transport policy; it never changes while the process runs.</param>
     /// <param name="createRealTransport">Creates the real UDP transport, at most once and only when it is needed.</param>
     /// <param name="createSimulatedTransport">Creates the in-process simulated transport, at most once and only when it is needed.</param>
+    /// <param name="logger">Logger for transports that fail to dispose; none when omitted.</param>
     public Z21TransportSelector(
         Z21TransportPolicy policy,
         Func<IUdpClientWrapper> createRealTransport,
-        Func<IUdpClientWrapper> createSimulatedTransport)
+        Func<IUdpClientWrapper> createSimulatedTransport,
+        ILogger<Z21TransportSelector>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(createRealTransport);
@@ -48,13 +62,26 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
         _policy = policy;
         _createRealTransport = createRealTransport;
         _createSimulatedTransport = createSimulatedTransport;
+        _logger = logger ?? (ILogger)NullLogger.Instance;
     }
 
     /// <inheritdoc />
     public event EventHandler<UdpReceivedEventArgs>? Received;
 
     /// <inheritdoc />
-    public bool IsConnected => Volatile.Read(ref _active) is { IsConnected: true };
+    public bool IsConnected => Active is { IsConnected: true };
+
+    /// <summary>Gets the transport of the current connection; it is one of the two created transports.</summary>
+    private IUdpClientWrapper? Active
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return ActiveLocked();
+            }
+        }
+    }
 
     /// <inheritdoc />
     public async Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default)
@@ -73,8 +100,8 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
             transport = useSimulator
                 ? _simulated ??= Subscribe(_createSimulatedTransport())
                 : _real ??= Subscribe(_createRealTransport());
-            previous = _active;
-            _active = transport;
+            previous = ActiveLocked();
+            _activeTransport = useSimulator ? SimulatedTransport : RealTransport;
         }
 
         // The other transport of a former connection ends before this one starts.
@@ -90,15 +117,15 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     public Task SendAsync(byte[] data, CancellationToken cancellationToken = default, int maxRetries = 3)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var active = Volatile.Read(ref _active) ?? throw new UdpNotConnectedException();
+        var active = Active ?? throw new UdpNotConnectedException();
         return active.SendAsync(data, cancellationToken, maxRetries);
     }
 
     /// <inheritdoc />
-    public Task StopAsync() => Volatile.Read(ref _active)?.StopAsync() ?? Task.CompletedTask;
+    public Task StopAsync() => Active?.StopAsync() ?? Task.CompletedTask;
 
     /// <inheritdoc />
-    /// <remarks>Every created transport is disposed, even when one fails; all failures are rethrown together.</remarks>
+    /// <remarks>Every created transport is disposed, even when one fails; each failure is logged.</remarks>
     public void Dispose()
     {
         IUdpClientWrapper?[] transports;
@@ -111,10 +138,9 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
 
             _disposed = true;
             transports = [_real, _simulated];
-            _active = null;
+            _activeTransport = NoTransport;
         }
 
-        List<Exception>? failures = null;
         foreach (var transport in transports.OfType<IUdpClientWrapper>())
         {
             transport.Received -= OnTransportReceived;
@@ -124,15 +150,18 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                (failures ??= []).Add(ex);
+                // Dispose never throws; the next transport is still disposed.
+                LogDisposeFailed(_logger, ex);
             }
         }
-
-        if (failures is not null)
-        {
-            throw new AggregateException("Disposing the Z21 transports failed.", failures);
-        }
     }
+
+    private IUdpClientWrapper? ActiveLocked() => _activeTransport switch
+    {
+        RealTransport => _real,
+        SimulatedTransport => _simulated,
+        _ => null
+    };
 
     private static IPAddress Snapshot(IPAddress address) =>
         address.AddressFamily == AddressFamily.InterNetworkV6
@@ -170,7 +199,7 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     private void OnTransportReceived(object? sender, UdpReceivedEventArgs e)
     {
         // Only the transport of the current connection reaches the subscribers.
-        if (ReferenceEquals(sender, Volatile.Read(ref _active)))
+        if (ReferenceEquals(sender, Active))
         {
             Received?.Invoke(this, e);
         }

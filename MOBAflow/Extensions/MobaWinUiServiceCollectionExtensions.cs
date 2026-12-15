@@ -247,7 +247,8 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<Z21TransportPolicy>(),
             () => new UdpWrapper(loggers.CreateLogger<UdpWrapper>()),
             () => new SimulatedZ21Transport(
-                loggers.CreateLogger<SimulatedZ21Transport>(), new SimulatedZ21Device(), timeProvider));
+                loggers.CreateLogger<SimulatedZ21Transport>(), new SimulatedZ21Device(), timeProvider),
+            loggers.CreateLogger<Z21TransportSelector>());
     }
 
     /// <summary>

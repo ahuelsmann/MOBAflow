@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.Backend;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Moba.Backend.Network;
@@ -16,7 +17,7 @@ using System.Net.Sockets;
 /// a reserved address never reaches a socket, and simulator-only mode blocks every real Z21 (#476).
 /// </summary>
 [TestFixture]
-internal static class Z21TransportSelectorTests
+internal static partial class Z21TransportSelectorTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private static readonly byte[] Handshake = [0x04, 0x00, 0x85, 0x00];
@@ -186,7 +187,7 @@ internal static class Z21TransportSelectorTests
     }
 
     [Test]
-    public static async Task Dispose_DisposesEveryTransport_AndReportsAllFailuresTogether()
+    public static async Task Dispose_DisposesEveryTransport_EvenWhenOneFails_AndLogsEachFailureWithoutThrowing()
     {
         var real = new Mock<IUdpClientWrapper>();
         real.Setup(value => value.ConnectAsync(It.IsAny<IPAddress>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -197,21 +198,29 @@ internal static class Z21TransportSelectorTests
         simulated.Setup(value => value.ConnectAsync(It.IsAny<IPAddress>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         simulated.Setup(value => value.Dispose()).Throws(new IOException("simulated dispose failed"));
+        var logger = new Mock<ILogger<Z21TransportSelector>>();
+        logger.Setup(value => value.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
         var selector = new Z21TransportSelector(
-            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), () => real.Object, () => simulated.Object);
+            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), () => real.Object, () => simulated.Object, logger.Object);
         await selector.ConnectAsync(IPAddress.Parse("192.168.0.111")).ConfigureAwait(false);
         await selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
 
-        var failure = Assert.Throws<AggregateException>(selector.Dispose);
+        Assert.DoesNotThrow(selector.Dispose);
         selector.Dispose();
 
         await Assert.ThrowsAsync<ObjectDisposedException>(
             () => selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress)).ConfigureAwait(false);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(failure!.InnerExceptions, Has.Count.EqualTo(2));
             real.Verify(value => value.Dispose(), Times.Once);
             simulated.Verify(value => value.Dispose(), Times.Once);
+            logger.Verify(value => value.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.Is<Exception>(ex => ex is InvalidOperationException || ex is IOException),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Exactly(2));
+            Assert.That(selector.IsConnected, Is.False);
         }
     }
 
@@ -219,18 +228,18 @@ internal static class Z21TransportSelectorTests
     public static void Constructor_RefusesMissingDependencies()
     {
         var policy = Z21TransportPolicy.Off;
-        Func<IUdpClientWrapper> factory = () => new Mock<IUdpClientWrapper>().Object;
+        static IUdpClientWrapper CreateTransport() => new Mock<IUdpClientWrapper>().Object;
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.Throws<ArgumentNullException>(() => _ = new Z21TransportSelector(null!, factory, factory));
-            Assert.Throws<ArgumentNullException>(() => _ = new Z21TransportSelector(policy, null!, factory));
-            Assert.Throws<ArgumentNullException>(() => _ = new Z21TransportSelector(policy, factory, null!));
+            Assert.Throws<ArgumentNullException>(() => _ = new Z21TransportSelector(null!, CreateTransport, CreateTransport));
+            Assert.Throws<ArgumentNullException>(() => _ = new Z21TransportSelector(policy, null!, CreateTransport));
+            Assert.Throws<ArgumentNullException>(() => _ = new Z21TransportSelector(policy, CreateTransport, null!));
         }
     }
 
     /// <summary>A selector over a real <see cref="UdpWrapper"/> with counted sockets and a real simulated transport.</summary>
-    private sealed class Fixture : IDisposable
+    private sealed partial class Fixture : IDisposable
     {
         private int _realTransports;
         private int _sockets;

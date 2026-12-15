@@ -24,120 +24,61 @@ using System.Net.Sockets;
 /// auto-connect, recovery and discovery (#476).
 /// </summary>
 [TestFixture]
-internal sealed class SimulatorOnlyMixedSolutionTests
+internal static class SimulatorOnlyMixedSolutionTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private static readonly Z21TransportPolicy SimulatorOnly = new(Z21TransportMode.SimulatorOnly);
 
-    private readonly List<Z21> _z21s = [];
-    private int _sockets;
-    private int _realTransports;
-    private Z21ConnectionRegistry _registry = null!;
-    private ProjectRuntimeHost _host = null!;
-
-    [SetUp]
-    public void SetUp()
-    {
-        _z21s.Clear();
-        _sockets = 0;
-        _realTransports = 0;
-        var applicationBus = new EventBus(NullLogger<EventBus>.Instance);
-        _registry = new Z21ConnectionRegistry(
-            () => new ForwardingEventBus(new EventBus(NullLogger<EventBus>.Instance), applicationBus),
-            bus =>
-            {
-                var z21 = TestRuntimes.CreateZ21(CreateSelector(), bus);
-                _z21s.Add(z21);
-                return z21;
-            });
-        var defaults = TestProjectRuntimeHost.CreateServices();
-        var services = new ProjectRuntimeServices
-        {
-            Settings = defaults.Settings,
-            ActionExecutor = defaults.ActionExecutor,
-            WorkflowDependencies = defaults.WorkflowDependencies,
-            SharedExecutionContext = defaults.SharedExecutionContext,
-            StopTransitionService = defaults.StopTransitionService,
-            RuntimeStateStore = defaults.RuntimeStateStore,
-            TimeProvider = defaults.TimeProvider,
-            LoggerFactory = defaults.LoggerFactory,
-            CounterPersistence = defaults.CounterPersistence,
-            TransportPolicy = SimulatorOnly
-        };
-        _host = new ProjectRuntimeHost(
-            new ProjectRuntimeFactory(_registry, services),
-            NullLogger<ProjectRuntimeHost>.Instance,
-            new Moba.Backend.Service.Validation.LocomotiveTrainReferenceAnalyzer());
-    }
-
-    [TearDown]
-    public async Task TearDownAsync()
-    {
-        await _host.DisposeAsync().ConfigureAwait(false);
-        await _registry.DisposeAsync().ConfigureAwait(false);
-    }
-
     [Test]
-    public async Task StartupAutoConnectRecoveryAndDiscovery_ConnectOnlyTheSimulatedProject_WithZeroRealSockets()
+    public static async Task StartupAutoConnectRecoveryAndDiscovery_ConnectOnlyTheSimulatedProject_WithZeroRealSockets()
     {
+        var fixture = new Fixture();
+        await using var lifetime = fixture.ConfigureAwait(false);
+        var host = fixture.Host;
+        var z21s = fixture.Z21s;
         var simulated = TestProjectRuntimeHost.Project("A simulated", "192.0.2.21");
         var station = TestProjectRuntimeHost.Project("B station", "192.168.0.111");
         var yard = TestProjectRuntimeHost.Project("C yard", "10.0.0.5");
+        string? Status(Project project) => host.Get(project.Id)?.Runtime.Current.StatusText;
 
         // Startup and the first auto-connect attempt of every project.
-        await _host.LoadAsync((Project[])[simulated, station, yard]).ConfigureAwait(false);
-        await WaitUntilAsync(() => _host.Get(simulated.Id)!.IsConnected).ConfigureAwait(false);
+        await host.LoadAsync((Project[])[simulated, station, yard]).ConfigureAwait(false);
+        await WaitUntilAsync(() => host.Get(simulated.Id)!.IsConnected).ConfigureAwait(false);
         await WaitUntilAsync(() => Status(station) == Z21TransportPolicy.RealZ21BlockedReason
             && Status(yard) == Z21TransportPolicy.RealZ21BlockedReason).ConfigureAwait(false);
 
         // A later auto-connect round of the blocked projects.
-        await _host.Get(station.Id)!.Runtime.ConnectAsync().ConfigureAwait(false);
-        await _host.Get(yard.Id)!.Runtime.ConnectAsync().ConfigureAwait(false);
+        await host.Get(station.Id)!.Runtime.ConnectAsync().ConfigureAwait(false);
+        await host.Get(yard.Id)!.Runtime.ConnectAsync().ConfigureAwait(false);
 
         // Recovery: the simulated Z21 recovers in process; a real Z21 is refused before any transport.
-        await _z21s[0].RecoverConnectionAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        await z21s[0].RecoverConnectionAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
         await Assert.ThrowsAsync<RealZ21BlockedException>(
-            () => _z21s[1].RecoverConnectionAsync(IPAddress.Parse("192.168.0.111"))).ConfigureAwait(false);
+            () => z21s[1].RecoverConnectionAsync(IPAddress.Parse("192.168.0.111"))).ConfigureAwait(false);
         await Assert.ThrowsAsync<RealZ21BlockedException>(
-            () => _z21s[2].RecoverConnectionAsync(IPAddress.Parse("10.0.0.5"))).ConfigureAwait(false);
+            () => z21s[2].RecoverConnectionAsync(IPAddress.Parse("10.0.0.5"))).ConfigureAwait(false);
 
         // Discovery: only the simulated Z21, the physical scan never runs.
         var localAddresses = new Mock<ILocalIpv4AddressSource>();
-        localAddresses.Setup(value => value.GetCandidateLocalIpv4Addresses()).Returns([IPAddress.Parse("192.168.0.5")]);
-        var discovery = new SimulatedZ21DiscoveryService(SimulatorOnly, new Z21DiscoveryService(localAddresses.Object, CreateSocket));
+        localAddresses.Setup(value => value.GetCandidateLocalIpv4Addresses()).Returns((IPAddress[])[IPAddress.Parse("192.168.0.5")]);
+        var discovery = new SimulatedZ21DiscoveryService(
+            SimulatorOnly, new Z21DiscoveryService(localAddresses.Object, fixture.CreateSocket));
         var found = await discovery.DiscoverAllAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(_z21s, Has.Count.EqualTo(3), "Each project has its own Z21 connection.");
-            Assert.That(_host.Get(simulated.Id)!.IsConnected, Is.True);
-            Assert.That(_host.Get(station.Id)!.IsConnected, Is.False);
-            Assert.That(_host.Get(yard.Id)!.IsConnected, Is.False);
+            Assert.That(z21s, Has.Count.EqualTo(3), "Each project has its own Z21 connection.");
+            Assert.That(host.Get(simulated.Id)!.IsConnected, Is.True);
+            Assert.That(host.Get(station.Id)!.IsConnected, Is.False);
+            Assert.That(host.Get(yard.Id)!.IsConnected, Is.False);
             Assert.That(Status(station), Is.EqualTo(Z21TransportPolicy.RealZ21BlockedReason));
             Assert.That(Status(yard), Is.EqualTo(Z21TransportPolicy.RealZ21BlockedReason));
-            Assert.That(_z21s[1].TrafficMonitor.GetPackets(), Is.Empty, "Not a single datagram to a real Z21.");
-            Assert.That(_z21s[2].TrafficMonitor.GetPackets(), Is.Empty, "Not a single datagram to a real Z21.");
+            Assert.That(z21s[1].TrafficMonitor.GetPackets(), Is.Empty, "Not a single datagram to a real Z21.");
+            Assert.That(z21s[2].TrafficMonitor.GetPackets(), Is.Empty, "Not a single datagram to a real Z21.");
             Assert.That(found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
-            Assert.That(Volatile.Read(ref _realTransports), Is.Zero, "No real transport was ever built.");
-            Assert.That(Volatile.Read(ref _sockets), Is.Zero, "No real socket was ever opened.");
+            Assert.That(fixture.RealTransports, Is.Zero, "No real transport was ever built.");
+            Assert.That(fixture.Sockets, Is.Zero, "No real socket was ever opened.");
         }
-    }
-
-    private string? Status(Project project) => _host.Get(project.Id)?.Runtime.Current.StatusText;
-
-    private Z21TransportSelector CreateSelector() => new(
-        SimulatorOnly,
-        () =>
-        {
-            Interlocked.Increment(ref _realTransports);
-            return new UdpWrapper(NullLogger<UdpWrapper>.Instance, CreateSocket);
-        },
-        () => new SimulatedZ21Transport(NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System));
-
-    private UdpClient CreateSocket()
-    {
-        Interlocked.Increment(ref _sockets);
-        return new UdpClient();
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -152,5 +93,77 @@ internal sealed class SimulatorOnlyMixedSolutionTests
 
             await Task.Delay(20).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// A real <see cref="ProjectRuntimeHost"/> whose Z21 connections use the production client over the transport
+    /// selector in simulator-only mode, with counted real transports and sockets.
+    /// </summary>
+    private sealed class Fixture : IAsyncDisposable
+    {
+        private readonly Z21ConnectionRegistry _registry;
+        private int _sockets;
+        private int _realTransports;
+
+        public Fixture()
+        {
+            var applicationBus = new EventBus(NullLogger<EventBus>.Instance);
+            _registry = new Z21ConnectionRegistry(
+                () => new ForwardingEventBus(new EventBus(NullLogger<EventBus>.Instance), applicationBus),
+                bus =>
+                {
+                    var z21 = TestRuntimes.CreateZ21(CreateSelector(), bus);
+                    Z21s.Add(z21);
+                    return z21;
+                });
+            var defaults = TestProjectRuntimeHost.CreateServices();
+            var services = new ProjectRuntimeServices
+            {
+                Settings = defaults.Settings,
+                ActionExecutor = defaults.ActionExecutor,
+                WorkflowDependencies = defaults.WorkflowDependencies,
+                SharedExecutionContext = defaults.SharedExecutionContext,
+                StopTransitionService = defaults.StopTransitionService,
+                RuntimeStateStore = defaults.RuntimeStateStore,
+                TimeProvider = defaults.TimeProvider,
+                LoggerFactory = defaults.LoggerFactory,
+                CounterPersistence = defaults.CounterPersistence,
+                TransportPolicy = SimulatorOnly
+            };
+            Host = new ProjectRuntimeHost(
+                new ProjectRuntimeFactory(_registry, services),
+                NullLogger<ProjectRuntimeHost>.Instance,
+                new Moba.Backend.Service.Validation.LocomotiveTrainReferenceAnalyzer());
+        }
+
+        public ProjectRuntimeHost Host { get; }
+
+        /// <summary>The Z21 connections in the order the projects were loaded.</summary>
+        public List<Z21> Z21s { get; } = [];
+
+        public int Sockets => Volatile.Read(ref _sockets);
+
+        public int RealTransports => Volatile.Read(ref _realTransports);
+
+        public UdpClient CreateSocket()
+        {
+            Interlocked.Increment(ref _sockets);
+            return new UdpClient();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Host.DisposeAsync().ConfigureAwait(false);
+            await _registry.DisposeAsync().ConfigureAwait(false);
+        }
+
+        private Z21TransportSelector CreateSelector() => new(
+            SimulatorOnly,
+            () =>
+            {
+                Interlocked.Increment(ref _realTransports);
+                return new UdpWrapper(NullLogger<UdpWrapper>.Instance, CreateSocket);
+            },
+            () => new SimulatedZ21Transport(NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System));
     }
 }

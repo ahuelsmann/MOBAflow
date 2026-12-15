@@ -112,7 +112,7 @@ internal static class SimulatedZ21AddressTests
             // Turkish casing maps "i" differently; switches must still match.
             CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
 
-            Assert.That(Z21TransportPolicy.FromStartup(false, ["MOBAflow.exe", argument]).Mode, Is.EqualTo(expected));
+            Assert.That(Z21TransportPolicy.FromStartup(false, (string[])["MOBAflow.exe", argument]).Mode, Is.EqualTo(expected));
         }
         finally
         {
@@ -125,9 +125,9 @@ internal static class SimulatedZ21AddressTests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Z21TransportPolicy.FromStartup(false, []).Mode, Is.EqualTo(Z21TransportMode.Off));
-            Assert.That(Z21TransportPolicy.FromStartup(true, []).Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
-            Assert.That(Z21TransportPolicy.FromStartup(false, [null!, "--z21-simulator"]).Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
+            Assert.That(Z21TransportPolicy.FromStartup(false, Array.Empty<string>()).Mode, Is.EqualTo(Z21TransportMode.Off));
+            Assert.That(Z21TransportPolicy.FromStartup(true, Array.Empty<string>()).Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
+            Assert.That(Z21TransportPolicy.FromStartup(false, (string[])[null!, "--z21-simulator"]).Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
             Assert.Throws<ArgumentNullException>(() => Z21TransportPolicy.FromStartup(false, null!));
         }
     }

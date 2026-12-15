@@ -104,7 +104,7 @@ internal static class SimulatedZ21DiscoveryServiceTests
     private static Mock<IZ21DiscoveryService> Physical()
     {
         var physical = new Mock<IZ21DiscoveryService>();
-        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>())).ReturnsAsync([Real]);
+        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>())).ReturnsAsync((DiscoveredZ21[])[Real]);
         physical.Setup(value => value.DiscoverZ21Async("192.168.0.111", It.IsAny<CancellationToken>())).ReturnsAsync("192.168.0.111");
         return physical;
     }
