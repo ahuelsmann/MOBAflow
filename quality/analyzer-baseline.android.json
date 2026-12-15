@@ -1206,20 +1206,6 @@
       "count": 1
     },
     {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1008",
-      "path": "SharedUI/Configuration/TrainControlSettings.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1034",
-      "path": "SharedUI/Appearance/FunctionBacklightColor.cs",
-      "count": 1
-    },
-    {
       "project": "Common",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
@@ -1231,20 +1217,6 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
       "path": "Common/Discovery/MobApiUdpDiscoveryResponder.cs",
-      "count": 1
-    },
-    {
-      "project": "Contracts",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "Contracts/Runtime/LocomotiveFleetSnapshotComparer.cs",
-      "count": 4
-    },
-    {
-      "project": "Contracts",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "Contracts/Runtime/SignalBoxSnapshotMerge.cs",
       "count": 1
     },
     {
@@ -1297,13 +1269,6 @@
       "count": 1
     },
     {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1805",
-      "path": "SharedUI/Configuration/LayoutSettings.cs",
-      "count": 1
-    },
-    {
       "project": "Common",
       "targetFramework": "net10.0",
       "ruleId": "CA1848",
@@ -1332,27 +1297,6 @@
       "count": 2
     },
     {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA2227",
-      "path": "SharedUI/Configuration/LayoutSettings.cs",
-      "count": 4
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA2227",
-      "path": "SharedUI/Configuration/PageLayoutSettings.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA2227",
-      "path": "SharedUI/Configuration/SettingsPageLayoutSettings.cs",
-      "count": 1
-    },
-    {
       "project": "Common",
       "targetFramework": "net10.0",
       "ruleId": "IDE0005",
@@ -1365,27 +1309,6 @@
       "ruleId": "IDE0007",
       "path": "Common/Discovery/MobApiUdpDiscoveryResponder.cs",
       "count": 4
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0028",
-      "path": "SharedUI/Configuration/LayoutSettings.cs",
-      "count": 4
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0028",
-      "path": "SharedUI/Configuration/PageLayoutSettings.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0028",
-      "path": "SharedUI/Configuration/SettingsPageLayoutSettings.cs",
-      "count": 1
     },
     {
       "project": "Common",
@@ -1434,6 +1357,20 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE2002",
       "path": "Common/Validation/JsonValidationService.cs",
+      "count": 1
+    },
+    {
+      "project": "Contracts",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1062",
+      "path": "Contracts/Runtime/LocomotiveFleetSnapshotComparer.cs",
+      "count": 4
+    },
+    {
+      "project": "Contracts",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1062",
+      "path": "Contracts/Runtime/SignalBoxSnapshotMerge.cs",
       "count": 1
     },
     {
@@ -2392,14 +2329,14 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1001",
-      "path": "SharedUI/Mobile/MobileSolutionStore.cs",
+      "path": "SharedUI/Desktop/Service/SolutionSession.cs",
       "count": 1
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1001",
-      "path": "SharedUI/Desktop/Service/SolutionSession.cs",
+      "path": "SharedUI/Mobile/MobileSolutionStore.cs",
       "count": 1
     },
     {
@@ -2461,6 +2398,13 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
+      "ruleId": "CA1008",
+      "path": "SharedUI/Configuration/TrainControlSettings.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
       "ruleId": "CA1014",
       "path": "<no-location>",
       "count": 1
@@ -2476,99 +2420,8 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1031",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
-      "count": 3
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MauiViewModel.BackgroundService.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
-      "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MauiViewModel.TabUpdates.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MauiViewModel.cs",
-      "count": 5
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MobaflowEndpointLocator.cs",
-      "count": 3
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MobaflowHubSession.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MobileAppLifecycle.cs",
-      "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MobilePhotoUploader.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/Mobile/MobileSolutionSynchronizer.cs",
-      "count": 3
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
       "path": "SharedUI/Desktop/Service/TrackPlanFeedbackHighlighter.cs",
       "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/TrainControl/TrainControlSettingsStore.cs",
-      "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
-      "count": 8
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
-      "count": 1
     },
     {
       "project": "SharedUI",
@@ -2581,14 +2434,14 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1031",
-      "path": "SharedUI/Desktop/ViewModel/MainWindowViewModel.cs",
+      "path": "SharedUI/Desktop/ViewModel/LocomotivesPageViewModel.cs",
       "count": 1
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1031",
-      "path": "SharedUI/Desktop/ViewModel/LocomotivesPageViewModel.cs",
+      "path": "SharedUI/Desktop/ViewModel/MainWindowViewModel.cs",
       "count": 1
     },
     {
@@ -2629,6 +2482,104 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
+      "count": 3
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MauiViewModel.BackgroundService.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MauiViewModel.cs",
+      "count": 5
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
+      "count": 2
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MauiViewModel.TabUpdates.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MobaflowEndpointLocator.cs",
+      "count": 3
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MobaflowHubSession.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MobileAppLifecycle.cs",
+      "count": 2
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MobilePhotoUploader.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/Mobile/MobileSolutionSynchronizer.cs",
+      "count": 3
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/TrainControl/TrainControlSettingsStore.cs",
+      "count": 2
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
+      "count": 8
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1031",
+      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1034",
+      "path": "SharedUI/Appearance/FunctionBacklightColor.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
       "ruleId": "CA1034",
       "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
       "count": 1
@@ -2637,36 +2588,8 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
-      "path": "SharedUI/Helper/EntityEditorHelper.cs",
-      "count": 6
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "SharedUI/Mobile/MauiViewModel.SignalBox.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
       "path": "SharedUI/Desktop/Service/OperatingStateEvaluator.cs",
       "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "SharedUI/Service/SignalBoxRuntimeSync.cs",
-      "count": 2
     },
     {
       "project": "SharedUI",
@@ -2693,13 +2616,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
-      "path": "SharedUI/ViewModel/JourneyViewModel.cs",
-      "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
       "path": "SharedUI/Desktop/ViewModel/LayoutColumnWidthsViewModel.cs",
       "count": 1
     },
@@ -2714,15 +2630,43 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
-      "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
+      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
+      "count": 5
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1062",
+      "path": "SharedUI/Helper/EntityEditorHelper.cs",
+      "count": 6
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1062",
+      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
       "count": 1
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
-      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
-      "count": 5
+      "path": "SharedUI/Mobile/MauiViewModel.SignalBox.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1062",
+      "path": "SharedUI/Service/SignalBoxRuntimeSync.cs",
+      "count": 2
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1062",
+      "path": "SharedUI/ViewModel/JourneyViewModel.cs",
+      "count": 2
     },
     {
       "project": "SharedUI",
@@ -2742,14 +2686,21 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1305",
-      "path": "SharedUI/ViewModel/InPortStatistic.cs",
+      "path": "SharedUI/Desktop/ViewModel/RecorderPageViewModel.cs",
       "count": 1
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1305",
-      "path": "SharedUI/Desktop/ViewModel/RecorderPageViewModel.cs",
+      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
+      "count": 5
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1305",
+      "path": "SharedUI/ViewModel/InPortStatistic.cs",
       "count": 1
     },
     {
@@ -2758,13 +2709,6 @@
       "ruleId": "CA1305",
       "path": "SharedUI/ViewModel/StationViewModel.cs",
       "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1305",
-      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
-      "count": 5
     },
     {
       "project": "SharedUI",
@@ -2778,6 +2722,13 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1716",
       "path": "SharedUI/Interface/DialogChoice.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1805",
+      "path": "SharedUI/Configuration/LayoutSettings.cs",
       "count": 1
     },
     {
@@ -2847,64 +2798,8 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1848",
-      "path": "SharedUI/Mobile/MauiViewModel.BackgroundService.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
-      "count": 4
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/Mobile/MauiViewModel.TabUpdates.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/Mobile/MauiViewModel.cs",
-      "count": 8
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/Mobile/MobileSolutionStore.cs",
-      "count": 10
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/Mobile/SolutionRemoteLoader.cs",
-      "count": 8
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
       "path": "SharedUI/Desktop/Service/TrackPlanFeedbackHighlighter.cs",
       "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
-      "count": 25
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
-      "count": 1
     },
     {
       "project": "SharedUI",
@@ -2958,8 +2853,57 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
-      "ruleId": "CA1859",
-      "path": "SharedUI/Extensions/UiDispatcherServiceCollectionExtensions.cs",
+      "ruleId": "CA1848",
+      "path": "SharedUI/Mobile/MauiViewModel.BackgroundService.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/Mobile/MauiViewModel.cs",
+      "count": 8
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
+      "count": 4
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/Mobile/MauiViewModel.TabUpdates.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/Mobile/MobileSolutionStore.cs",
+      "count": 10
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/Mobile/SolutionRemoteLoader.cs",
+      "count": 8
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
+      "count": 25
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1848",
+      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
       "count": 1
     },
     {
@@ -2972,15 +2916,22 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
-      "ruleId": "CA1873",
-      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
-      "count": 2
+      "ruleId": "CA1859",
+      "path": "SharedUI/Extensions/UiDispatcherServiceCollectionExtensions.cs",
+      "count": 1
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1873",
       "path": "SharedUI/Mobile/MauiViewModel.cs",
+      "count": 2
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1873",
+      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
       "count": 2
     },
     {
@@ -3008,29 +2959,8 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
-      "path": "SharedUI/Mobile/SolutionRemoteLoader.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA2007",
-      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
-      "count": 12
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA2007",
-      "path": "SharedUI/ViewModel/Action/AudioViewModel.cs",
-      "count": 2
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA2007",
       "path": "SharedUI/Desktop/ViewModel/LocomotiveManagementViewModel.cs",
-      "count": 9
+      "count": 6
     },
     {
       "project": "SharedUI",
@@ -3065,13 +2995,55 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2007",
       "path": "SharedUI/Desktop/ViewModel/WorkflowLibraryViewModel.cs",
-      "count": 6
+      "count": 3
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2007",
+      "path": "SharedUI/Mobile/SolutionRemoteLoader.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2007",
+      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
+      "count": 12
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2007",
+      "path": "SharedUI/ViewModel/Action/AudioViewModel.cs",
+      "count": 2
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA2213",
       "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2227",
+      "path": "SharedUI/Configuration/LayoutSettings.cs",
+      "count": 4
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2227",
+      "path": "SharedUI/Configuration/PageLayoutSettings.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2227",
+      "path": "SharedUI/Configuration/SettingsPageLayoutSettings.cs",
       "count": 1
     },
     {
@@ -3106,6 +3078,20 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "IDE0007",
+      "path": "SharedUI/Desktop/Service/TrackPlanFeedbackHighlighter.cs",
+      "count": 11
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0007",
+      "path": "SharedUI/Desktop/ViewModel/PageLayoutViewModel.cs",
+      "count": 2
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0007",
       "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
       "count": 8
     },
@@ -3115,13 +3101,6 @@
       "ruleId": "IDE0007",
       "path": "SharedUI/Mobile/MauiViewModel.cs",
       "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
-      "path": "SharedUI/Desktop/Service/TrackPlanFeedbackHighlighter.cs",
-      "count": 11
     },
     {
       "project": "SharedUI",
@@ -3140,22 +3119,22 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
-      "path": "SharedUI/ViewModel/JourneyViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
-      "path": "SharedUI/Desktop/ViewModel/PageLayoutViewModel.cs",
-      "count": 2
+      "ruleId": "IDE0028",
+      "path": "SharedUI/Configuration/LayoutSettings.cs",
+      "count": 4
     },
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "IDE0028",
-      "path": "SharedUI/Mobile/MauiViewModel.SignalBox.cs",
+      "path": "SharedUI/Configuration/PageLayoutSettings.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0028",
+      "path": "SharedUI/Configuration/SettingsPageLayoutSettings.cs",
       "count": 1
     },
     {
@@ -3171,6 +3150,48 @@
       "ruleId": "IDE0028",
       "path": "SharedUI/Desktop/ViewModel/PageLayoutViewModel.cs",
       "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0028",
+      "path": "SharedUI/Mobile/MauiViewModel.SignalBox.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0290",
+      "path": "SharedUI/Desktop/Service/TrackPlanFeedbackHighlighter.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0290",
+      "path": "SharedUI/Desktop/ViewModel/ColumnViewModel.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0290",
+      "path": "SharedUI/Desktop/ViewModel/LocomotiveManagementViewModel.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0290",
+      "path": "SharedUI/Desktop/ViewModel/PageLayoutViewModel.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "IDE0290",
+      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
+      "count": 2
     },
     {
       "project": "SharedUI",
@@ -3197,21 +3218,7 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "IDE0290",
-      "path": "SharedUI/Desktop/Service/TrackPlanFeedbackHighlighter.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0290",
       "path": "SharedUI/Service/UiThreadEventBusDecorator.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0290",
-      "path": "SharedUI/Desktop/ViewModel/ColumnViewModel.cs",
       "count": 1
     },
     {
@@ -3225,29 +3232,8 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "IDE0290",
-      "path": "SharedUI/Desktop/ViewModel/LocomotiveManagementViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0290",
-      "path": "SharedUI/Desktop/ViewModel/PageLayoutViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0290",
       "path": "SharedUI/ViewModel/SbElementViewModel.cs",
       "count": 5
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0290",
-      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
-      "count": 2
     },
     {
       "project": "SharedUI",
@@ -3280,41 +3266,6 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
-      "ruleId": "IDE2002",
-      "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/Mobile/MauiViewModel.SignalBox.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/Mobile/MauiViewModel.cs",
-      "count": 19
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
-      "count": 21
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
       "ruleId": "MVVMTK0042",
       "path": "SharedUI/Desktop/ViewModel/EventManagerViewModel.cs",
       "count": 3
@@ -3330,29 +3281,8 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "MVVMTK0042",
-      "path": "SharedUI/ViewModel/FunctionButtonViewModel.cs",
-      "count": 4
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/ViewModel/InPortStatistic.cs",
-      "count": 7
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
       "path": "SharedUI/Desktop/ViewModel/LocomotiveManagementViewModel.cs",
       "count": 4
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/ViewModel/LocomotiveViewModel.cs",
-      "count": 6
     },
     {
       "project": "SharedUI",
@@ -3386,13 +3316,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "MVVMTK0042",
-      "path": "SharedUI/ViewModel/ProjectViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
       "path": "SharedUI/Desktop/ViewModel/RecorderPageViewModel.cs",
       "count": 23
     },
@@ -3401,6 +3324,76 @@
       "targetFramework": "net10.0",
       "ruleId": "MVVMTK0042",
       "path": "SharedUI/Desktop/ViewModel/SignalBoxPlanViewModel.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
+      "count": 10
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/Desktop/ViewModel/WorkflowLibraryViewModel.cs",
+      "count": 6
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/Mobile/MauiViewModel.cs",
+      "count": 19
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/Mobile/MauiViewModel.MobaflowConnection.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/Mobile/MauiViewModel.SignalBox.cs",
+      "count": 1
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
+      "count": 21
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/ViewModel/FunctionButtonViewModel.cs",
+      "count": 4
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/ViewModel/InPortStatistic.cs",
+      "count": 7
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/ViewModel/LocomotiveViewModel.cs",
+      "count": 6
+    },
+    {
+      "project": "SharedUI",
+      "targetFramework": "net10.0",
+      "ruleId": "MVVMTK0042",
+      "path": "SharedUI/ViewModel/ProjectViewModel.cs",
       "count": 1
     },
     {
@@ -3421,13 +3414,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "MVVMTK0042",
-      "path": "SharedUI/Desktop/ViewModel/TimetablePageViewModel.cs",
-      "count": 10
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
       "path": "SharedUI/ViewModel/VehicleItemViewModel.cs",
       "count": 3
     },
@@ -3437,13 +3423,6 @@
       "ruleId": "MVVMTK0042",
       "path": "SharedUI/ViewModel/WagonViewModel.cs",
       "count": 5
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "MVVMTK0042",
-      "path": "SharedUI/Desktop/ViewModel/WorkflowLibraryViewModel.cs",
-      "count": 6
     },
     {
       "project": "SharedUI",
