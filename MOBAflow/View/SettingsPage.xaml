@@ -800,6 +800,7 @@
                         <InfoBar
                             IsClosable="False"
                             IsOpen="{x:Bind ViewModel.IsZ21SimulatorRestartPending, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.IsZ21SimulatorRestartPending, Mode=OneWay}"
                             Message="Restart MOBAflow to apply this change."
                             Severity="Informational" />
                     </StackPanel>

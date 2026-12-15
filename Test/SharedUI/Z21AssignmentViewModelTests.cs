@@ -268,6 +268,24 @@ internal sealed class Z21AssignmentViewModelTests
         }
     }
 
+    [TestCase("192.0.2.21", "Station, Simulated Z21, no hardware")]
+    [TestCase("192.168.0.111", "Station, Z21 192.168.0.111:21105")]
+    [TestCase("", "Station, No Z21 assigned")]
+    public void AProjectsAccessibleName_NamesItsZ21_AndTheSimulatedOneAsSuch(string address, string expected)
+    {
+        var project = new ProjectViewModel(new Project { Name = "Station" }, TestViewModelServices.Default);
+        var changes = new List<string?>();
+        project.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        project.Z21IpAddress = address;
+
+        Assert.That(project.AccessibleName, Is.EqualTo(expected));
+        if (address.Length > 0)
+        {
+            Assert.That(changes, Does.Contain(nameof(ProjectViewModel.AccessibleName)));
+        }
+    }
+
     private static Solution TwoProjects(string firstProjectZ21) => new()
     {
         Projects =

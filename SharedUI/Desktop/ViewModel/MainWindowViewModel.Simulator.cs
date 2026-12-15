@@ -34,7 +34,14 @@ public partial class MainWindowViewModel
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Z21StatusAccessibleName))]
+    [NotifyPropertyChangedFor(nameof(ShowSimulatedZ21Tag))]
     public partial bool IsSimulatedZ21Selected { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the status bar shows the "Simulated" tag; in simulator-only mode its own tag
+    /// already says so, which keeps the status bar short.
+    /// </summary>
+    public bool ShowSimulatedZ21Tag => IsSimulatedZ21Selected && !IsSimulatorOnlyMode;
 
     /// <summary>
     /// Gets the text of the status bar's polite live region: set once when the simulated Z21 connects, empty otherwise.
@@ -86,6 +93,7 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(Z21StatusAccessibleName));
                 break;
             case nameof(IsConnected):
+            case nameof(IsSimulatedZ21Selected):
                 Z21SimulatorAnnouncement = IsConnected && IsSimulatedZ21Selected
                     ? SimulatedZ21ConnectedAnnouncement
                     : string.Empty;

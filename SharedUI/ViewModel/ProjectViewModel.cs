@@ -67,6 +67,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     {
         // Synchronize back to Model
         Model.Name = value;
+        OnPropertyChanged(nameof(AccessibleName));
     }
 
     /// <summary>
@@ -83,6 +84,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
                 Z21SerialNumber = null;
                 OnPropertyChanged(nameof(Z21Summary));
                 OnPropertyChanged(nameof(IsZ21Simulated));
+                OnPropertyChanged(nameof(AccessibleName));
                 RemoveZ21Command.NotifyCanExecuteChanged();
             }
         }
@@ -99,6 +101,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
             if (SetProperty(Model.Z21.Port, value, Model.Z21, (z21, port) => z21.Port = port))
             {
                 OnPropertyChanged(nameof(Z21Summary));
+                OnPropertyChanged(nameof(AccessibleName));
             }
         }
     }
@@ -127,6 +130,14 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     /// station. Other addresses of the reserved simulation range are not the simulator.
     /// </summary>
     public bool IsZ21Simulated => SimulatedZ21Address.IsSimulatorAddress(Z21IpAddress);
+
+    /// <summary>
+    /// Gets the name screen readers announce for the project in lists: its name and its Z21, with the simulated Z21
+    /// named as such.
+    /// </summary>
+    public string AccessibleName => IsZ21Simulated
+        ? $"{Name}, Simulated Z21, no hardware"
+        : $"{Name}, {Z21Summary}";
 
     /// <summary>
     /// Removes the Z21 assignment so the Z21 can be assigned to another project.

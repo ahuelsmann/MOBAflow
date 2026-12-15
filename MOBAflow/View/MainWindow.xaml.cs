@@ -276,6 +276,25 @@ public sealed partial class MainWindow
             FrameworkElementAutomationPeer.FromElement(OperatingStateBadgeText)
                 ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
+        else if (e.PropertyName == nameof(MainWindowViewModel.Z21SimulatorAnnouncement))
+        {
+            AnnounceZ21Simulator(ViewModel.Z21SimulatorAnnouncement);
+        }
+    }
+
+    // #476: one polite notification when the simulated Z21 connects; no hidden element stays in the scan order.
+    private void AnnounceZ21Simulator(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || TryGetAutomationPeer(MainNavigation) is not { } peer)
+        {
+            return;
+        }
+
+        peer.RaiseNotificationEvent(
+            AutomationNotificationKind.Other,
+            AutomationNotificationProcessing.MostRecent,
+            text,
+            "Z21Simulator");
     }
 
     private void OnRootGridActualThemeChanged(FrameworkElement sender, object args)

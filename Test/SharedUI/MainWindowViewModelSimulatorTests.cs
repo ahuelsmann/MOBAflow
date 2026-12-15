@@ -13,11 +13,14 @@ using Moba.SharedUI.Service;
 using Moba.Test.Helpers;
 using Moq;
 
+using System.Diagnostics.CodeAnalysis;
+
 /// <summary>
 /// The status bar tells apart the simulated Z21 and a real command station, names it first for screen readers,
 /// announces a simulated connection politely and shows when real Z21 command stations are blocked (#476).
 /// </summary>
 [TestFixture]
+[SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "NUnit creates this fixture through reflection.")]
 internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
 {
     private const string Simulator = "192.0.2.21";
@@ -104,6 +107,35 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
             Assert.That(viewModel.IsSimulatorOnlyMode, Is.True);
             Assert.That(MainWindowViewModel.SimulatorOnlyTagText, Is.EqualTo("Simulator-only mode – real Z21 blocked"));
             Assert.That(viewModel.IsSimulatedZ21Selected, Is.False);
+        }
+    }
+
+    [TestCase(Z21TransportMode.SimulatorEnabled, true)]
+    [TestCase(Z21TransportMode.SimulatorOnly, false)]
+    public void TheSimulatedTagGivesWayToTheSimulatorOnlyTag(Z21TransportMode mode, bool showsSimulatedTag)
+    {
+        var (viewModel, _, _) = Create(mode, Simulator);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsSimulatedZ21Selected, Is.True);
+            Assert.That(viewModel.ShowSimulatedZ21Tag, Is.EqualTo(showsSimulatedTag));
+        }
+    }
+
+    [Test]
+    public void SelectingAProjectOnTheSimulatedZ21_WhileConnected_AnnouncesIt()
+    {
+        var (viewModel, eventBus, session) = Create(Z21TransportMode.SimulatorEnabled, RealZ21, secondProjectZ21: Simulator);
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
+        var beforeSelection = viewModel.Z21SimulatorAnnouncement;
+
+        session.SelectedProject = session.SolutionViewModel!.Projects[1];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(beforeSelection, Is.Empty);
+            Assert.That(viewModel.Z21SimulatorAnnouncement, Is.EqualTo(MainWindowViewModel.SimulatedZ21ConnectedAnnouncement));
         }
     }
 
