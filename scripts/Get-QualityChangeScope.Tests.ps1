@@ -526,4 +526,15 @@ finally {
     Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
 }
 
+# Task-branch pushes diff against the merge-base with a freshly fetched origin/main. The checkout depth must be a
+# string ('0' is truthy in an Actions expression, a bare 0 is falsy and would silently give depth 20), and a failed
+# fetch must take the run-everything fallback instead of using a stale origin/main.
+if ($workflowText -notmatch "fetch-depth: \$\{\{[^}]*&& '0' \|\| '20' \}\}") {
+    throw "quality.yml must give task-branch pushes fetch-depth '0' as a string expression."
+}
+if ($workflowText -notmatch '(?s)git fetch --no-tags origin ''\+refs/heads/main:refs/remotes/origin/main''[^\n]*\n\s*if \(\$LASTEXITCODE -eq 0\) \{\s*\$mergeBase') {
+    throw 'quality.yml must check the git fetch exit code before computing the merge-base.'
+}
+$checks++
+
 Write-Host "Quality change scope self-tests passed ($checks checks)."

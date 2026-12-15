@@ -68,7 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A task-branch push diffs against the merge-base with origin/main, which needs the full history.
-          fetch-depth: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 0 || 20 }}
+          fetch-depth: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && '0' || '20' }}
 
       - name: Classify changed paths
         id: scope
@@ -88,12 +88,17 @@ jobs:
           if ($env:EVENT_NAME -eq 'push' -and $env:EVENT_REF -ne 'refs/heads/main') {
             # Task branch: github.event.before is all zeros on the first push, so compare with the merge-base of
             # origin/main instead. A missing main or merge-base falls through to the fail-closed run-everything outputs.
+            # A failed fetch could leave a stale origin/main and narrow the scope, so any failure runs everything.
             git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' 2>$null | Out-Null
-            $mergeBase = (git merge-base refs/remotes/origin/main $env:EVENT_SHA 2>$null | Select-Object -First 1)
-            if ($LASTEXITCODE -eq 0 -and $mergeBase -match '^[0-9a-f]{40}$') {
-              ./scripts/Get-QualityChangeScope.ps1 -BaseRef $mergeBase -HeadRef $env:EVENT_SHA | Out-Null
-              exit 0
+            if ($LASTEXITCODE -eq 0) {
+              $mergeBase = (git merge-base refs/remotes/origin/main $env:EVENT_SHA 2>$null | Select-Object -First 1)
+              if ($LASTEXITCODE -eq 0 -and $mergeBase -match '^[0-9a-f]{40}$') {
+                Write-Host "Task branch scope: merge-base with origin/main is $mergeBase"
+                ./scripts/Get-QualityChangeScope.ps1 -BaseRef $mergeBase -HeadRef $env:EVENT_SHA | Out-Null
+                exit 0
+              }
             }
+            Write-Host 'Task branch scope: fetch or merge-base failed, running every scoped job.'
           }
           elseif ($env:EVENT_NAME -eq 'push' -and
               $env:EVENT_BEFORE -match '^[0-9a-f]{40}$' -and
