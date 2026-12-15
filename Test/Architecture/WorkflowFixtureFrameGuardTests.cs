@@ -13,58 +13,83 @@ using System.Text.Json;
 /// <summary>
 /// Keeps placeholder bytes out of Command fixtures (#582): a raw Command action must carry a complete Z21 frame, so
 /// a byte literal that is not one has to be a named negative vector. The test sources are parsed with Roslyn (already
-/// referenced by the architecture tests, which is also why this fixture lives under Test/Architecture and not in the Backend mutation lane) instead of regular expressions, so nested collection expressions and the
-/// enclosing test method are known exactly.
+/// referenced by the architecture tests; that is also why this fixture lives under Test/Architecture and not in the
+/// Backend mutation lane) instead of regular expressions, so nested collection expressions, the enclosing type and the
+/// enclosing test method are known exactly. Each file is parsed twice, without and with the <c>WINDOWS</c> symbol (the
+/// only symbol the test sources use in <c>#if</c>), and the records are merged.
 /// Scanned: string literals assigned to <c>BytesBase64</c>, and every all-numeric array or collection literal inside a
 /// <c>Convert.ToBase64String(...)</c> or <c>CreateCommandWorkflow(...)</c> call (also nested, as in <c>[[0x00]]</c>);
-/// plus <c>bytesBase64</c> values in the test JSON files. Known limit: bytes passed through variables or helpers
-/// (<c>ToBase64String(bytes)</c>, <c>Hex("...")</c>, <c>[TestCase]</c> strings) are not literals and are not checked; such
-/// a fixture fails its own test as soon as it runs through the planner, so the scanner is not extended for it.
+/// plus <c>bytesBase64</c> values in the test JSON files. Empty payloads, undecodable Base64 and the offset overloads
+/// of <c>ToBase64String</c> are reported as records of their own (<c>&lt;empty&gt;</c>, <c>&lt;undecodable&gt;</c>,
+/// <c>&lt;unsupported&gt;</c>) so they are never silently skipped. Known limit: bytes passed through variables or
+/// helpers (<c>ToBase64String(bytes)</c>, <c>Hex("...")</c>, <c>[TestCase]</c> strings) are not literals and are not
+/// checked; such a fixture fails its own test as soon as it runs through the planner, so the scanner is not extended
+/// for it.
 /// </summary>
 [TestFixture]
 internal static class WorkflowFixtureFrameGuardTests
 {
+    private const string EmptyPayload = "<empty>";
+    private const string UndecodablePayload = "<undecodable>";
+    private const string UnsupportedPayload = "<unsupported>";
+
     private static readonly string[] ScannedInvocations = ["ToBase64String", "CreateCommandWorkflow"];
 
     /// <summary>
-    /// Intentional negative inputs, scoped to the named test method (or field/property) of one file; a same-valued
-    /// literal in any other method is still reported. Each entry carries its reason.
+    /// Intentional negative inputs, scoped to repository-relative file, qualified type, test method (or field/property)
+    /// and bytes; a same-valued literal anywhere else is still reported. Each entry carries its reason.
     /// </summary>
-    private static readonly Dictionary<(string File, string Member, string Hex), string> NamedNegativeVectors = new()
+    private static readonly Dictionary<ExemptionKey, string> NamedNegativeVectors = new()
     {
-        [("WorkflowEffectPlannerTests.cs", "Plan_RawIncompleteFrameOnAnAddressedLegacyDrive_KeepsTheDirectionMessage", "00")] = "an address makes it a legacy drive action",
-        [("WorkflowEffectPlannerTests.cs", "Plan_Encoding2WithAddress_IsUnaffectedByStoredIncompleteBytes", "00")] = "Encoding 2 builds its own bytes and ignores the stored ones",
-        [("CommandViewModelTests.cs", "EncodingOtherThan2_WithoutAddress_ShowsNotSupportedAndIsNotSent", "01 02 03")] = "Encoding 3 shows the not-supported message",
-        [("CommandViewModelTests.cs", "StateMessages_UsePlainWordsInsteadOfEncodingJargon", "01 02 03")] = "Encoding 3 shows the not-supported message",
-        [("CommandViewModelTests.cs", "EnteringAnAddressOnAPlaceholderCommand_StartsAFreshEncoding2ActionWithoutAskingToConfirm", "00")] = "placeholder command editor test",
-        [("CommandViewModelTests.cs", "RawIncompleteFrame_EnteringAnAddress_SwitchesToTheDrivePathAndClearsTheRawWarning", "00")] = "incomplete-frame editor test",
-        [("CommandViewModelTests.cs", "RawIncompleteFrame_DoesNotOverrideTheOlderMessages", "00")] = "incomplete-frame editor test",
-        [("WorkflowsHistoryTests.cs", "EnteringAnAddressOnAPlaceholderCommand_IsOneUndoableStepThatRestoresThePlaceholder", "00")] = "placeholder command history test",
+        [new("Test/Backend/WorkflowEffectPlannerTests.cs", "Moba.Test.Backend.WorkflowEffectPlannerTests", "Plan_RawIncompleteFrameOnAnAddressedLegacyDrive_KeepsTheDirectionMessage", "00")] = "an address makes it a legacy drive action",
+        [new("Test/Backend/WorkflowEffectPlannerTests.cs", "Moba.Test.Backend.WorkflowEffectPlannerTests", "Plan_Encoding2WithAddress_IsUnaffectedByStoredIncompleteBytes", "00")] = "Encoding 2 builds its own bytes and ignores the stored ones",
+        [new("Test/SharedUI/CommandViewModelTests.cs", "Moba.Test.SharedUI.CommandViewModelTests", "EncodingOtherThan2_WithoutAddress_ShowsNotSupportedAndIsNotSent", "01 02 03")] = "Encoding 3 shows the not-supported message",
+        [new("Test/SharedUI/CommandViewModelTests.cs", "Moba.Test.SharedUI.CommandViewModelTests", "StateMessages_UsePlainWordsInsteadOfEncodingJargon", "01 02 03")] = "Encoding 3 shows the not-supported message",
+        [new("Test/SharedUI/CommandViewModelTests.cs", "Moba.Test.SharedUI.CommandViewModelTests", "EnteringAnAddressOnAPlaceholderCommand_StartsAFreshEncoding2ActionWithoutAskingToConfirm", "00")] = "placeholder command editor test",
+        [new("Test/SharedUI/CommandViewModelTests.cs", "Moba.Test.SharedUI.CommandViewModelTests", "RawIncompleteFrame_EnteringAnAddress_SwitchesToTheDrivePathAndClearsTheRawWarning", "00")] = "incomplete-frame editor test",
+        [new("Test/SharedUI/CommandViewModelTests.cs", "Moba.Test.SharedUI.CommandViewModelTests", "RawIncompleteFrame_DoesNotOverrideTheOlderMessages", "00")] = "incomplete-frame editor test",
+        [new("Test/SharedUI/WorkflowsHistoryTests.cs", "Moba.Test.SharedUI.SolutionSessionHistoryTests", "EnteringAnAddressOnAPlaceholderCommand_IsOneUndoableStepThatRestoresThePlaceholder", "00")] = "placeholder command history test",
     };
 
-    private static readonly string[] ExpectedSourceVectors =
-    [
-        "Fourth:01 02 03",
-        "First:00", "First:04 00 10 00",
-        "Second:01", "Second:04 00 10 00",
-        "Third:00 01", "Third:02",
-        "Field:03",
-    ];
-
-    private static readonly string[] ExpectedJsonVectors = ["01 02 03", "04 00 10 00"];
-
     private const string NestedSample = """
+        namespace N;
+
         class Samples
         {
             void First() { var workflow = CreateCommandWorkflow([[0x00], [4, 0, 16, 0]]); }
             void Second() { var workflow = CreateCommandWorkflow((byte[][])[new byte[] { 0x01 }, new byte[] { 4, 0, 16, 0 }]); }
             void Third() { var text = Convert.ToBase64String(new byte[] { 0x00, 0x01 }) + Convert.ToBase64String([0x02]); }
             void Fourth() { var action = new WorkflowAction { Command = new() { BytesBase64 = "AQID" } }; }
-            void Fifth() { var skipped = Convert.ToBase64String([.. frame]) + Convert.ToBase64String([]) + Convert.ToBase64String(Build()); }
+            void Fifth() { var skipped = Convert.ToBase64String([.. frame]) + Convert.ToBase64String(Build()); }
             void Sixth() { var other = new byte[] { 0x09 }; }
             static readonly string Field = Convert.ToBase64String([0x03]);
+            void Empty() { var a = Convert.ToBase64String([]); var b = Convert.ToBase64String(new byte[0]); var c = CreateCommandWorkflow([[]]); var d = CreateCommandWorkflow([]); }
+            void Strings() { var a = new() { BytesBase64 = "!!!" }; var b = new() { BytesBase64 = "" }; }
+            void Offsets() { var a = Convert.ToBase64String(new byte[] { 4, 0, 16, 0 }, 0, 4); var b = Convert.ToBase64String([0x08], 0, 1, Base64FormattingOptions.None); }
+            void Options() { var a = Convert.ToBase64String(new byte[] { 4, 0, 16, 0 }, Base64FormattingOptions.None); }
+            void Widths() { var a = Convert.ToBase64String([(byte)0u, 0x05L, 7UL, 255, 1u]); var b = Convert.ToBase64String([256, 1]); }
+        #if WINDOWS
+            void OnlyOnWindows() { var a = Convert.ToBase64String([0x0B]); }
+        #endif
         }
         """;
+
+    private static readonly string[] ExpectedSourceVectors =
+    [
+        "N.Samples.First:00", "N.Samples.First:04 00 10 00",
+        "N.Samples.Second:01", "N.Samples.Second:04 00 10 00",
+        "N.Samples.Third:00 01", "N.Samples.Third:02",
+        "N.Samples.Fourth:01 02 03",
+        "N.Samples.Field:03",
+        "N.Samples.Empty:<empty>",
+        "N.Samples.Strings:<undecodable>", "N.Samples.Strings:<empty>",
+        "N.Samples.Offsets:<unsupported>",
+        "N.Samples.Options:04 00 10 00",
+        "N.Samples.Widths:00 05 07 FF 01",
+        "N.Samples.OnlyOnWindows:0B",
+    ];
+
+    private static readonly string[] ExpectedJsonVectors = ["01 02 03", "04 00 10 00", EmptyPayload, UndecodablePayload];
 
     [Test]
     public static void CommandFixtureLiterals_AreCompleteFramesOrNamedNegativeVectors()
@@ -73,7 +98,7 @@ internal static class WorkflowFixtureFrameGuardTests
 
         var unexpected = Unexpected(vectors, NamedNegativeVectors, out var used);
         var stale = NamedNegativeVectors.Keys.Where(key => !used.Contains(key))
-            .Select(key => $"{key.File} {key.Member}: [{key.Hex}] is listed but no longer used").ToList();
+            .Select(key => $"{key.File} {key.Type}.{key.Member}: [{key.Hex}] is listed but no longer used").ToList();
 
         using (Assert.EnterMultipleScope())
         {
@@ -83,17 +108,30 @@ internal static class WorkflowFixtureFrameGuardTests
     }
 
     [Test]
-    public static void Parser_FindsNestedCollectionExpressionsAndNamesTheEnclosingMember()
+    public static void Parser_FindsNestedCollectionsEmptyUndecodableOffsetAndWiderLiteralCasesAndWindowsOnlyCode()
     {
-        var found = ParseSource("Samples.cs", NestedSample).Select(vector => $"{vector.Member}:{vector.Hex}").ToList();
+        var found = ParseSource("Test/Samples.cs", NestedSample).Select(vector => $"{vector.Type}.{vector.Member}:{vector.Hex}").ToList();
 
-        Assert.That(found, Is.EqualTo(ExpectedSourceVectors));
+        Assert.That(found, Is.EquivalentTo(ExpectedSourceVectors));
+    }
+
+    [Test]
+    public static void Parser_DoesNotReportAnEmptyListOfCommandsOrNonLiteralArguments()
+    {
+        var found = ParseSource("Test/Samples.cs", """
+            class Samples
+            {
+                void Quiet() { var a = CreateCommandWorkflow([]); var b = Convert.ToBase64String([.. frame]); var c = Convert.ToBase64String(Build()); }
+            }
+            """).ToList();
+
+        Assert.That(found, Is.Empty);
     }
 
     [Test]
     public static void Parser_FindsNestedJsonProperty()
     {
-        var found = ParseJson("solution.json", """{ "a": [ { "action": { "bytesBase64": "AQID" } } ], "bytesBase64": "BAAQAA==" }""").Select(vector => vector.Hex).ToList();
+        var found = ParseJson("Test/solution.json", """{ "a": [ { "action": { "bytesBase64": "AQID" } } ], "bytesBase64": "BAAQAA==", "b": { "bytesBase64": "" }, "c": { "bytesBase64": "!!!" } }""").Select(vector => vector.Hex).ToList();
 
         Assert.That(found, Is.EqualTo(ExpectedJsonVectors));
     }
@@ -101,7 +139,8 @@ internal static class WorkflowFixtureFrameGuardTests
     [Test]
     public static void Exemptions_AreScopedToTheNamedMember()
     {
-        var vectors = ParseSource("Samples.cs", """
+        var vectors = ParseSource("Test/Samples.cs", """
+            namespace N;
             class Samples
             {
                 void Allowed() { var workflow = CreateCommandWorkflow([[0x00]]); }
@@ -109,7 +148,7 @@ internal static class WorkflowFixtureFrameGuardTests
                 void Complete() { var workflow = CreateCommandWorkflow([[4, 0, 16, 0]]); }
             }
             """).ToList();
-        var allowed = new Dictionary<(string File, string Member, string Hex), string> { [("Samples.cs", "Allowed", "00")] = "negative vector" };
+        var allowed = new Dictionary<ExemptionKey, string> { [new("Test/Samples.cs", "N.Samples", "Allowed", "00")] = "negative vector" };
 
         var unexpected = Unexpected(vectors, allowed, out var used);
 
@@ -117,27 +156,69 @@ internal static class WorkflowFixtureFrameGuardTests
         {
             Assert.That(unexpected, Has.Count.EqualTo(1));
             Assert.That(unexpected[0], Does.Contain("SameBytesElsewhere"));
-            Assert.That(used, Is.EqualTo(new[] { ("Samples.cs", "Allowed", "00") }));
+            Assert.That(used, Is.EqualTo(new[] { new ExemptionKey("Test/Samples.cs", "N.Samples", "Allowed", "00") }));
         }
+    }
+
+    [Test]
+    public static void Exemptions_DoNotLeakToTheSameMethodNameInAnotherClassOrTheSameFileNameInAnotherDirectory()
+    {
+        const string Source = """
+            namespace N;
+            class First { void Method() { var a = CreateCommandWorkflow([[0x00]]); } }
+            class Second { void Method() { var a = CreateCommandWorkflow([[0x00]]); } }
+            """;
+        var vectors = ParseSource("Test/A/Samples.cs", Source).Concat(ParseSource("Test/B/Samples.cs", Source)).ToList();
+        var allowed = new Dictionary<ExemptionKey, string> { [new("Test/A/Samples.cs", "N.First", "Method", "00")] = "negative vector" };
+
+        var unexpected = Unexpected(vectors, allowed, out var used);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(used, Has.Count.EqualTo(1));
+            Assert.That(unexpected, Has.Count.EqualTo(3));
+            Assert.That(unexpected, Has.None.Contains("Test/A/Samples.cs N.First.Method"));
+        }
+    }
+
+    [Test]
+    public static void Exemptions_CanNameEmptyUndecodableAndUnsupportedPayloads()
+    {
+        var vectors = ParseSource("Test/Samples.cs", """
+            class Samples
+            {
+                void Intentional() { var a = Convert.ToBase64String([]); }
+            }
+            """).ToList();
+        var allowed = new Dictionary<ExemptionKey, string> { [new("Test/Samples.cs", "Samples", "Intentional", EmptyPayload)] = "empty payload on purpose" };
+
+        var unexpected = Unexpected(vectors, allowed, out _);
+
+        Assert.That(unexpected, Is.Empty);
     }
 
     private static List<string> Unexpected(
         IEnumerable<FixtureVector> vectors,
-        Dictionary<(string File, string Member, string Hex), string> allowed,
-        out HashSet<(string File, string Member, string Hex)> used)
+        Dictionary<ExemptionKey, string> allowed,
+        out HashSet<ExemptionKey> used)
     {
         used = [];
         var unexpected = new List<string>();
         foreach (var vector in vectors)
         {
-            if (Z21Command.IsCompleteFrameSequence(FrameTestData.Hex(vector.Hex)))
+            var isMarker = vector.Hex.StartsWith('<');
+            if (!isMarker && Z21Command.IsCompleteFrameSequence(FrameTestData.Hex(vector.Hex)))
                 continue;
 
-            var key = (Path.GetFileName(vector.File), vector.Member, vector.Hex);
+            var key = new ExemptionKey(vector.File, vector.Type, vector.Member, vector.Hex);
             if (allowed.ContainsKey(key))
+            {
                 used.Add(key);
-            else
-                unexpected.Add($"{vector.File} {vector.Member}: [{vector.Hex}] is not a complete Z21 frame; use a real frame such as 04 00 10 00 or list it as a negative vector of that test");
+                continue;
+            }
+
+            var what = isMarker ? $"has an {vector.Hex} payload" : $"[{vector.Hex}] is not a complete Z21 frame";
+            unexpected.Add($"{vector.File} {vector.Type}.{vector.Member}: {what}; use a real frame such as 04 00 10 00 or list it as a negative vector of that test");
         }
 
         return unexpected;
@@ -164,27 +245,52 @@ internal static class WorkflowFixtureFrameGuardTests
         }
     }
 
-    private static IEnumerable<FixtureVector> ParseSource(string file, string source)
+    /// <summary>Parses the source without and with the <c>WINDOWS</c> symbol and merges the records (identical records collapse).</summary>
+    private static IEnumerable<FixtureVector> ParseSource(string file, string source) =>
+        ParseSource(file, source, []).Concat(ParseSource(file, source, ["WINDOWS"])).Distinct();
+
+    private static IEnumerable<FixtureVector> ParseSource(string file, string source, string[] symbols)
     {
-        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        var options = CSharpParseOptions.Default.WithPreprocessorSymbols(symbols);
+        var root = CSharpSyntaxTree.ParseText(source, options).GetRoot();
 
         foreach (var assignment in root.DescendantNodes().OfType<AssignmentExpressionSyntax>())
         {
-            if (NameOf(assignment.Left) == "BytesBase64"
-                && assignment.Right is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } literal
-                && TryDecode(literal.Token.ValueText, out var bytes))
+            if (NameOf(assignment.Left) != "BytesBase64"
+                || assignment.Right is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } literal)
             {
-                yield return new FixtureVector(file, MemberOf(assignment), Format(bytes));
+                continue;
             }
+
+            yield return new FixtureVector(file, TypeOf(assignment), MemberOf(assignment), Describe(literal.Token.ValueText));
         }
 
         foreach (var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
-            if (!ScannedInvocations.Contains(NameOf(call.Expression)))
+            var name = NameOf(call.Expression);
+            if (!ScannedInvocations.Contains(name))
                 continue;
 
-            foreach (var bytes in NumericVectors(call.ArgumentList))
-                yield return new FixtureVector(file, MemberOf(call), Format(bytes));
+            var arguments = call.ArgumentList.Arguments;
+            SyntaxNode scanned = call.ArgumentList;
+            if (name == "ToBase64String" && arguments.Count > 1)
+            {
+                // ToBase64String(bytes, Base64FormattingOptions) is plain; offset and length overloads are not evaluated.
+                if (arguments.Count == 2 && arguments[1].ToString().Contains("Base64FormattingOptions", StringComparison.Ordinal))
+                {
+                    scanned = arguments[0];
+                }
+                else
+                {
+                    if (NumericVectors(call.ArgumentList, topLevelMayBeEmpty: true).Any() || ContainsLiteralArray(call.ArgumentList))
+                        yield return new FixtureVector(file, TypeOf(call), MemberOf(call), UnsupportedPayload);
+                    continue;
+                }
+            }
+
+            // An empty list of commands is not a payload; an empty direct payload or an empty inner vector is.
+            foreach (var bytes in NumericVectors(scanned, topLevelMayBeEmpty: name == "ToBase64String"))
+                yield return new FixtureVector(file, TypeOf(call), MemberOf(call), bytes.Length == 0 ? EmptyPayload : Format(bytes));
         }
     }
 
@@ -203,10 +309,9 @@ internal static class WorkflowFixtureFrameGuardTests
                     foreach (var property in element.EnumerateObject())
                     {
                         if (string.Equals(property.Name, "bytesBase64", StringComparison.OrdinalIgnoreCase)
-                            && property.Value.ValueKind == JsonValueKind.String
-                            && TryDecode(property.Value.GetString(), out var bytes))
+                            && property.Value.ValueKind == JsonValueKind.String)
                         {
-                            found.Add(new FixtureVector(file, string.Empty, Format(bytes)));
+                            found.Add(new FixtureVector(file, string.Empty, string.Empty, Describe(property.Value.GetString())));
                         }
 
                         Walk(property.Value);
@@ -221,8 +326,12 @@ internal static class WorkflowFixtureFrameGuardTests
         }
     }
 
-    /// <summary>Every non-empty array or collection literal below <paramref name="node"/> whose elements are all numeric literals.</summary>
-    private static IEnumerable<byte[]> NumericVectors(SyntaxNode node)
+    /// <summary>
+    /// Every array or collection literal below <paramref name="node"/> whose elements are all integral literals in byte
+    /// range. An empty literal is returned (as an empty array) when it is nested in another literal, or when
+    /// <paramref name="topLevelMayBeEmpty"/> says an empty outermost literal is itself a payload.
+    /// </summary>
+    private static IEnumerable<byte[]> NumericVectors(SyntaxNode node, bool topLevelMayBeEmpty)
     {
         foreach (var descendant in node.DescendantNodesAndSelf())
         {
@@ -230,16 +339,39 @@ internal static class WorkflowFixtureFrameGuardTests
             {
                 CollectionExpressionSyntax collection => collection.Elements.Select(element => (element as ExpressionElementSyntax)?.Expression).ToList(),
                 ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Cast<ExpressionSyntax?>().ToList(),
+                ArrayCreationExpressionSyntax creation => EmptyArrayCreation(creation) ? [] : null,
                 ImplicitArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.Cast<ExpressionSyntax?>().ToList(),
                 _ => null,
             };
 
-            if (elements is { Count: > 0 } && TryNumbers(elements, out var bytes))
+            if (elements is null)
+                continue;
+
+            if (elements.Count == 0)
+            {
+                if (topLevelMayBeEmpty || IsNestedInLiteral(descendant, node))
+                    yield return [];
+
+                continue;
+            }
+
+            if (TryNumbers(elements, out var bytes))
                 yield return bytes;
         }
     }
 
-    /// <summary>Converts the elements when every one is a numeric literal 0-255 (a spread or any other expression fails).</summary>
+    private static bool EmptyArrayCreation(ArrayCreationExpressionSyntax creation) =>
+        creation.Type.RankSpecifiers.Count == 1
+        && creation.Type.RankSpecifiers[0].Sizes is [LiteralExpressionSyntax { Token.Value: 0 }];
+
+    private static bool ContainsLiteralArray(SyntaxNode node) =>
+        node.DescendantNodes().Any(descendant => descendant is CollectionExpressionSyntax or ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax);
+
+    private static bool IsNestedInLiteral(SyntaxNode candidate, SyntaxNode scanRoot) =>
+        candidate.Ancestors().TakeWhile(ancestor => ancestor != scanRoot.Parent)
+            .Any(ancestor => ancestor is CollectionExpressionSyntax or ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax);
+
+    /// <summary>Converts the elements when every one is an integral literal 0-255 (a spread or any other expression fails).</summary>
     private static bool TryNumbers(List<ExpressionSyntax?> elements, out byte[] bytes)
     {
         var values = new List<byte>(elements.Count);
@@ -252,7 +384,7 @@ internal static class WorkflowFixtureFrameGuardTests
             }
 
             if (expression is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NumericLiteralExpression } literal
-                || literal.Token.Value is not int number
+                || !TryIntegral(literal.Token.Value, out var number)
                 || number is < 0 or > 255)
             {
                 bytes = [];
@@ -266,6 +398,28 @@ internal static class WorkflowFixtureFrameGuardTests
         return true;
     }
 
+    private static bool TryIntegral(object? value, out long number)
+    {
+        switch (value)
+        {
+            case int i:
+                number = i;
+                return true;
+            case uint u:
+                number = u;
+                return true;
+            case long l:
+                number = l;
+                return true;
+            case ulong ul when ul <= long.MaxValue:
+                number = (long)ul;
+                return true;
+            default:
+                number = 0;
+                return false;
+        }
+    }
+
     private static string NameOf(ExpressionSyntax expression) => expression switch
     {
         MemberAccessExpressionSyntax access => access.Name.Identifier.Text,
@@ -273,6 +427,13 @@ internal static class WorkflowFixtureFrameGuardTests
         GenericNameSyntax generic => generic.Identifier.Text,
         _ => string.Empty,
     };
+
+    private static string TypeOf(SyntaxNode node)
+    {
+        var types = node.Ancestors().OfType<BaseTypeDeclarationSyntax>().Select(type => type.Identifier.Text).Reverse();
+        var namespaces = node.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Select(ns => ns.Name.ToString()).Reverse();
+        return string.Join('.', namespaces.Concat(types));
+    }
 
     private static string MemberOf(SyntaxNode node) => node.Ancestors().OfType<MemberDeclarationSyntax>().FirstOrDefault() switch
     {
@@ -283,20 +444,20 @@ internal static class WorkflowFixtureFrameGuardTests
         _ => "<type>",
     };
 
-    private static bool TryDecode(string? base64, out byte[] bytes)
+    /// <summary>Decodes a Base64 literal into hex, or into the <c>&lt;empty&gt;</c> / <c>&lt;undecodable&gt;</c> marker.</summary>
+    private static string Describe(string? base64)
     {
-        bytes = [];
         if (string.IsNullOrWhiteSpace(base64))
-            return false;
+            return EmptyPayload;
 
         try
         {
-            bytes = Convert.FromBase64String(base64);
-            return bytes.Length > 0;
+            var bytes = Convert.FromBase64String(base64);
+            return bytes.Length == 0 ? EmptyPayload : Format(bytes);
         }
         catch (FormatException)
         {
-            return false;
+            return UndecodablePayload;
         }
     }
 
@@ -311,5 +472,9 @@ internal static class WorkflowFixtureFrameGuardTests
         return directory?.FullName ?? throw new InvalidOperationException("Moba.slnx was not found above the test directory.");
     }
 
-    private sealed record FixtureVector(string File, string Member, string Hex);
+    /// <summary>One byte literal, located by repository-relative file, qualified type and member.</summary>
+    private sealed record FixtureVector(string File, string Type, string Member, string Hex);
+
+    /// <summary>Identifies one named negative vector.</summary>
+    private sealed record ExemptionKey(string File, string Type, string Member, string Hex);
 }
