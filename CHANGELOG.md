@@ -36,6 +36,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   shows **Simulator-only mode – real Z21 blocked**. Screen readers name it
   "Simulated Z21" first and hear a polite announcement once the connection itself
   reports the simulated Z21; Enter assigns the focused Z21 in the finder (#476).
+- The simulated Z21 drives locomotives: it keeps speed and direction (128 steps,
+  addresses 1–9999), answers locomotive state requests, reports changes of
+  requested locomotives, and stops every locomotive on an emergency stop. It
+  refuses malformed drive commands, such as an address of 128 or more without
+  the long-address marker, and records why (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate

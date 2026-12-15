@@ -111,6 +111,15 @@ and never sends anything to the network.
   never saved, and the Developer setting has no effect while it is used.
 - **Turned off again:** a project that is still assigned to the simulated Z21
   stays disconnected and shows **Simulated Z21 – simulator is turned off**.
+- **Driving:** the simulated Z21 keeps the speed and direction of every
+  locomotive you drive (128 speed steps, addresses 1–9999) and reports them back
+  like a real Z21: after Train control or a workflow asks for a locomotive's
+  state, later changes of that locomotive arrive as updates. The emergency stop
+  stops every known locomotive until you drive it again; switching track power
+  on ends the emergency stop. Locomotives keep their state while the connection
+  reconnects, and start empty when the connection is rebuilt, for example after
+  the app restarts. Locomotive functions, turnouts and signals are not simulated yet:
+  their commands are recorded but change nothing.
 
 ## Main areas
 
