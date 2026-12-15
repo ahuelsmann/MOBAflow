@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 /// <summary>
 /// Keeps placeholder bytes out of Command fixtures (#582): a raw Command action must carry a complete Z21 frame, so
 /// a literal that is not one has to be a named negative vector. Scans <c>BytesBase64</c> string literals and
-/// <c>Convert.ToBase64String</c> byte-array literals in the test sources and the test solution file.
+/// <c>Convert.ToBase64String</c> and <c>CreateCommandWorkflow</c> byte-array literals in the test sources and the test solution file.
 /// </summary>
 [TestFixture]
 internal static partial class WorkflowFixtureFrameGuardTests
@@ -17,12 +17,13 @@ internal static partial class WorkflowFixtureFrameGuardTests
     /// <summary>Intentional negative inputs, keyed by file name and the hexadecimal bytes; each one needs a reason.</summary>
     private static readonly Dictionary<(string File, string Hex), string> NamedNegativeVectors = new()
     {
-        [("WorkflowEffectPlannerTests.cs", "01 02 03")] = "Encoding 3 and Encoding 2 with stored raw bytes are blocked by the encoding rules",
-        [("WorkflowEffectPlannerTests.cs", "00")] = "Encoding 0 and Encoding 2 with the old placeholder byte are blocked by the encoding rules",
+        [("WorkflowEffectPlannerTests.cs", "00")] = "incomplete-frame and legacy-drive planner cases use the old placeholder byte (TestCase literals are not scanned)",
         [("CommandViewModelTests.cs", "01 02 03")] = "Encoding 3 shows the not-supported message",
         [("CommandViewModelTests.cs", "00")] = "placeholder and incomplete-frame editor tests",
         [("WorkflowsHistoryTests.cs", "00")] = "entering an address on a placeholder command is one undoable step",
     };
+
+    private static readonly string[] ExpectedSampleHexes = ["01 02 03", "04 00 10 00", "00", "04 00 10 00", "01", "04 00 10 00"];
 
     [Test]
     public static void CommandFixtureLiterals_AreCompleteFramesOrNamedNegativeVectors()
@@ -33,7 +34,7 @@ internal static partial class WorkflowFixtureFrameGuardTests
 
         foreach (var (relative, hex) in FindLiterals(root))
         {
-            var bytes = Z21CommandFrameTests.Hex(hex);
+            var bytes = FrameTestData.Hex(hex);
             if (Z21Command.IsCompleteFrameSequence(bytes))
                 continue;
 
@@ -58,14 +59,15 @@ internal static partial class WorkflowFixtureFrameGuardTests
     {
         const string source = """
             new() { BytesBase64 = "AQID" }, "bytesBase64": "BAAQAA==", Convert.ToBase64String([0x00]), Convert.ToBase64String(new byte[] { 4, 0, 16, 0 })
+            var workflow = CreateCommandWorkflow((byte[][])[new byte[] { 0x01 }, new byte[] { 4, 0, 16, 0 }]);
             """;
 
         var hexes = ParseLiterals(source).ToList();
 
-        Assert.That(hexes, Is.EqualTo(new[] { "01 02 03", "04 00 10 00", "00", "04 00 10 00" }));
+        Assert.That(hexes, Is.EqualTo(ExpectedSampleHexes));
     }
 
-    internal static IEnumerable<(string Relative, string Hex)> FindLiterals(string root)
+    private static IEnumerable<(string Relative, string Hex)> FindLiterals(string root)
     {
         var testRoot = Path.Combine(root, "Test");
         foreach (var file in Directory.EnumerateFiles(testRoot, "*.*", SearchOption.AllDirectories))
@@ -101,9 +103,9 @@ internal static partial class WorkflowFixtureFrameGuardTests
                 yield return FormatHex(bytes);
         }
 
-        foreach (var match in ByteArrayLiteralPattern().Matches(text).Cast<Match>())
+        foreach (var literal in WorkflowByteArrayLiterals(text))
         {
-            var parts = match.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var parts = literal.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             var parsed = new List<byte>();
             var numeric = true;
             foreach (var part in parts)
@@ -125,6 +127,19 @@ internal static partial class WorkflowFixtureFrameGuardTests
         }
     }
 
+    /// <summary>Byte-array literals passed to <c>Convert.ToBase64String</c> or to a <c>CreateCommandWorkflow(...)</c> fixture helper.</summary>
+    private static IEnumerable<string> WorkflowByteArrayLiterals(string text)
+    {
+        foreach (var match in ByteArrayLiteralPattern().Matches(text).Cast<Match>())
+            yield return match.Groups[1].Value;
+
+        foreach (var call in CommandWorkflowCallPattern().Matches(text).Cast<Match>())
+        {
+            foreach (var inner in InlineByteArrayPattern().Matches(call.Groups[1].Value).Cast<Match>())
+                yield return inner.Groups[1].Value;
+        }
+    }
+
     private static string FormatHex(byte[] bytes) => string.Join(' ', bytes.Select(value => value.ToString("X2", CultureInfo.InvariantCulture)));
 
     private static string FindRepositoryRoot()
@@ -138,6 +153,12 @@ internal static partial class WorkflowFixtureFrameGuardTests
 
     [GeneratedRegex(@"[Bb]ytesBase64""?\s*[=:]\s*""([A-Za-z0-9+/=]+)""")]
     private static partial Regex Base64LiteralPattern();
+
+    [GeneratedRegex(@"CreateCommandWorkflow\(([^;]*)\);")]
+    private static partial Regex CommandWorkflowCallPattern();
+
+    [GeneratedRegex(@"new\s+byte\[\]\s*\{([^}]*)\}")]
+    private static partial Regex InlineByteArrayPattern();
 
     [GeneratedRegex(@"ToBase64String\(\s*(?:new\s+byte\[\]\s*)?[\[{]([^\]}]*)[\]}]\s*\)")]
     private static partial Regex ByteArrayLiteralPattern();

@@ -260,14 +260,14 @@ internal static class CommandViewModelTests
     [TestCase("04 00 10 00 FF", TestName = "RawIncompleteFrame_TrailingJunk_ShowsTheNotCompleteMessage")]
     public static void RawIncompleteFrame_WithoutEncodingOrAddress_ShowsAWarningAndIsNotSent(string hex)
     {
-        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.Z21CommandFrameTests.Hex(hex)) });
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.FrameTestData.Hex(hex)) });
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(command.IsLegacyEncoding, Is.False);
             Assert.That(command.HasStateMessage, Is.True);
             Assert.That(command.HasFieldProblem, Is.True);
-            Assert.That(command.StateMessage, Does.Contain("not a complete Z21 frame").And.Contain("not sent").And.Contain("address"));
+            Assert.That(command.StateMessage, Does.Contain("incomplete").And.Contain("not sent").And.Contain("DCC address").And.Contain("delete"));
             Assert.That(command.StateMessage, Does.Not.Contain("replace").And.Not.Contain("edit the bytes"), "the editor cannot change raw bytes");
             Assert.That(Planner.Plan(command.ToWorkflowAction()).Request, Is.Null);
         }
@@ -277,7 +277,7 @@ internal static class CommandViewModelTests
     [TestCase("04 00 10 00 04 00 1A 00", TestName = "RawCompleteFrame_TwoFrames_ShowsNoMessage")]
     public static void RawCompleteFrame_ShowsNoWarning(string hex)
     {
-        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.Z21CommandFrameTests.Hex(hex)) });
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Backend.FrameTestData.Hex(hex)) });
 
         using (Assert.EnterMultipleScope())
         {
@@ -305,7 +305,7 @@ internal static class CommandViewModelTests
     public static void RawIncompleteFrame_EnteringAnAddress_SwitchesToTheDrivePathAndClearsTheRawWarning()
     {
         var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String([0x00]) });
-        Assert.That(command.StateMessage, Does.Contain("not a complete Z21 frame"));
+        Assert.That(command.StateMessage, Does.Contain("incomplete"));
 
         command.Address = 3;
 
@@ -313,7 +313,7 @@ internal static class CommandViewModelTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That((payload.Encoding, payload.Address, payload.BytesBase64), Is.EqualTo(((int?)2, (int?)3, (string?)null)));
-            Assert.That(command.StateMessage, Does.Not.Contain("complete Z21 frame"));
+            Assert.That(command.StateMessage, Does.Not.Contain("incomplete"));
             Assert.That(command.StateMessage, Does.Contain("Forward or Backward"));
         }
     }
@@ -327,8 +327,8 @@ internal static class CommandViewModelTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(unsupported.StateMessage, Does.Contain("not supported").And.Not.Contain("complete Z21 frame"));
-            Assert.That(legacy.StateMessage, Does.Contain("older format").And.Not.Contain("complete Z21 frame"));
+            Assert.That(unsupported.StateMessage, Does.Contain("not supported").And.Not.Contain("incomplete"));
+            Assert.That(legacy.StateMessage, Does.Contain("older format").And.Not.Contain("incomplete"));
             Assert.That(drive.StateMessage, Is.Empty);
         }
     }

@@ -48,6 +48,8 @@ public sealed class WorkflowEffectPlanner : IWorkflowEffectPlanner
 
         if (!hasBytes)
             return Invalid("command.bytesBase64", "Command action requires non-empty Base64 command bytes.");
+        if (!Z21Command.IsCompleteFrameSequence(bytes))
+            return Invalid("command.bytesBase64", "not a complete Z21 frame");
 
         return Valid(
             action.Type,

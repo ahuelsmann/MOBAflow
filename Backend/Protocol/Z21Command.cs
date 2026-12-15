@@ -158,6 +158,35 @@ public static class Z21Command
         (frame[5] == 0x10 || frame[5] == 0x12 || frame[5] == 0x13);
 
     /// <summary>
+    /// Returns true when the packet is one or more complete Z21 datasets: each little-endian length (bytes 0-1) is at
+    /// least 4 and does not exceed the remaining bytes, and the lengths add up to exactly the packet size. Only the
+    /// framing is checked, not headers, payloads or checksums. An empty packet is not complete.
+    /// </summary>
+    /// <param name="packet">Raw bytes as they would be sent to the command station.</param>
+    public static bool IsCompleteFrameSequence(ReadOnlySpan<byte> packet)
+    {
+        if (packet.IsEmpty)
+            return false;
+
+        var remaining = packet;
+        while (!remaining.IsEmpty)
+        {
+            if (remaining.Length < 2)
+                return false;
+
+            var length = remaining[0] | (remaining[1] << 8);
+
+            // Compared with the remaining count rather than added to an offset, so nothing can overflow.
+            if (length < 4 || length > remaining.Length)
+                return false;
+
+            remaining = remaining[length..];
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Strictly parses a complete LAN_X_SET_LOCO_DRIVE frame (length 0x0A, header 40 00, X-header 0xE4,
     /// DB0 0x13 = 128 steps, valid XOR). Fails closed on anything else, including 14/28-step frames whose speed
     /// byte uses a different rule (see <see cref="HasSetLocoDriveFrameShape"/> for header-only recognition).

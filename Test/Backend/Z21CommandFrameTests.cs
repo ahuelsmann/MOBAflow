@@ -11,15 +11,12 @@ using Moba.Backend.Protocol;
 [TestFixture]
 internal static class Z21CommandFrameTests
 {
-    internal static byte[] Hex(string hex) =>
-        hex.Length == 0 ? [] : [.. hex.Split(' ').Select(part => Convert.ToByte(part, 16))];
-
     [TestCase("04 00 10 00", TestName = "IsCompleteFrameSequence_SingleFrame_IsComplete")]
     [TestCase("04 00 10 00 04 00 1A 00", TestName = "IsCompleteFrameSequence_TwoConcatenatedFrames_IsComplete")]
     [TestCase("05 00 10 00 01", TestName = "IsCompleteFrameSequence_FiveByteFrame_IsComplete")]
     [TestCase("0A 00 40 00 E4 13 00 03 B3 47", TestName = "IsCompleteFrameSequence_DriveFrame_IsComplete")]
     public static void IsCompleteFrameSequence_WellFormedPackets_ReturnsTrue(string hex) =>
-        Assert.That(Z21Command.IsCompleteFrameSequence(Hex(hex)), Is.True);
+        Assert.That(Z21Command.IsCompleteFrameSequence(FrameTestData.Hex(hex)), Is.True);
 
     [TestCase("", TestName = "IsCompleteFrameSequence_Empty_IsNotComplete")]
     [TestCase("00", TestName = "IsCompleteFrameSequence_SingleZeroByte_IsNotComplete")]
@@ -36,7 +33,7 @@ internal static class Z21CommandFrameTests
     [TestCase("01 02 03", TestName = "IsCompleteFrameSequence_OldPlaceholder_IsNotComplete")]
     [TestCase("04 05 06", TestName = "IsCompleteFrameSequence_OldSecondPlaceholder_IsNotComplete")]
     public static void IsCompleteFrameSequence_MalformedPackets_ReturnsFalse(string hex) =>
-        Assert.That(Z21Command.IsCompleteFrameSequence(Hex(hex)), Is.False);
+        Assert.That(Z21Command.IsCompleteFrameSequence(FrameTestData.Hex(hex)), Is.False);
 
     [Test]
     public static void IsCompleteFrameSequence_EmptySpan_ReturnsFalse() =>
@@ -45,19 +42,29 @@ internal static class Z21CommandFrameTests
     [Test]
     public static void IsCompleteFrameSequence_FourByteFrameFollowedBy260ByteFrame_IsComplete()
     {
-        var packet = LongSequence();
+        var packet = FrameTestData.LongSequence();
 
-        Assert.That(packet, Has.Length.EqualTo(264));
-        Assert.That(Z21Command.IsCompleteFrameSequence(packet), Is.True);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(packet, Has.Length.EqualTo(264));
+            Assert.That(Z21Command.IsCompleteFrameSequence(packet), Is.True);
+        }
     }
 
     [Test]
     public static void IsCompleteFrameSequence_LongSequenceMissingItsLastByte_IsNotComplete()
     {
-        var packet = LongSequence();
+        var packet = FrameTestData.LongSequence();
 
         Assert.That(Z21Command.IsCompleteFrameSequence(packet.AsSpan(0, packet.Length - 1)), Is.False);
     }
+}
+
+/// <summary>Byte-vector helpers shared by the frame tests (not a fixture).</summary>
+internal static class FrameTestData
+{
+    internal static byte[] Hex(string hex) =>
+        hex.Length == 0 ? [] : [.. hex.Split(' ').Select(part => Convert.ToByte(part, 16))];
 
     /// <summary>A 4-byte dataset followed by a 260-byte dataset whose little-endian length prefix is <c>04 01</c>.</summary>
     internal static byte[] LongSequence()

@@ -326,7 +326,7 @@ internal sealed class WorkflowEffectPlannerTests
     [TestCase("04 00 10 00 04 00 1A 00", TestName = "Plan_RawTwoConcatenatedFrames_AreSentUnchanged")]
     public void Plan_RawCompleteFrames_PassThroughByteForByte(string hex)
     {
-        var frame = Z21CommandFrameTests.Hex(hex);
+        var frame = FrameTestData.Hex(hex);
 
         var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(frame) }));
 
@@ -346,7 +346,7 @@ internal sealed class WorkflowEffectPlannerTests
     [TestCase("01 02 03", TestName = "Plan_RawOldPlaceholder_IsBlocked")]
     public void Plan_RawIncompleteFrame_IsBlockedAndNothingIsSent(string hex)
     {
-        var base64 = Convert.ToBase64String(Z21CommandFrameTests.Hex(hex));
+        var base64 = Convert.ToBase64String(FrameTestData.Hex(hex));
 
         var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = base64 }));
 
@@ -378,7 +378,7 @@ internal sealed class WorkflowEffectPlannerTests
     [Test]
     public void Plan_RawFourByteFrameFollowedBy260ByteFrame_IsAcceptedAndPreservedExactly()
     {
-        var packet = Z21CommandFrameTests.LongSequence();
+        var packet = FrameTestData.LongSequence();
 
         var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(packet) }));
 
@@ -392,7 +392,7 @@ internal sealed class WorkflowEffectPlannerTests
     [Test]
     public void Plan_RawLongSequenceMissingItsLastByte_IsBlocked()
     {
-        var packet = Z21CommandFrameTests.LongSequence()[..^1];
+        var packet = FrameTestData.LongSequence()[..^1];
 
         var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(packet) }));
 

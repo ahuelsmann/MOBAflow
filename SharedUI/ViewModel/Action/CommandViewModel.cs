@@ -224,7 +224,16 @@ public sealed class CommandViewModel : WorkflowActionViewModel
             if (Cmd.Encoding is { } encoding && encoding != SpecEncoding)
                 return $"Command format {encoding} is not supported by this version, so the command is not sent.";
             if (Cmd.Encoding != SpecEncoding)
-                return string.Empty;
+            {
+                // Same conditions as the planner's raw branch (no encoding, no address, no drive shape): the legacy
+                // drive message above already covers an address or a drive-shaped frame. Empty or undecodable bytes
+                // keep the planner's own message.
+                var stored = StoredBytes();
+                return stored.Length > 0 && !Z21Command.IsCompleteFrameSequence(stored)
+                    ? "This Z21 command is incomplete, so it is not sent and blocks this workflow. " +
+                      "Enter a DCC address to turn it into a drive command, or delete this action."
+                    : string.Empty;
+            }
 
             if (Cmd.Address is not { } address || address < 1 || address > 9999)
                 return "Enter a locomotive address from 1 to 9999. Until then this command is not sent.";
