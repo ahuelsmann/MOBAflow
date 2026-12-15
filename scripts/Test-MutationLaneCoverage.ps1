@@ -149,8 +149,9 @@ foreach ($selected in $selectedLanes) {
     }
     # Stryker drops a renamed case from its report unless the name keeps the method name, and the run guard then rejects
     # the whole lane (#588). Only "{m}..." names are allowed; task branches skip the lanes, so this is checked here.
+    # A text check on purpose: comment lines are skipped, and an unrelated SetName("...") call in a test would be reported too.
     $renamed = @($expectedFiles | Where-Object {
-        (Get-Content -Raw -LiteralPath $_) -cmatch '\bTestName\s*=\s*(?![\s=]|"\{m\})|\.SetName\(\s*(?!\s|"\{m\})'
+        ((Get-Content -Raw -LiteralPath $_) -replace '(?m)^\s*//.*$', '') -cmatch '\bTestName\s*=\s*(?![\s=]|"\{m\})|\.SetName\s*\(\s*(?!\s|"\{m\})'
     })
     if ($renamed.Count -gt 0) {
         throw "Test case names without the method name in lane '$($selected.name)'; use TestName = `"{m}(label)`" or SetArgDisplayNames:`n - $($renamed -join "`n - ")"
