@@ -253,7 +253,10 @@ internal sealed class WorkflowEffectPlannerTests
         var legacyBytes = new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x33, 0xC7 };
         var result = _planner.Plan(Drive(new CommandActionPayload
         {
-            Address = 3, Speed = 50, Direction = "Forward", BytesBase64 = Convert.ToBase64String(legacyBytes)
+            Address = 3,
+            Speed = 50,
+            Direction = "Forward",
+            BytesBase64 = Convert.ToBase64String(legacyBytes)
         }));
 
         using (Assert.EnterMultipleScope())

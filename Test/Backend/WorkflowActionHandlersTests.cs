@@ -258,7 +258,10 @@ internal sealed class WorkflowActionHandlersTests
             Type = ActionType.Command,
             Command = new CommandActionPayload
             {
-                Address = 3, Speed = 50, Direction = "Forward", BytesBase64 = Convert.ToBase64String(legacyBytes)
+                Address = 3,
+                Speed = 50,
+                Direction = "Forward",
+                BytesBase64 = Convert.ToBase64String(legacyBytes)
             }
         };
 

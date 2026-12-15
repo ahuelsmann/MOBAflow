@@ -189,13 +189,13 @@ internal sealed class Z21CommandTests
     public void TryParseSetLocoDrive_RoundTripsGrid()
     {
         foreach (var address in new[] { 1, 3, 127, 128, 255, 256, 1000, 9999 })
-        foreach (var step in new[] { 0, 1, 2, 50, 125, 126 })
-        foreach (var forward in new[] { true, false })
-        {
-            var frame = Z21Command.BuildSetLocoDrive(address, step, forward);
-            var ok = Z21Command.TryParseSetLocoDrive(frame, out var a, out var s, out var f, out var e);
-            Assert.That((ok, a, s, f, e), Is.EqualTo((true, address, step, forward, false)), $"{address}/{step}/{forward}");
-        }
+            foreach (var step in new[] { 0, 1, 2, 50, 125, 126 })
+                foreach (var forward in new[] { true, false })
+                {
+                    var frame = Z21Command.BuildSetLocoDrive(address, step, forward);
+                    var ok = Z21Command.TryParseSetLocoDrive(frame, out var a, out var s, out var f, out var e);
+                    Assert.That((ok, a, s, f, e), Is.EqualTo((true, address, step, forward, false)), $"{address}/{step}/{forward}");
+                }
     }
 
     [Test]
