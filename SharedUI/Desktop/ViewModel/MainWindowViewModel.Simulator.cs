@@ -130,8 +130,15 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(e.PropertyName)
             || (sender is ProjectViewModel && e.PropertyName == nameof(ProjectViewModel.Z21IpAddress)))
         {
-            IsSimulatedZ21Selected = ComputeIsSimulatedZ21Selected();
-            ApplySimulatorConnection(_latestRuntimeSnapshot);
+            // A new address gets a new runtime; the cached snapshot still describes the old connection, so a
+            // simulated claim waits for the new runtime's own snapshot.
+            var isSimulatedZ21Selected = ComputeIsSimulatedZ21Selected();
+            if (!string.IsNullOrEmpty(e.PropertyName) || isSimulatedZ21Selected != IsSimulatedZ21Selected)
+            {
+                IsSimulatedZ21Connected = false;
+            }
+
+            IsSimulatedZ21Selected = isSimulatedZ21Selected;
         }
     }
 

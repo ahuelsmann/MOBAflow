@@ -233,6 +233,27 @@ internal static class MainWindowViewModelSimulatorTests
         }
     }
 
+    [Test]
+    [TestCase("-")]
+    [TestCase("21021")]
+    public static void EditingAConnectedRealProjectToTheSimulatorAddress_WaitsForTheNewRuntimesSnapshot(string serialNumber)
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21);
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: true, serialNumber: serialNumber)));
+
+        session.SelectedProject!.Z21IpAddress = Simulator;
+        var beforeNewSnapshot = (viewModel.IsSimulatedZ21Connected, viewModel.Z21SimulatorAnnouncement);
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: true, fromSimulator: true)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(beforeNewSnapshot.IsSimulatedZ21Connected, Is.False);
+            Assert.That(beforeNewSnapshot.Z21SimulatorAnnouncement, Is.Empty);
+            Assert.That(viewModel.IsSimulatedZ21Connected, Is.True);
+        }
+    }
+
     private static Guid SelectedId(SolutionSession session) => session.SelectedProject!.Model.Id;
 
     private static MobaRuntimeSnapshot Snapshot(
