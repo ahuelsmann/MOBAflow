@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.Backend;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Moba.Backend.Network;
@@ -770,6 +771,45 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         }
     }
 
+    [Test]
+    public static async Task Review2_ALoggerThatSendsALogoffForADroppedReply_DoesNotLetTheRestOfThatBatchOutliveTheLogoff()
+    {
+        Action? onLog = null;
+        using var blocked = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var received = new ConcurrentQueue<byte[]>();
+        using var transport = new SimulatedZ21Transport(
+            new CallbackLogger(() => Interlocked.Exchange(ref onLog, null)?.Invoke()), new SimulatedZ21Device(), TimeProvider.System, replyCapacity: 1);
+        transport.Received += (_, args) =>
+        {
+            received.Enqueue(args.Buffer);
+            blocked.Set();
+            release.Wait(Timeout);
+        };
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        await transport.SendAsync(SimulatedZ21TestFrames.SetFlags(0x0000_0100)).ConfigureAwait(false);
+        await transport.SendAsync(SimulatedZ21TestFrames.GetStatus).ConfigureAwait(false);
+        Assert.That(blocked.Wait(Timeout), Is.True);
+        await transport.SendAsync(SimulatedZ21TestFrames.GetStatus).ConfigureAwait(false);
+        Task? logoff = null;
+        onLog = () => logoff = transport.SendAsync(SimulatedZ21TestFrames.Logoff);
+
+        // Two replies (BC_TRACK_POWER_OFF and SYSTEMSTATE) meet a full queue; the first drop triggers the logoff.
+        await transport.SendAsync(SimulatedZ21TestFrames.TrackPowerOff).ConfigureAwait(false);
+        await transport.SendAsync(SimulatedZ21TestFrames.GetLocoInfo3).ConfigureAwait(false);
+        release.Set();
+        Assert.That(SpinWait.SpinUntil(() => received.Any(frame => frame[4] == 0xEF) || received.Count > 1, Timeout), Is.True);
+        await transport.StopAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(logoff?.IsCompletedSuccessfully, Is.True);
+            Assert.That(received.Skip(1), Is.EqualTo(new[] { SimulatedZ21TestFrames.LocoInfo3ForwardStop }),
+                "After the in-flight reply only the reply to the GET after the logoff arrives.");
+            Assert.That(transport.DroppedReplyCount, Is.EqualTo(2), "Both replies of the batch were dropped.");
+        }
+    }
+
     [TestCase(new byte[] { 0x06, 0x00, 0x40, 0x00, 0x21, 0x21 }, "needs 7 bytes", TestName = "{m}(Truncated 0x21 frame)")]
     [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x21, 0x81, 0x00, 0xA0 }, "needs 7 bytes", TestName = "{m}(Long 0x21 frame)")]
     [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x80, 0x80, 0x00 }, "LAN_X_SET_STOP needs 6 bytes", TestName = "{m}(Long 0x80 frame)")]
@@ -963,6 +1003,17 @@ internal static class SimulatedZ21LocoEdgeCaseTests
     private sealed class ThrowingTimeProvider : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => throw new InvalidOperationException("The clock failed.");
+    }
+
+    /// <summary>A logger that runs a callback synchronously for every entry.</summary>
+    private sealed class CallbackLogger(Action onLog) : ILogger<SimulatedZ21Transport>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => onLog();
     }
 
     /// <summary>A connected simulated transport that records every delivered reply.</summary>

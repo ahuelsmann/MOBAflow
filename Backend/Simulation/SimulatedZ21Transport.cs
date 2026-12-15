@@ -21,7 +21,8 @@ using System.Threading.Channels;
 /// Lifecycle contract: connects and stops run one at a time. Stopping or reconnecting closes the session, discards
 /// replies still queued and waits until an in-flight delivery has finished; a cancelled reconnect stops waiting and
 /// leaves the transport disconnected. A new session is installed only after every earlier pump has ended, so no
-/// callback of an old session runs while a new session is active and a send from such a callback fails.
+/// callback of an old session runs while a new session is active and a send from such a callback fails. Work that a
+/// callback started and that outlives it counts as an ordinary caller: it may reconnect and send on the new session.
 /// <see cref="Dispose"/> also waits for an in-flight delivery, and nothing is delivered after it returned. From
 /// inside a delivery, <see cref="StopAsync"/> and <see cref="Dispose"/> only close the session and never wait, and
 /// <see cref="ConnectAsync"/> fails, because waiting there would wait on the running callback itself.
@@ -66,7 +67,10 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// </summary>
     /// <param name="logger">Logger for receiver failures and dropped replies.</param>
     /// <param name="device">The simulated device this transport talks to.</param>
-    /// <param name="timeProvider">Clock for capture timestamps.</param>
+    /// <param name="timeProvider">
+    /// Clock for capture timestamps. It is read inside the serialized section, so that timestamps follow the capture
+    /// order, and must not wait on this transport.
+    /// </param>
     /// <param name="replyCapacity">Replies a session queues before it drops further replies.</param>
     /// <param name="captureCapacity">Captured datagrams and log entries kept before the oldest are evicted.</param>
     public SimulatedZ21Transport(
@@ -178,7 +182,8 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// Like the socket transport, every failure is reported through the returned task, never thrown synchronously:
     /// a missing payload faults it with <see cref="ArgumentNullException"/>, a cancelled token cancels it, and a send
     /// without a session faults it with <see cref="UdpNotConnectedException"/>. Any other failure, for example of the
-    /// injected clock, faults it too. A send that fails before its capture captures and applies nothing.
+    /// injected clock, faults it too. The one exception is <see cref="OutOfMemoryException"/>, which is thrown
+    /// synchronously. A send that fails before its capture captures and applies nothing.
     /// </remarks>
     public Task SendAsync(byte[] data, CancellationToken cancellationToken = default, int maxRetries = 3)
     {
@@ -297,6 +302,7 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// <summary>Captures, applies and queues one datagram in the serialized section.</summary>
     private Task Send(byte[] data)
     {
+        long droppedSoFar = 0;
         lock (_gate)
         {
             // A callback of an ended session never reaches a newer session.
@@ -332,13 +338,21 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
                 session.DiscardQueuedReplies();
             }
 
+            // All replies of one datagram belong to the same epoch.
+            var epoch = session.Epoch;
             foreach (var reply in result.Replies)
             {
-                if (!session.Replies.Writer.TryWrite(new QueuedReply(session.Epoch, reply)))
+                if (!session.Replies.Writer.TryWrite(new QueuedReply(epoch, reply)))
                 {
-                    LogReplyDropped(_logger, Interlocked.Increment(ref _droppedReplies), null);
+                    droppedSoFar = Interlocked.Increment(ref _droppedReplies);
                 }
             }
+        }
+
+        // Outside the gate: the gate is re-entrant, so a logger that sends would otherwise run inside this section.
+        if (droppedSoFar > 0)
+        {
+            LogReplyDropped(_logger, droppedSoFar, null);
         }
 
         return Task.CompletedTask;
@@ -421,17 +435,13 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     {
         lock (_deliveryFence)
         {
-            if (session.IsClosed || Volatile.Read(ref _disposed))
-            {
-                return;
-            }
-
-            // A reply produced before LAN_LOGOFF belongs to the ended subscription and is dropped. The epoch is read
-            // under the gate, so it is ordered with every LAN_LOGOFF capture. A LAN_LOGOFF captured after this check
-            // lets this one delivery complete (the in-flight window), like a datagram already on the wire.
+            // A reply of a closed session, or one produced before LAN_LOGOFF, is dropped. Closing, disposing and
+            // LAN_LOGOFF all happen under the gate, so one check under it is ordered with each of them. A LAN_LOGOFF
+            // captured after this check lets this one delivery complete (the in-flight window), like a datagram
+            // already on the wire.
             lock (_gate)
             {
-                if (queued.Epoch != session.Epoch)
+                if (session.IsClosed || _disposed || queued.Epoch != session.Epoch)
                 {
                     return;
                 }
