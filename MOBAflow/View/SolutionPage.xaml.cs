@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 
 using SharedUI.ViewModel;
 using SharedUI.Desktop.ViewModel;
@@ -159,6 +160,16 @@ internal sealed partial class SolutionPage
         if (e.OriginalSource is FrameworkElement { DataContext: Z21AssignmentCandidate z21 })
         {
             Z21Assignment.AssignToSelectedProjectCommand.Execute(z21);
+        }
+    }
+
+    private void Z21ListView_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // Enter assigns the focused Z21 like a double-click, so the finder works without a mouse.
+        if (e.Key == VirtualKey.Enter && sender is ListView { SelectedItem: Z21AssignmentCandidate z21 })
+        {
+            Z21Assignment.AssignToSelectedProjectCommand.Execute(z21);
+            e.Handled = true;
         }
     }
 

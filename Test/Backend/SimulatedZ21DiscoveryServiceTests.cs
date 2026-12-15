@@ -4,6 +4,8 @@ namespace Moba.Test.Backend;
 using Moba.Backend.Discovery;
 using Moba.Backend.Simulation;
 
+using System.Net.Sockets;
+
 using Moq;
 
 /// <summary>
@@ -80,6 +82,59 @@ internal static class SimulatedZ21DiscoveryServiceTests
     }
 
     [Test]
+    public static async Task SimulatorEnabled_StillListsTheSimulatedZ21_WhenTheNetworkSearchFails()
+    {
+        var socketFailure = new SocketException(10050);
+        var operationFailure = new InvalidOperationException("No local IPv4 address.");
+
+        var afterSocketFailure = await SearchFailureOf(socketFailure).ConfigureAwait(false);
+        var afterOperationFailure = await SearchFailureOf(operationFailure).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterSocketFailure.Found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
+            Assert.That(afterSocketFailure.InnerException, Is.SameAs(socketFailure));
+            Assert.That(afterOperationFailure.Found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
+            Assert.That(afterOperationFailure.InnerException, Is.SameAs(operationFailure));
+            Assert.That(afterOperationFailure.Message, Is.EqualTo(operationFailure.Message));
+        }
+    }
+
+    [Test]
+    public static async Task SimulatorOff_LetsANetworkSearchFailureThroughUnchanged()
+    {
+        var failure = new SocketException(10050);
+        var physical = new Mock<IZ21DiscoveryService>();
+        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        var discovery = new SimulatedZ21DiscoveryService(Z21TransportPolicy.Off, physical.Object);
+
+        var thrown = await Assert.ThrowsAsync<SocketException>(() => discovery.DiscoverAllAsync()).ConfigureAwait(false);
+
+        Assert.That(thrown, Is.SameAs(failure));
+    }
+
+    [Test]
+    public static async Task SimulatorEnabled_DoesNotHideACancelledNetworkSearch()
+    {
+        var physical = new Mock<IZ21DiscoveryService>();
+        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var discovery = new SimulatedZ21DiscoveryService(new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), physical.Object);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => discovery.DiscoverAllAsync()).ConfigureAwait(false);
+    }
+
+    [Test]
+    public static void ASearchFailureRefusesMissingDetails()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<ArgumentNullException>(() => _ = new Z21NetworkSearchFailedException((IReadOnlyList<DiscoveredZ21>)null!, new SocketException(10050)));
+            Assert.Throws<ArgumentNullException>(() => _ = new Z21NetworkSearchFailedException(Array.Empty<DiscoveredZ21>(), null!));
+        }
+    }
+
+    [Test]
     public static async Task ACancelledSearch_FailsClosedInEveryMode()
     {
         using var cancelled = new CancellationTokenSource();
@@ -99,6 +154,23 @@ internal static class SimulatedZ21DiscoveryServiceTests
             Assert.Throws<ArgumentNullException>(() => _ = new SimulatedZ21DiscoveryService(null!, Physical().Object));
             Assert.Throws<ArgumentNullException>(() => _ = new SimulatedZ21DiscoveryService(Z21TransportPolicy.Off, null!));
         }
+    }
+
+    private static async Task<Z21NetworkSearchFailedException> SearchFailureOf(Exception failure)
+    {
+        var physical = new Mock<IZ21DiscoveryService>();
+        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        var discovery = new SimulatedZ21DiscoveryService(new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), physical.Object);
+        try
+        {
+            await discovery.DiscoverAllAsync().ConfigureAwait(false);
+        }
+        catch (Z21NetworkSearchFailedException searchFailure)
+        {
+            return searchFailure;
+        }
+
+        throw new AssertionException("The failed network search was not reported.");
     }
 
     private static Mock<IZ21DiscoveryService> Physical()

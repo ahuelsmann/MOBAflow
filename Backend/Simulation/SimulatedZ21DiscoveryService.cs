@@ -5,11 +5,14 @@ using Discovery;
 
 using Protocol;
 
+using System.Net.Sockets;
+
 /// <summary>
 /// Adds the simulated Z21 to the Z21 finder under the startup <see cref="Z21TransportPolicy"/>:
 /// <list type="bullet">
 /// <item>off: the physical search unchanged;</item>
-/// <item>simulator enabled: the physical results plus the simulated Z21, listed last;</item>
+/// <item>simulator enabled: the physical results plus the simulated Z21, listed last; when the network search fails
+/// (socket or missing network), <see cref="Z21NetworkSearchFailedException"/> still carries the simulated Z21;</item>
 /// <item>simulator-only: only the simulated Z21; the physical search never runs.</item>
 /// </list>
 /// Single-target discovery never returns the simulated Z21, so nothing can pick it automatically.
@@ -54,7 +57,20 @@ public sealed class SimulatedZ21DiscoveryService : IZ21DiscoveryService
             case Z21TransportMode.SimulatorOnly:
                 return [SimulatedZ21];
             case Z21TransportMode.SimulatorEnabled:
-                var found = await _physical.DiscoverAllAsync(cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<DiscoveredZ21> found;
+                try
+                {
+                    found = await _physical.DiscoverAllAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (SocketException ex)
+                {
+                    throw new Z21NetworkSearchFailedException([SimulatedZ21], ex);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new Z21NetworkSearchFailedException([SimulatedZ21], ex);
+                }
+
                 return [.. found.Where(z21 => !SimulatedZ21Address.IsReserved(z21.IpAddress)), SimulatedZ21];
             default:
                 return await _physical.DiscoverAllAsync(cancellationToken).ConfigureAwait(false);

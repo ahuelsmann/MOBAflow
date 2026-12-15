@@ -32,6 +32,13 @@ public static class SimulatedZ21Address
         TryGetIpv4Bytes(address, out var bytes)
         && bytes[0] == RangeFirstOctet && bytes[1] == RangeSecondOctet && bytes[2] == RangeThirdOctet;
 
+    /// <summary>
+    /// Returns true only when the text parses to the simulated Z21, 192.0.2.21, with the same parsing rules as
+    /// <see cref="IsReserved(string?)"/>. Other addresses of the reserved range are not the simulator.
+    /// </summary>
+    public static bool IsSimulatorAddress(string? address) =>
+        !string.IsNullOrWhiteSpace(address) && IPAddress.TryParse(address.Trim(), out var parsed) && IsSimulator(parsed);
+
     /// <summary>Returns true only for the simulated Z21, 192.0.2.21, also as an IPv4-mapped IPv6 address.</summary>
     public static bool IsSimulator(IPAddress? address) =>
         IsReserved(address) && TryGetIpv4Bytes(address, out var bytes) && bytes[3] == SimulatorHostOctet;

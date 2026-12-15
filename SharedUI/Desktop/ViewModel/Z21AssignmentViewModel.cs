@@ -114,6 +114,16 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
             _found = await _discovery.DiscoverAllAsync().ConfigureAwait(true);
             _hasSearched = true;
         }
+        catch (Z21NetworkSearchFailedException ex)
+        {
+            // The simulated Z21 needs no network, so it stays listed while the failure is still shown.
+            LogSearchFailed(_logger, ex);
+            _found = ex.Found;
+            _hasSearched = false;
+            RebuildUnassigned();
+            StatusText = $"The network search failed; only the simulated Z21 is listed. {ex.Message}";
+            return;
+        }
         catch (SocketException ex)
         {
             ReportSearchFailure(ex);
@@ -181,7 +191,7 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
         // The simulated Z21 is always listed after every real command station.
         var unassigned = _found
             .Where(z21 => FindOwner(z21.IpAddress) is null)
-            .OrderBy(z21 => SimulatedZ21Address.IsReserved(z21.IpAddress));
+            .OrderBy(z21 => SimulatedZ21Address.IsSimulatorAddress(z21.IpAddress));
         foreach (var z21 in unassigned)
         {
             UnassignedZ21s.Add(new Z21AssignmentCandidate(z21.IpAddress, z21.Port, z21.SerialNumber));
@@ -213,7 +223,7 @@ public sealed record Z21AssignmentCandidate(string IpAddress, int Port, uint Ser
     public const string SimulatedTitle = "Simulated Z21 (no hardware)";
 
     /// <summary>Gets a value indicating whether this is the simulated Z21 rather than a real command station.</summary>
-    public bool IsSimulated => SimulatedZ21Address.IsReserved(IpAddress);
+    public bool IsSimulated => SimulatedZ21Address.IsSimulatorAddress(IpAddress);
 
     /// <summary>Gets the title shown for the Z21.</summary>
     public string Title => IsSimulated ? SimulatedTitle : $"Z21 {IpAddress}";
@@ -222,4 +232,15 @@ public sealed record Z21AssignmentCandidate(string IpAddress, int Port, uint Ser
     public string Detail => IsSimulated
         ? $"Simulator, not a real command station ({IpAddress})"
         : $"Serial number {SerialNumber}, port {Port}";
+
+    /// <summary>
+    /// Gets the name screen readers announce for the entry: the simulated Z21 is named first, so it is never taken
+    /// for a real command station.
+    /// </summary>
+    public string AccessibleName => (IsSimulated
+        ? $"Simulated Z21, no hardware, address {IpAddress}"
+        : $"Z21 {IpAddress}, serial number {SerialNumber}, port {Port}") + ". Double-click or press Enter to assign.";
+
+    /// <summary>Returns <see cref="AccessibleName"/>, which list items fall back to when they need a text.</summary>
+    public override string ToString() => AccessibleName;
 }

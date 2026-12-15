@@ -2,6 +2,7 @@
 namespace Moba.SharedUI.Desktop.ViewModel;
 
 using Backend.Interface;
+using Backend.Simulation;
 
 using Common.Configuration;
 using Common.Events;
@@ -64,6 +65,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// </param>
     /// <param name="runGuard">Optional isolated automation testbench run guard awaited before context transitions.</param>
     /// <param name="uiDispatcher">Optional UI dispatcher for marshalling guard error notifications.</param>
+    /// <param name="z21TransportPolicy">
+    /// The Z21 transport policy of this run; null for hosts without the simulated Z21, which then show no simulator tags.
+    /// </param>
     public MainWindowViewModel(
         IRuntimeSnapshotProvider runtimeSnapshots,
         IConnectionRuntime runtimeConnection,
@@ -79,7 +83,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ILogger<MainWindowViewModel> logger,
         IDialogService dialogService,
         IAutomationTestbenchRunGuard? runGuard = null,
-        IUiDispatcher? uiDispatcher = null)
+        IUiDispatcher? uiDispatcher = null,
+        Z21TransportPolicy? z21TransportPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(runtimeSnapshots);
         ArgumentNullException.ThrowIfNull(runtimeConnection);
@@ -111,6 +116,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _dialogService = dialogService;
         _runGuard = runGuard;
         _uiDispatcher = uiDispatcher;
+        _z21TransportPolicy = z21TransportPolicy;
         if (_runGuard is not null)
         {
             _runGuard.DrainFailed += OnTestbenchDrainFailed;
@@ -121,6 +127,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         AttachSolutionSession();
         AttachHistory();
+        AttachZ21SimulatorStatus();
         HandleSelectedProjectChanged();
         SaveSolutionCommand.NotifyCanExecuteChanged();
         ConnectCommand.NotifyCanExecuteChanged();

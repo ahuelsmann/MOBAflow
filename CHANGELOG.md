@@ -30,6 +30,12 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   `Z21.Simulator.Enabled` in `appsettings.json` or `--z21-simulator`; the Z21
   Finder then lists **Simulated Z21 (no hardware)**. `--z21-simulator-only`
   blocks every real Z21 for that run (#476).
+- Settings > Developer switches the simulated Z21 for the next start and says when
+  a restart is needed. A **Simulated** tag marks the simulated Z21 in the Z21
+  Finder, the project list, the project properties and the status bar, which also
+  shows **Simulator-only mode – real Z21 blocked**. Screen readers name it
+  "Simulated Z21" first and hear a polite announcement when it connects; Enter
+  assigns the selected Z21 in the finder (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate

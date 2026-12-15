@@ -289,6 +289,33 @@
         <Setter Property="CharacterSpacing" Value="20" />
     </Style>
 
+    <!--  "Simulated" tag (#476): marks the simulated Z21 wherever a Z21 is shown. Theme brushes keep it readable in  -->
+    <!--  Light, Dark and High Contrast; the text, not the color, carries the meaning.  -->
+    <Style x:Key="SimulatedTagStyle" TargetType="Border">
+        <Setter Property="Padding" Value="6,1,8,2" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        <Setter Property="Background" Value="{ThemeResource SystemFillColorAttentionBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style x:Key="SimulatedTagTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="SimulatedTagIconStyle" TargetType="FontIcon">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Glyph" Value="&#xE950;" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+    </Style>
+
     <!--  Neon-Glow-Button: Glow nur als Rahmen (kein Farbfleck innen), Innenbereich transparent.  -->
 
     <Style x:Key="NeonGlowButtonStyle" TargetType="Button">

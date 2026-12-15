@@ -28,6 +28,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
 {
     private readonly UiSettings _settings;
     private readonly ISettingsService _settingsService;
+    private readonly bool _z21SimulatorEnabledAtStart;
     private readonly LayoutPersistenceService _layout;
     private readonly IUiDispatcher _uiDispatcher;
     private readonly ILogger<SettingsPageViewModel> _logger;
@@ -66,6 +67,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(speechOutput);
         _settings = settings;
         _settingsService = settingsService;
+        _z21SimulatorEnabledAtStart = settings.Z21.Simulator.Enabled;
         _layout = layout;
         _uiDispatcher = uiDispatcher;
         _logger = logger;
@@ -1403,6 +1405,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
             OnPropertyChanged(nameof(DisplayPort));
             OnPropertyChanged(nameof(Z21AutoConnectRetryInterval));
             OnPropertyChanged(nameof(Z21SystemStatePollingInterval));
+            NotifyZ21SimulatorSettingChanged();
             OnPropertyChanged(nameof(PiperExecutablePath));
             OnPropertyChanged(nameof(PiperModelPath));
             OnPropertyChanged(nameof(PiperConfigPath));

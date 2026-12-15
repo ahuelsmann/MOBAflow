@@ -4,6 +4,8 @@ namespace Moba.SharedUI.ViewModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
+using Backend.Simulation;
+
 using Domain;
 
 using Interface;
@@ -80,6 +82,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
             {
                 Z21SerialNumber = null;
                 OnPropertyChanged(nameof(Z21Summary));
+                OnPropertyChanged(nameof(IsZ21Simulated));
                 RemoveZ21Command.NotifyCanExecuteChanged();
             }
         }
@@ -112,9 +115,18 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     /// <summary>
     /// Gets a short description of the assigned Z21 for lists.
     /// </summary>
-    public string Z21Summary => string.IsNullOrEmpty(Z21IpAddress)
-        ? "No Z21 assigned"
-        : $"Z21 {Z21IpAddress}:{Z21Port}";
+    public string Z21Summary => Z21IpAddress switch
+    {
+        null or "" => "No Z21 assigned",
+        _ when IsZ21Simulated => "Simulated Z21 (no hardware)",
+        _ => $"Z21 {Z21IpAddress}:{Z21Port}"
+    };
+
+    /// <summary>
+    /// Gets a value indicating whether the project uses the simulated Z21 (192.0.2.21) rather than a real command
+    /// station. Other addresses of the reserved simulation range are not the simulator.
+    /// </summary>
+    public bool IsZ21Simulated => SimulatedZ21Address.IsSimulatorAddress(Z21IpAddress);
 
     /// <summary>
     /// Removes the Z21 assignment so the Z21 can be assigned to another project.

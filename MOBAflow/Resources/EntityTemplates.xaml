@@ -380,6 +380,30 @@
                         Header="IP address"
                         PlaceholderText="No Z21 assigned"
                         Text="{Binding Z21IpAddress, Mode=TwoWay}" />
+                    <!--  Same look as SimulatedTagStyle in ControlStyles.xaml, which this earlier dictionary cannot reference.  -->
+                    <Border
+                        Padding="6,1,8,2"
+                        HorizontalAlignment="Left"
+                        Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Visibility="{Binding IsZ21Simulated, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                AutomationProperties.AccessibilityView="Raw"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                Glyph="&#xE950;" />
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                Text="Simulated Z21 (no hardware)" />
+                        </StackPanel>
+                    </Border>
                     <NumberBox
                         Header="Port"
                         Maximum="65535"

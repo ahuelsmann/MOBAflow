@@ -13,6 +13,7 @@ using Moba.SharedUI.Desktop.ViewModel;
 
 using Moq;
 using Moba.Backend.Discovery;
+using Moba.Backend.Simulation;
 using Moba.Test.Helpers;
 
 /// <summary>
@@ -24,6 +25,7 @@ internal sealed class Z21AssignmentViewModelTests
     private static readonly string[] BothAddresses = ["192.168.0.111", "192.168.0.112"];
     private static readonly string[] SecondAddress = ["192.168.0.112"];
     private static readonly string[] FirstAddress = ["192.168.0.111"];
+    private static readonly string[] SimulatorAddress = ["192.0.2.21"];
 
     [Test]
     public async Task Search_ListsOnlyZ21sThatNoProjectUses()
@@ -192,6 +194,77 @@ internal sealed class Z21AssignmentViewModelTests
             Assert.That(project.Model.Z21.IpAddress, Is.EqualTo("192.168.0.120"));
             Assert.That(project.Model.Z21.SerialNumber, Is.Null);
             Assert.That(project.Z21Summary, Is.EqualTo("Z21 192.168.0.120:21105"));
+        }
+    }
+
+    [TestCase("192.0.2.5")]
+    [TestCase("192.0.2.210")]
+    public void AReservedAddressThatIsNotTheSimulator_IsNotLabelledSimulated(string address)
+    {
+        var candidate = new Z21AssignmentCandidate(address, 21105, 0);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(candidate.IsSimulated, Is.False);
+            Assert.That(candidate.Title, Is.EqualTo($"Z21 {address}"));
+            Assert.That(candidate.AccessibleName, Does.Not.StartWith("Simulated"));
+        }
+    }
+
+    [Test]
+    public void TheFinderEntriesNameTheSimulatedZ21FirstForScreenReaders()
+    {
+        var simulated = new Z21AssignmentCandidate("192.0.2.21", 21105, 21021);
+        var real = new Z21AssignmentCandidate("192.168.0.111", 21105, 1001);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(simulated.AccessibleName,
+                Is.EqualTo("Simulated Z21, no hardware, address 192.0.2.21. Double-click or press Enter to assign."));
+            Assert.That(real.AccessibleName,
+                Is.EqualTo("Z21 192.168.0.111, serial number 1001, port 21105. Double-click or press Enter to assign."));
+        }
+    }
+
+    [Test]
+    public async Task Search_StillListsTheSimulatedZ21_WhenTheNetworkSearchFails()
+    {
+        var discovery = new Mock<IZ21DiscoveryService>();
+        discovery.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Z21NetworkSearchFailedException(
+                (DiscoveredZ21[])[SimulatedZ21DiscoveryService.SimulatedZ21],
+                new System.Net.Sockets.SocketException(10050)));
+        var session = CreateSession(TwoProjects(firstProjectZ21: string.Empty));
+        var viewModel = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
+
+        await viewModel.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.UnassignedZ21s.Select(z21 => z21.IpAddress), Is.EqualTo(SimulatorAddress));
+            Assert.That(viewModel.UnassignedZ21s[0].IsSimulated, Is.True);
+            Assert.That(viewModel.StatusText, Does.StartWith("The network search failed; only the simulated Z21 is listed."));
+            Assert.That(viewModel.IsSearching, Is.False);
+        }
+    }
+
+    [TestCase("192.0.2.21", true, "Simulated Z21 (no hardware)")]
+    [TestCase(" 192.0.2.21 ", true, "Simulated Z21 (no hardware)")]
+    [TestCase("192.0.2.5", false, "Z21 192.0.2.5:21105")]
+    [TestCase("192.168.0.111", false, "Z21 192.168.0.111:21105")]
+    public void AProjectNamesItsZ21Simulated_OnlyForTheSimulatorAddress(string address, bool simulated, string summary)
+    {
+        var project = new ProjectViewModel(new Project(), TestViewModelServices.Default);
+        var changes = new List<string?>();
+        project.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        project.Z21IpAddress = address;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.IsZ21Simulated, Is.EqualTo(simulated));
+            Assert.That(project.Z21Summary, Is.EqualTo(summary));
+            Assert.That(changes, Does.Contain(nameof(ProjectViewModel.IsZ21Simulated)));
         }
     }
 

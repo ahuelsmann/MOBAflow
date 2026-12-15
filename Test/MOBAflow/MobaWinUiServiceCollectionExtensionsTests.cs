@@ -113,6 +113,28 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
     }
 
     [Test]
+    public async Task Z21Composition_ReadsTheSimulatorSettingFromTheLoadedSettingsFile()
+    {
+        // The settings service loads the settings file (in DEBUG also the project folder's); the policy must read it
+        // after that load, not the configuration defaults it replaces.
+        var loaded = new UiSettings { Z21 = { Simulator = { Enabled = true } } };
+        var settingsService = new Mock<ISettingsService>();
+        settingsService.Setup(service => service.GetSettings()).Returns(loaded);
+        var provider = CreateValidatorServiceProvider(services => services.AddSingleton(settingsService.Object));
+        await using var lifetime = provider.ConfigureAwait(false);
+
+        var policy = provider.GetRequiredService<Z21TransportPolicy>();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(provider.GetRequiredService<Moba.Common.Configuration.AppSettings>().Z21.Simulator.Enabled, Is.False);
+            Assert.That(policy.Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
+            Assert.That(provider.GetRequiredService<SettingsPageViewModel>().ActiveZ21TransportPolicy, Is.SameAs(policy));
+            Assert.That(provider.GetRequiredService<MainWindowViewModel>().IsSimulatorOnlyMode, Is.False);
+        }
+    }
+
+    [Test]
     public async Task Z21Composition_InSimulatorOnlyMode_BlocksARealZ21AndFindsOnlyTheSimulatedOne()
     {
         var provider = CreateValidatorServiceProvider(services =>

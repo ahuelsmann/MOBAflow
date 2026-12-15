@@ -760,6 +760,50 @@
                         </ItemsRepeater>
                     </StackPanel>
                 </Expander>
+
+                <!--  Developer Section (#476): the simulated Z21 for tests without hardware  -->
+                <Expander
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    Header="Developer"
+                    IsExpanded="False">
+                    <Expander.HeaderTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <FontIcon FontSize="20" Glyph="&#xEC7A;" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource SubtitleTextBlockStyle}"
+                                    Text="{Binding}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </Expander.HeaderTemplate>
+
+                    <StackPanel Padding="56,16,0,16" Spacing="12">
+                        <ToggleSwitch
+                            AutomationProperties.HelpText="Offers the simulated Z21 at 192.0.2.21 in the Z21 Finder from the next start on. No hardware is used."
+                            AutomationProperties.Name="Simulated Z21 (no hardware)"
+                            Header="Simulated Z21 (no hardware)"
+                            IsOn="{x:Bind ViewModel.Z21SimulatorEnabled, Mode=TwoWay}"
+                            OffContent="Off"
+                            OnContent="On" />
+                        <TextBlock
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Offers a simulated Z21 at 192.0.2.21 in the Z21 Finder, next to real command stations, so you can try MOBAflow without hardware. MOBAflow reads this setting when it starts."
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.Z21SimulatorRunningText}"
+                            TextWrapping="Wrap" />
+                        <!--  The InfoBar announces itself when it opens; the text matches Z21SimulatorRestartText.  -->
+                        <InfoBar
+                            IsClosable="False"
+                            IsOpen="{x:Bind ViewModel.IsZ21SimulatorRestartPending, Mode=OneWay}"
+                            Message="Restart MOBAflow to apply this change."
+                            Severity="Informational" />
+                    </StackPanel>
+                </Expander>
             </StackPanel>
 
             <!--  Save/Reset Buttons  -->

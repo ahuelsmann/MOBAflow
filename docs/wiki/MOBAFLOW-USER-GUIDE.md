@@ -81,17 +81,28 @@ MOBAflow can talk to a simulated Z21 inside the app instead of a real command
 station, for trying things out or testing without a layout. It is off by default
 and never sends anything to the network.
 
-- **Turn it on:** set `"Z21": { "Simulator": { "Enabled": true } }` in
-  `appsettings.json`, or start MOBAflow with `--z21-simulator`. A change takes
-  effect after a restart.
+- **Turn it on:** in **Settings > Developer**, switch on **Simulated Z21 (no
+  hardware)**, or start MOBAflow with `--z21-simulator`. The setting is stored as
+  `"Z21": { "Simulator": { "Enabled": true } }` in `appsettings.json`. A change
+  takes effect after a restart; the section says so until you restart and shows
+  which Z21 transport the current run uses.
 - **Use it:** **Z21 Finder** then also lists **Simulated Z21 (no hardware)**
-  ("Simulator, not a real command station"), always after the real command
-  stations. Assign it to a project like any other Z21. It uses the reserved
-  address `192.0.2.21`, which never belongs to a real device.
+  ("Simulator, not a real command station") with a **Simulated** tag, always
+  after the real command stations. Assign it to a project like any other Z21: drag
+  it onto the project, double-click it, or select it and press Enter. It uses the
+  reserved address `192.0.2.21`, which never belongs to a real device. If the
+  network search fails, the finder says so and still lists the simulated Z21.
+- **See it:** a project on the simulated Z21 shows **Simulated Z21 (no hardware)**
+  in the project list and its properties, and the status bar shows a **Simulated**
+  tag next to the Z21 status.
+- **Screen readers:** Narrator and other screen readers name the simulated Z21
+  first ("Simulated Z21, no hardware") in the finder and in the status bar, and
+  announce once, politely, when the simulated Z21 connects.
 - **Simulator-only mode:** `--z21-simulator-only` allows only the simulated Z21
-  for that run. The finder does not search the network, and projects with a real
-  Z21 stay disconnected with **Real Z21 blocked – simulator-only mode**. This
-  switch is never saved.
+  for that run. The status bar shows **Simulator-only mode – real Z21 blocked**,
+  the finder does not search the network, and projects with a real Z21 stay
+  disconnected with **Real Z21 blocked – simulator-only mode**. This switch is
+  never saved, and the Developer setting has no effect while it is used.
 - **Turned off again:** a project that is still assigned to the simulated Z21
   stays disconnected and shows **Simulated Z21 – simulator is turned off**.
 

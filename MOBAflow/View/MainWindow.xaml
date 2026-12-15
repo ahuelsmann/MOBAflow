@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:behavior="using:Moba.MOBAflow.Behavior"
     xmlns:local="using:Moba.MOBAflow.View"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     Title="MOBAflow"
@@ -412,10 +413,42 @@
                 <TextBlock
                     MaxWidth="150"
                     VerticalAlignment="Center"
+                    AutomationProperties.Name="{x:Bind ViewModel.Z21StatusAccessibleName, Mode=OneWay}"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis"
                     ToolTipService.ToolTip="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
+                <!--  #476: the simulated Z21 is never mistaken for hardware; the text carries the meaning, not the color.  -->
+                <Border
+                    AutomationProperties.AccessibilityView="Raw"
+                    Style="{StaticResource SimulatedTagStyle}"
+                    ToolTipService.ToolTip="The selected project uses the simulated Z21. No hardware is used."
+                    Visibility="{x:Bind ViewModel.IsSimulatedZ21Selected, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Style="{StaticResource SimulatedTagIconStyle}" />
+                        <TextBlock Style="{StaticResource SimulatedTagTextStyle}" Text="Simulated" />
+                    </StackPanel>
+                </Border>
+                <Border
+                    Style="{StaticResource SimulatedTagStyle}"
+                    ToolTipService.ToolTip="MOBAflow was started with --z21-simulator-only. Only the simulated Z21 can be used."
+                    Visibility="{x:Bind ViewModel.IsSimulatorOnlyMode}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Style="{StaticResource SimulatedTagIconStyle}" />
+                        <TextBlock Style="{StaticResource SimulatedTagTextStyle}" Text="Simulator-only mode &#x2013; real Z21 blocked" />
+                    </StackPanel>
+                </Border>
+                <!--  Own polite live region: announces once when the simulated Z21 connects. 1x1 so it stays in the  -->
+                <!--  accessibility tree without taking room in the status bar.  -->
+                <TextBlock
+                    x:Name="Z21SimulatorLiveRegion"
+                    Width="1"
+                    Height="1"
+                    behavior:LiveRegionAnnouncer.AnnounceChanges="True"
+                    AutomationProperties.LiveSetting="Polite"
+                    IsHitTestVisible="False"
+                    Opacity="0"
+                    Text="{x:Bind ViewModel.Z21SimulatorAnnouncement, Mode=OneWay}" />
                 <TextBlock
                     Margin="6,0,0,0"
                     VerticalAlignment="Center"

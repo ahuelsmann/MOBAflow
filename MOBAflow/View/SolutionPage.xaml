@@ -105,10 +105,22 @@
                                     VerticalAlignment="Center"
                                     Spacing="2">
                                     <TextBlock Text="{x:Bind Name, Mode=OneWay}" />
-                                    <TextBlock
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind Z21Summary, Mode=OneWay}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind Z21Summary, Mode=OneWay}" />
+                                        <Border
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            Style="{StaticResource SimulatedTagStyle}"
+                                            Visibility="{x:Bind IsZ21Simulated, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Style="{StaticResource SimulatedTagIconStyle}" />
+                                                <TextBlock Style="{StaticResource SimulatedTagTextStyle}" Text="Simulated" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </StackPanel>
                             </Grid>
                         </DataTemplate>
@@ -152,18 +164,34 @@
                         <TextBlock
                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                             Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="Drag onto a project or double-click to assign. Each Z21 belongs to one project."
+                            Text="Drag onto a project, double-click or press Enter to assign. Each Z21 belongs to one project."
                             TextWrapping="Wrap" />
                         <ListView
+                            AutomationProperties.Name="Z21 command stations not assigned yet"
                             CanDragItems="True"
                             DoubleTapped="Z21ListView_DoubleTapped"
                             DragItemsStarting="Z21ListView_DragItemsStarting"
                             ItemsSource="{x:Bind Z21Assignment.UnassignedZ21s, Mode=OneWay}"
+                            KeyDown="Z21ListView_KeyDown"
                             SelectionMode="Single">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="dvm:Z21AssignmentCandidate">
-                                    <StackPanel Padding="6" Spacing="2">
-                                        <TextBlock Text="{x:Bind Title}" />
+                                    <StackPanel
+                                        Padding="6"
+                                        AutomationProperties.Name="{x:Bind AccessibleName}"
+                                        Spacing="2">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock VerticalAlignment="Center" Text="{x:Bind Title}" />
+                                            <Border
+                                                AutomationProperties.AccessibilityView="Raw"
+                                                Style="{StaticResource SimulatedTagStyle}"
+                                                Visibility="{x:Bind IsSimulated}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <FontIcon Style="{StaticResource SimulatedTagIconStyle}" />
+                                                    <TextBlock Style="{StaticResource SimulatedTagTextStyle}" Text="Simulated" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
                                         <TextBlock
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"

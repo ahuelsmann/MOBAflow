@@ -222,12 +222,13 @@ public static class MobaWinUiServiceCollectionExtensions
     /// Registers the startup Z21 transport policy (setting <c>Z21.Simulator.Enabled</c> or <c>--z21-simulator</c>;
     /// <c>--z21-simulator-only</c> wins), the transport selector every Z21 connection uses and the Z21 finder that
     /// lists the simulated Z21 only while the simulator is on. Registered before the backend defaults, which only
-    /// fill in what is missing.
+    /// fill in what is missing. The policy reads the setting through the settings service, so the settings file it
+    /// loads (in DEBUG with a debugger also the project folder's) decides, not the configuration defaults it replaces.
     /// </summary>
     private static void AddMobaWinUiZ21Transports(this IServiceCollection services)
     {
         services.AddSingleton(sp => Z21TransportPolicy.FromStartup(
-            sp.GetRequiredService<AppSettings>().Z21.Simulator.Enabled,
+            sp.GetRequiredService<ISettingsService>().GetSettings().Z21.Simulator.Enabled,
             Environment.GetCommandLineArgs()));
         services.AddSingleton<IUdpClientWrapper>(CreateZ21Transport);
         services.AddSingleton<IZ21DiscoveryService>(sp => new SimulatedZ21DiscoveryService(
@@ -437,7 +438,10 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<IFeatureTogglePageProvider>(),
             sp.GetRequiredService<ISpeechOutput>(),
             sp.GetServices<ISpeechProvider>(),
-            sp.GetRequiredService<ISpeechCredentialStore>()));
+            sp.GetRequiredService<ISpeechCredentialStore>())
+        {
+            ActiveZ21TransportPolicy = sp.GetRequiredService<Z21TransportPolicy>()
+        });
         services.AddSingleton(sp => new WorkflowLibraryViewModel(
             sp.GetRequiredService<ISolutionSession>(),
             sp.GetRequiredService<IDialogService>(),
@@ -477,7 +481,8 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<ILogger<MainWindowViewModel>>(),
             sp.GetRequiredService<IDialogService>(),
             sp.GetRequiredService<IAutomationTestbenchRunGuard>(),
-            sp.GetRequiredService<IUiDispatcher>()));
+            sp.GetRequiredService<IUiDispatcher>(),
+            sp.GetRequiredService<Z21TransportPolicy>()));
 
         services.AddSingleton<IRecordingContextProvider, WinUiRecordingContextProvider>();
         services.AddTransient<InterlockingControlViewModel>();
