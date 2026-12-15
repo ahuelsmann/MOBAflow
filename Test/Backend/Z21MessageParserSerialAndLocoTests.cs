@@ -123,6 +123,36 @@ internal sealed class Z21MessageParserSerialAndLocoTests
         });
     }
 
+    [TestCase((byte)0x00, 0, false)]
+    [TestCase((byte)0x01, 0, true)]
+    [TestCase((byte)0x02, 1, false)]
+    [TestCase((byte)0x33, 50, false)]
+    [TestCase((byte)0x7F, 126, false)]
+    public void TryParseLocoInfo_Decodes128StepSpeedByte_AsStepAndEmergencyStop(byte speedValue, int expectedStep, bool expectedEmergencyStop)
+    {
+        var data = new byte[] { 0x0E, 0x00, 0x40, 0x00, Z21Protocol.XHeader.X_LOCO_INFO, 0x00, 0x03, 0x04, (byte)(0x80 | speedValue), 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+        var ok = Z21MessageParser.TryParseLocoInfo(data, out var loco);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ok, Is.True);
+            Assert.That(loco!.Speed, Is.EqualTo(expectedStep));
+            Assert.That(loco.IsEmergencyStop, Is.EqualTo(expectedEmergencyStop));
+            Assert.That(loco.IsForward, Is.True);
+        }
+    }
+
+    [Test]
+    public void TryParseLocoInfo_ReportsTheStepSentByBuildSetLocoDrive()
+    {
+        var drive = Z21Command.BuildSetLocoDrive(3, 50, true);
+        var info = new byte[] { 0x0E, 0x00, 0x40, 0x00, Z21Protocol.XHeader.X_LOCO_INFO, drive[6], drive[7], 0x04, drive[8], 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+        var ok = Z21MessageParser.TryParseLocoInfo(info, out var loco);
+        Assert.That((ok, loco?.Speed), Is.EqualTo((true, (int?)50)));
+    }
+
     [Test]
     public void TryParseLocoInfo_NonLocoPacket_ReturnsFalse()
     {

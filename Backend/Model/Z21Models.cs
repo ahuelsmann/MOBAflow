@@ -159,6 +159,11 @@ public class LocoInfo
     public bool IsForward { get; set; }
 
     /// <summary>
+    /// True when the central reported the emergency-stop speed value (V = 1); <see cref="Speed"/> is 0 then.
+    /// </summary>
+    public bool IsEmergencyStop { get; set; }
+
+    /// <summary>
     /// Speed steps mode: 14, 28, or 128.
     /// </summary>
     public int SpeedSteps { get; set; } = 128;

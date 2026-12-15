@@ -2371,13 +2371,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "CA1031",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
-      "count": 3
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1031",
       "path": "SharedUI/Mobile/MauiViewModel.BackgroundService.cs",
       "count": 1
     },
@@ -2454,22 +2447,8 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
-      "ruleId": "CA1031",
-      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
       "ruleId": "CA1034",
       "path": "SharedUI/Appearance/FunctionBacklightColor.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1034",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
       "count": 1
     },
     {
@@ -2527,13 +2506,6 @@
       "ruleId": "CA1062",
       "path": "SharedUI/Helper/EntityEditorHelper.cs",
       "count": 6
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
-      "count": 1
     },
     {
       "project": "SharedUI",
@@ -2601,13 +2573,6 @@
     {
       "project": "SharedUI",
       "targetFramework": "net10.0",
-      "ruleId": "CA1307",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
-      "count": 1
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
       "ruleId": "CA1716",
       "path": "SharedUI/Interface/DialogChoice.cs",
       "count": 1
@@ -2624,7 +2589,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1819",
       "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
-      "count": 2
+      "count": 1
     },
     {
       "project": "SharedUI",
@@ -2786,13 +2751,6 @@
       "ruleId": "CA1848",
       "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
       "count": 25
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1848",
-      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
-      "count": 1
     },
     {
       "project": "SharedUI",
@@ -2980,13 +2938,6 @@
       "project": "SharedUI",
       "targetFramework": "net10.0",
       "ruleId": "IDE0007",
-      "path": "SharedUI/Helper/Z21DccCommandDecoder.cs",
-      "count": 8
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
       "path": "SharedUI/Mobile/MauiViewModel.cs",
       "count": 1
     },
@@ -2995,13 +2946,6 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE0007",
       "path": "SharedUI/TrainControl/TrainControlViewModel.cs",
-      "count": 5
-    },
-    {
-      "project": "SharedUI",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
-      "path": "SharedUI/ViewModel/Action/CommandViewModel.cs",
       "count": 5
     },
     {
@@ -5429,13 +5373,6 @@
     {
       "project": "Test",
       "targetFramework": "net10.0",
-      "ruleId": "CA1812",
-      "path": "Test/Z21DccCommandDecoderTests.cs",
-      "count": 1
-    },
-    {
-      "project": "Test",
-      "targetFramework": "net10.0",
       "ruleId": "CA1820",
       "path": "Test/Domain/TrainClassLibraryTests.cs",
       "count": 4
@@ -5753,13 +5690,6 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1852",
       "path": "Test/WinUI/PageViewModelTests.cs",
-      "count": 1
-    },
-    {
-      "project": "Test",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1852",
-      "path": "Test/Z21DccCommandDecoderTests.cs",
       "count": 1
     },
     {
@@ -6563,13 +6493,6 @@
     {
       "project": "Test",
       "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
-      "path": "Test/Z21DccCommandDecoderTests.cs",
-      "count": 6
-    },
-    {
-      "project": "Test",
-      "targetFramework": "net10.0",
       "ruleId": "IDE0028",
       "path": "Test/MOBAdisplay/FakeDisplayEndpoint.cs",
       "count": 3
@@ -7049,13 +6972,6 @@
       "ruleId": "NUnit2045",
       "path": "Test/Unit/SolutionTest.cs",
       "count": 3
-    },
-    {
-      "project": "Test",
-      "targetFramework": "net10.0",
-      "ruleId": "NUnit2045",
-      "path": "Test/Z21DccCommandDecoderTests.cs",
-      "count": 2
     },
     {
       "project": "Test",

@@ -24,10 +24,13 @@ public sealed class CommandWorkflowActionHandler(
         cancellationToken.ThrowIfCancellationRequested();
         if (action.Command == null)
             throw new ArgumentException("Command action requires a command payload");
-        var request = new WorkflowEffectPlanner().Plan(action).Request;
+        var plan = new WorkflowEffectPlanner().Plan(action);
+        var request = plan.Request;
         if (request == null)
         {
-            _logger.LogWarning("Command action skipped: no valid bytes provided");
+            _logger.LogWarning(
+                "Command action skipped, nothing was sent: {Issue}",
+                plan.Issues.Count > 0 ? plan.Issues[0].Message : "no valid bytes provided");
             return Task.CompletedTask;
         }
         return _effectAdapter.ExecuteAsync(request, context, cancellationToken);

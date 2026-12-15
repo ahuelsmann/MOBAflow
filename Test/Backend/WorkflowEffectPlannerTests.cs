@@ -3,6 +3,7 @@
 namespace Moba.Test.Backend;
 
 using Moba.Backend.Interface;
+using Moba.Backend.Protocol;
 using Moba.Backend.Service;
 using Moba.Domain;
 using Moba.Domain.Enum;
@@ -134,6 +135,217 @@ internal sealed class WorkflowEffectPlannerTests
             Assert.That(result.Effect, Is.Null);
             Assert.That(result.Issues[0].FieldPath, Is.EqualTo("type"));
         });
+    }
+
+    private static byte[] DriveBytes(int address, int step, bool forward) => Z21Command.BuildSetLocoDrive(address, step, forward);
+
+    private static WorkflowAction Drive(CommandActionPayload payload) =>
+        new() { Type = ActionType.Command, Command = payload };
+
+    [TestCase(3, 50, "Forward", "0A 00 40 00 E4 13 00 03 B3 47")]
+    [TestCase(3, 50, "forward", "0A 00 40 00 E4 13 00 03 B3 47")]
+    [TestCase(3, 50, "Backward", "0A 00 40 00 E4 13 00 03 33 C7")]
+    [TestCase(3, 50, "BACKWARD", "0A 00 40 00 E4 13 00 03 33 C7")]
+    [TestCase(3, 0, "Forward", "0A 00 40 00 E4 13 00 03 80 74")]
+    [TestCase(1000, 0, "Forward", "0A 00 40 00 E4 13 C3 E8 80 5C")]
+    [TestCase(9999, 0, "Forward", "0A 00 40 00 E4 13 E7 0F 80 9F")]
+    [TestCase(3, 126, "Forward", "0A 00 40 00 E4 13 00 03 FF 0B")]
+    public void Plan_DriveWithSpecEncoding_BuildsBytesFromSemanticFields(int address, int speed, string direction, string expectedHex)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = address, Speed = speed, Direction = direction }));
+
+        var expected = expectedHex.Split(' ').Select(part => Convert.ToByte(part, 16)).ToArray();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.True);
+            Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(expected));
+        }
+    }
+
+    [Test]
+    public void Plan_DriveWithSpecEncoding_IgnoresStoredBytesAndDefaultsMissingSpeedToZero()
+    {
+        var stale = Convert.ToBase64String(DriveBytes(3, 50, false));
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = 3, Direction = "Forward", BytesBase64 = stale }));
+
+        Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(DriveBytes(3, 0, true)));
+    }
+
+    [Test]
+    public void Plan_DriveWithSpecEncodingAndNoDirection_IsInvalidInsteadOfInventingForward()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = 3, Speed = 10 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.direction"));
+        }
+    }
+
+    [TestCase("0A 00 40 00 E4 13 00 00 80 77", TestName = "Plan_HeaderShapedDriveFrameWithAddressZero_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 13 27 10 80 40", TestName = "Plan_HeaderShapedDriveFrameWithAddress10000_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 13 00 03 B3 00", TestName = "Plan_HeaderShapedDriveFrameWithBadChecksum_IsBlocked")]
+    [TestCase("0A 00 40 00 E4 12 00 03 B3 46", TestName = "Plan_HeaderShapedDriveFrameWith28StepMode_IsBlocked")]
+    public void Plan_HeaderShapedDriveFrameWithoutAddressField_IsBlockedAndNothingIsSent(string hex)
+    {
+        var frame = hex.Split(' ').Select(part => Convert.ToByte(part, 16)).ToArray();
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(frame) }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+        }
+    }
+
+    [TestCase(0, 0, "Forward", "command.address")]
+    [TestCase(10000, 0, "Forward", "command.address")]
+    [TestCase(3, -1, "Forward", "command.speed")]
+    [TestCase(3, 127, "Forward", "command.speed")]
+    [TestCase(3, 10, "Sideways", "command.direction")]
+    [TestCase(3, 10, "", "command.direction")]
+    [TestCase(3, 10, " Forward", "command.direction")]
+    public void Plan_DriveWithSpecEncodingOutOfRange_IsInvalidWithoutRequest(int address, int speed, string direction, string field)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Address = address, Speed = speed, Direction = direction }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo(field));
+        }
+    }
+
+    [Test]
+    public void Plan_DriveFrameBytesWithSpecEncodingButNoAddress_IsInvalid()
+    {
+        var bytes = Convert.ToBase64String(DriveBytes(3, 50, true));
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, BytesBase64 = bytes }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.address"));
+        }
+    }
+
+    [Test]
+    public void Plan_UnsupportedEncoding_IsInvalid()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 3, Address = 3, Speed = 1, Direction = "Forward" }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+        }
+    }
+
+    [Test]
+    public void Plan_LegacyDriveWithAddress_IsInvalidUntilDirectionIsConfirmed()
+    {
+        var legacyBytes = new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x33, 0xC7 };
+        var result = _planner.Plan(Drive(new CommandActionPayload
+        {
+            Address = 3,
+            Speed = 50,
+            Direction = "Forward",
+            BytesBase64 = Convert.ToBase64String(legacyBytes)
+        }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+            Assert.That(result.Issues[0].Message, Does.Contain("older format"));
+        }
+    }
+
+    [Test]
+    public void Plan_LegacyDriveFrameWithoutAddress_IsInvalid()
+    {
+        var bytes = Convert.ToBase64String(DriveBytes(1000, 10, true));
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = bytes }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+        }
+    }
+
+    [Test]
+    public void Plan_RawNonDriveFrame_WithoutEncoding_PassesThroughUnchanged()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = "AQID" }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.True);
+            Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
+        }
+    }
+
+    [TestCase(3, "AQID", TestName = "Plan_UnsupportedEncodingWithRawBytesAndNoAddress_IsBlocked")]
+    [TestCase(0, "AA==", TestName = "Plan_EncodingZeroWithPlaceholderByte_IsBlocked")]
+    public void Plan_UnsupportedEncodingWithoutAddress_IsBlockedAndNothingIsSent(int encoding, string base64)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = encoding, BytesBase64 = base64 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.encoding"));
+        }
+    }
+
+    [TestCase("AA==", TestName = "Plan_Encoding2WithStoredPlaceholderByte_IsBlocked")]
+    [TestCase("AQID", TestName = "Plan_Encoding2WithStoredRawBytes_IsBlocked")]
+    public void Plan_Encoding2WithoutAddressButWithStoredNonDriveBytes_IsBlockedAndNothingIsSent(string base64)
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Speed = 0, Direction = "Forward", BytesBase64 = base64 }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.Request, Is.Null);
+            Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.address"));
+        }
+    }
+
+    [Test]
+    public void Plan_RawFunctionFrame_PassesThroughUnchanged()
+    {
+        var frame = Z21Command.BuildSetLocoFunction(3, 1, true);
+
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(frame) }));
+
+        Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(frame));
+    }
+
+    [Test]
+    public void Plan_Encoding2WithoutAddressOrBytes_ReportsTheMissingAddress()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload { Encoding = 2, Speed = 0, Direction = "Forward" }));
+
+        Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.address"));
+    }
+
+    [Test]
+    public void Plan_CommandWithoutBytesOrAddress_ReportsMissingBytes()
+    {
+        var result = _planner.Plan(Drive(new CommandActionPayload()));
+
+        Assert.That(result.Issues[0].FieldPath, Is.EqualTo("command.bytesBase64"));
     }
 
     private static IEnumerable<TestCaseData> SupportedActions()

@@ -246,7 +246,8 @@ public static class Z21MessageParser
     /// <summary>
     /// Parses the LAN_X_LOCO_INFO response (X-Bus Loco Information).
     /// Format: 40-00-EF + Adr_MSB Adr_LSB + DB2 + DB3 + DB4..DB8 (F0-F31) + XOR
-    /// Speed encoding: 0=stop, 1=e-stop, 2-127=speed 1-126 (for 128 speed steps)
+    /// Speed encoding: V=0 stop, V=1 emergency stop (reported as step 0 with <see cref="LocoInfo.IsEmergencyStop"/>),
+    /// V&gt;=2 is step V-1 (for 128 speed steps)
     /// </summary>
     public static bool TryParseLocoInfo(byte[] data, out LocoInfo? locoInfo)
     {
@@ -270,8 +271,9 @@ public static class Z21MessageParser
             bool forward = (speedByte & 0x80) != 0;
             int speed = speedByte & 0x7F;
 
-            // Decode speed: 0=stop, 1=e-stop, 2-127=speed 1-126
-            if (speed > 1) speed--; // Adjust encoding
+            // Decode speed: V=0 stop, V=1 emergency stop (step 0 + flag), V>=2 is step V-1
+            var emergencyStop = speed == 1;
+            speed = speed <= 1 ? 0 : speed - 1;
 
             // Parse function status per Z21 LAN spec v1.13 section 4.4 (DB4-DB8).
             // DB4: 0DSLFGHJ (L=F0, J=F1, H=F2, G=F3, F=F4)
@@ -341,6 +343,7 @@ public static class Z21MessageParser
                 Address = address,
                 Speed = speed,
                 IsForward = forward,
+                IsEmergencyStop = emergencyStop,
                 SpeedSteps = speedSteps switch
                 {
                     0 => 14,

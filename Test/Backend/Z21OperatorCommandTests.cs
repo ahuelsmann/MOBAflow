@@ -79,6 +79,18 @@ internal sealed class Z21OperatorCommandTests
         Assert.That(udp.SentPayloads, Is.EqualTo(new[] { Z21Command.BuildSetLocoDrive(address, speed, forward: false) }));
     }
 
+    [Test]
+    public async Task SetLocoDriveAsync_Step50Forward_SendsSpecFrameWithSpeedByteStepPlusOne()
+    {
+        var (z21, udp) = Create();
+        using (z21)
+        {
+            await z21.SetLocoDriveAsync(3, 50, forward: true).ConfigureAwait(false);
+        }
+
+        Assert.That(udp.SentPayloads, Is.EqualTo(new[] { new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0xB3, 0x47 } }));
+    }
+
     [TestCase(0, 0)]
     [TestCase(10000, 0)]
     [TestCase(3, -1)]

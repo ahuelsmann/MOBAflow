@@ -53,6 +53,15 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   RGB565 framebuffer assembly and ST7789 output.
 - Spec Kit workflow, focused mutation-test lanes and coverage thresholds.
 
+### Fixed
+
+- Train Control and workflow drive commands now encode the speed step the way the Z21
+  specification defines it, so a requested step is no longer off by one (#578).
+- Drive actions saved in an older format are blocked until you confirm their
+  direction in the action editor; the workflow validation names the action.
+- The Automation Testbench recorder now records the speed step of a drive command.
+- Commands with an unsupported format are now held back instead of being sent.
+
 ### Changed
 
 - Undo and redo (Ctrl+Z / Ctrl+Y) no longer change the solution while a dialog is open, and a train card photo that

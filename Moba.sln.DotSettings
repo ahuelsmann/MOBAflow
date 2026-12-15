@@ -95,7 +95,7 @@
 	<!-- 
 		Category: InvalidXmlDocComment
 		Count: ~100+ occurrences
-		File: SharedUI/Helper/Z21DccCommandDecoder.cs (lines 124+)
+		File: (formerly SharedUI/Helper/Z21DccCommandDecoder.cs, removed with #578)
 		
 		Issue: Comments contain mathematical expressions with < > characters
 		Examples: address = (19 << 8) | 0x00, bytes[0-7], etc.

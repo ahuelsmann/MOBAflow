@@ -47,7 +47,13 @@ public sealed class WorkflowValidator : IWorkflowValidator
             if (action == null)
                 continue;
             foreach (var issue in _effectPlanner.Plan(action).Issues)
-                Add(result, WorkflowValidationCodes.InvalidActionPayload, workflow.Id, action.Id, $"actions[{index}].{issue.FieldPath}", issue.Message);
+            {
+                // A legacy drive action blocks the whole workflow, so the message has to say which action to open.
+                var message = issue.FieldPath == "command.encoding"
+                    ? $"Action \"{action.Name}\" (step {action.Number}): {issue.Message}"
+                    : issue.Message;
+                Add(result, WorkflowValidationCodes.InvalidActionPayload, workflow.Id, action.Id, $"actions[{index}].{issue.FieldPath}", message);
+            }
         }
     }
 

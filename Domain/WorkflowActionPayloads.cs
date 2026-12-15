@@ -33,6 +33,13 @@ public sealed class CommandActionPayload
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Direction { get; set; }
+
+    /// <summary>
+    /// Encoding marker for drive commands. 2 = specification encoding: Address, Speed and Direction are
+    /// authoritative and the bytes are built when the action is planned. Null = saved before the marker existed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Encoding { get; set; }
 }
 
 /// <summary>

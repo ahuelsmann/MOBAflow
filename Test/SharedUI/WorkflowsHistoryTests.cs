@@ -197,7 +197,7 @@ internal static partial class SolutionSessionHistoryTests
         {
             Name = "Drive",
             Type = ActionType.Command,
-            Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
+            Command = new CommandActionPayload { Encoding = 2, Address = 3, Speed = 10, Direction = "Forward" },
         };
         var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
         var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
@@ -219,6 +219,64 @@ internal static partial class SolutionSessionHistoryTests
         Assert.That((command.Address, command.Speed, command.Direction, action.Command.BytesBase64), Is.EqualTo(original));
         session.History.Redo();
         Assert.That(command.Address, Is.EqualTo(7));
+    }
+
+    [Test]
+    public static void ConfirmingTheDirectionOfALegacyDriveAction_IsOneUndoableStepThatRestoresThePayload()
+    {
+        var legacyBytes = Convert.ToBase64String([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x33, 0xC7]);
+        var action = new WorkflowAction
+        {
+            Name = "Drive",
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { Address = 3, Speed = 50, Direction = "Forward", BytesBase64 = legacyBytes },
+        };
+        var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var command = (CommandViewModel)session.SelectedProject!.Workflows[0].Actions[0];
+        session.History.Clear();
+
+        command.ConfirmDirection("Backward");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.UndoCount, Is.EqualTo(1));
+            Assert.That((action.Command!.Encoding, action.Command.Direction, action.Command.BytesBase64), Is.EqualTo(((int?)2, "Backward", (string?)null)));
+        }
+
+        session.History.Undo();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((action.Command.Encoding, action.Command.Direction, action.Command.BytesBase64), Is.EqualTo(((int?)null, "Forward", legacyBytes)));
+            Assert.That(command.IsLegacyEncoding, Is.True);
+        }
+
+        session.History.Redo();
+        Assert.That((action.Command.Encoding, action.Command.Direction, command.IsLegacyEncoding), Is.EqualTo(((int?)2, "Backward", false)));
+    }
+
+    [Test]
+    public static void EnteringAnAddressOnAPlaceholderCommand_IsOneUndoableStepThatRestoresThePlaceholder()
+    {
+        var placeholder = Convert.ToBase64String([0x00]);
+        var action = new WorkflowAction
+        {
+            Name = "New Command",
+            Type = ActionType.Command,
+            Command = new CommandActionPayload { BytesBase64 = placeholder },
+        };
+        var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
+        var session = CreateSession(new Solution { Projects = [project] }, out _, out _);
+        var command = (CommandViewModel)session.SelectedProject!.Workflows[0].Actions[0];
+        session.History.Clear();
+
+        command.Address = 3;
+
+        Assert.That(session.History.UndoCount, Is.EqualTo(1));
+        session.History.Undo();
+        Assert.That((action.Command!.Encoding, action.Command.Address, action.Command.BytesBase64), Is.EqualTo(((int?)null, (int?)null, placeholder)));
+        session.History.Redo();
+        Assert.That((action.Command.Encoding, action.Command.Address, action.Command.BytesBase64), Is.EqualTo(((int?)2, (int?)3, (string?)null)));
     }
 
     [Test]
@@ -302,7 +360,7 @@ internal static partial class SolutionSessionHistoryTests
         {
             Name = "Drive",
             Type = ActionType.Command,
-            Command = new CommandActionPayload { Address = 3, Speed = 10, Direction = "Forward" },
+            Command = new CommandActionPayload { Encoding = 2, Address = 3, Speed = 10, Direction = "Forward" },
         };
         var project = new Project { Name = "P", Workflows = [new Workflow { Name = "W", Actions = [action] }] };
         var session = CreateSession(new Solution { Projects = [project] }, out _, out _);

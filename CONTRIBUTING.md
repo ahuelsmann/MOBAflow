@@ -105,7 +105,7 @@ The Common group also runs the existing Backend tests `Recording*.cs` and
 It runs on Windows in CI because existing tests also cover Windows-specific photo paths.
 The Common configuration limits parallel Stryker test processes to four.
 The Backend group mutates the `Backend` assembly with all tests under `Test/Backend/`, the workflow
-end-to-end fixture and `Test/Z21DccCommandDecoderTests.cs`; new tests under `Test/Backend/` are
+end-to-end fixture; new tests under `Test/Backend/` are
 included automatically. Methods that Stryker puts into Safe Mode are excluded from the score; see
 [Safe Mode and methods outside the gate](docs/developer/BUILD-PERFORMANCE.md#safe-mode-and-methods-outside-the-gate).
 It runs on Linux and takes about 35 minutes.
