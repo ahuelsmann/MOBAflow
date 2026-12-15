@@ -114,7 +114,7 @@ internal sealed class ProjectValidatorTests
         var solution = new Solution();
         var project = CreateMinimalValidProject();
         project.Trains.Add(new Train());
-        project.Workflows.Add(new Workflow { Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AA==" } }] });
+        project.Workflows.Add(new Workflow { Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }] });
         project.PassengerWagons.Add(new PassengerWagon());
         project.GoodsWagons.Add(new GoodsWagon());
         project.SignalBoxPlan = new SignalBoxPlan();

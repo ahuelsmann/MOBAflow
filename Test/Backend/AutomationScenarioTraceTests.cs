@@ -264,7 +264,7 @@ internal static class AutomationScenarioTraceTests
         {
             Name = "ValidCmd",
             Type = ActionType.Command,
-            Command = new CommandActionPayload { BytesBase64 = "AQID" }
+            Command = new CommandActionPayload { BytesBase64 = "BAAQAA==" }
         };
         var failingWorkflow = new Workflow
         {
@@ -336,7 +336,7 @@ internal static class AutomationScenarioTraceTests
             Name = "WfJourney1",
             Actions =
             [
-                new WorkflowAction { Name = "Wait1", Type = ActionType.Command, DelayAfterMs = 100, Command = new() { BytesBase64 = "AQID" } },
+                new WorkflowAction { Name = "Wait1", Type = ActionType.Command, DelayAfterMs = 100, Command = new() { BytesBase64 = "BAAQAA==" } },
                 new WorkflowAction { Name = "Move1", Type = ActionType.ChangeJourneyStop, ChangeJourneyStop = new() { MoveToNextStop = true } }
             ]
         };

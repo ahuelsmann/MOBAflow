@@ -9,7 +9,7 @@ using Moba.Domain.Enum;
 [TestFixture]
 internal sealed class WorkflowValidatorTests
 {
-    private static WorkflowAction Command() => new() { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } };
+    private static WorkflowAction Command() => new() { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } };
     private static WorkflowValidationResult Validate(Workflow workflow) => new WorkflowValidator().Validate(new Project { Workflows = [workflow] });
 
     [Test]

@@ -72,6 +72,6 @@ internal sealed class WorkflowServiceTests
 
     private static Workflow CreateWorkflow() => new()
     {
-        Actions = [new WorkflowAction { Type = ActionType.Command, Command = new CommandActionPayload { BytesBase64 = "AQID" } }]
+        Actions = [new WorkflowAction { Type = ActionType.Command, Command = new CommandActionPayload { BytesBase64 = "BAAQAA==" } }]
     };
 }

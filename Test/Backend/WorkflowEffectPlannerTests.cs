@@ -285,12 +285,12 @@ internal sealed class WorkflowEffectPlannerTests
     [Test]
     public void Plan_RawNonDriveFrame_WithoutEncoding_PassesThroughUnchanged()
     {
-        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = "AQID" }));
+        var result = _planner.Plan(Drive(new CommandActionPayload { BytesBase64 = "BAAQAA==" }));
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.IsValid, Is.True);
-            Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
+            Assert.That(((WorkflowCommandEffectRequest)result.Request!).Bytes.ToArray(), Is.EqualTo(new byte[] { 0x04, 0x00, 0x10, 0x00 }));
         }
     }
 
@@ -355,7 +355,7 @@ internal sealed class WorkflowEffectPlannerTests
             new WorkflowAction
             {
                 Type = ActionType.Command,
-                Command = new CommandActionPayload { BytesBase64 = "AQID" }
+                Command = new CommandActionPayload { BytesBase64 = "BAAQAA==" }
             },
             WorkflowEffectCategory.CommandStation,
             "z21:command-station");

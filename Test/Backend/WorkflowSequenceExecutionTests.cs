@@ -274,7 +274,7 @@ internal sealed class WorkflowSequenceExecutionTests
         Name = name,
         Number = number,
         Type = ActionType.Command,
-        Command = new() { BytesBase64 = "AQID" }
+        Command = new() { BytesBase64 = "BAAQAA==" }
     };
 
     private static WorkflowExecutionRequest Request(Workflow workflow, ActionExecutionContext? context = null) => new()

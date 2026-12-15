@@ -212,14 +212,14 @@ internal static class AutomationScenarioRunnerTests
             Name = "DelayedTwoStep",
             Actions =
             [
-                new WorkflowAction { Name = "First", Type = ActionType.Command, DelayAfterMs = 100, Command = new() { BytesBase64 = "AQID" } },
-                new WorkflowAction { Name = "Second", Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }
+                new WorkflowAction { Name = "First", Type = ActionType.Command, DelayAfterMs = 100, Command = new() { BytesBase64 = "BAAQAA==" } },
+                new WorkflowAction { Name = "Second", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAaAA==" } }
             ]
         };
         var workflow2 = new Workflow
         {
             Name = "ThirdStep",
-            Actions = [new WorkflowAction { Name = "Third", Type = ActionType.Command, Command = new() { BytesBase64 = "BwgJ" } }]
+            Actions = [new WorkflowAction { Name = "Third", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAwAA==" } }]
         };
         var journey = new Journey { Name = "Main" };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = workflow1.Id });
@@ -723,12 +723,12 @@ internal static class AutomationScenarioRunnerTests
         var wf1 = new Workflow
         {
             Name = "Wf1",
-            Actions = [new WorkflowAction { Name = "Act1", Type = ActionType.Command, DelayAfterMs = delayAfterMs, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Name = "Act1", Type = ActionType.Command, DelayAfterMs = delayAfterMs, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         var wf2 = new Workflow
         {
             Name = "Wf2",
-            Actions = [new WorkflowAction { Name = "Act2", Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }]
+            Actions = [new WorkflowAction { Name = "Act2", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAaAA==" } }]
         };
 
         var journey = new Journey { Name = "Loop" };

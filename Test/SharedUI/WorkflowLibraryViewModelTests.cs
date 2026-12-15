@@ -57,8 +57,8 @@ public sealed class WorkflowLibraryViewModelTests
             Assert.That(project.Workflows, Has.Count.EqualTo(2));
             Assert.That(context.SaveCount, Is.EqualTo(1));
         }
-        duplicate.Actions[0].Command!.BytesBase64 = "AQID";
-        Assert.That(action.Command!.BytesBase64, Is.EqualTo("AA=="));
+        duplicate.Actions[0].Command!.BytesBase64 = "BAAQAA==";
+        Assert.That(action.Command!.BytesBase64, Is.EqualTo("BAAaAA=="));
     }
 
     [Test]
@@ -403,7 +403,7 @@ public sealed class WorkflowLibraryViewModelTests
         }
     }
 
-    private static WorkflowAction Command(string name) => new() { Name = name, Type = ActionType.Command, Command = new() { BytesBase64 = "AA==" } };
+    private static WorkflowAction Command(string name) => new() { Name = name, Type = ActionType.Command, Command = new() { BytesBase64 = "BAAaAA==" } };
 
     private static WorkflowLifecycleEvent CreateLifecycleEvent(Guid workflowId, long sequence) => new()
     {
