@@ -26,6 +26,10 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A simulated Z21 (no hardware) for working without a layout: turn it on with
+  `Z21.Simulator.Enabled` in `appsettings.json` or `--z21-simulator`; the Z21
+  Finder then lists **Simulated Z21 (no hardware)**. `--z21-simulator-only`
+  blocks every real Z21 for that run (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate

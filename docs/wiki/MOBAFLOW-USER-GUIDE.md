@@ -75,6 +75,26 @@ journeys or cancelling running workflows. Journey progress and current signal
 aspects remain runtime state. Feedback counters are stored separately per project,
 outside the solution JSON.
 
+### Simulated Z21 (no hardware)
+
+MOBAflow can talk to a simulated Z21 inside the app instead of a real command
+station, for trying things out or testing without a layout. It is off by default
+and never sends anything to the network.
+
+- **Turn it on:** set `"Z21": { "Simulator": { "Enabled": true } }` in
+  `appsettings.json`, or start MOBAflow with `--z21-simulator`. A change takes
+  effect after a restart.
+- **Use it:** **Z21 Finder** then also lists **Simulated Z21 (no hardware)**
+  ("Simulator, not a real command station"), always after the real command
+  stations. Assign it to a project like any other Z21. It uses the reserved
+  address `192.0.2.21`, which never belongs to a real device.
+- **Simulator-only mode:** `--z21-simulator-only` allows only the simulated Z21
+  for that run. The finder does not search the network, and projects with a real
+  Z21 stay disconnected with **Real Z21 blocked – simulator-only mode**. This
+  switch is never saved.
+- **Turned off again:** a project that is still assigned to the simulated Z21
+  stays disconnected and shows **Simulated Z21 – simulator is turned off**.
+
 ## Main areas
 
 ### Overview and Monitor
