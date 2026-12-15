@@ -463,8 +463,10 @@ internal static partial class Z21TransportSelectorTests
         {
             if (HoldStop)
             {
+                // Capture the gate before signalling, so a ReleaseStop right after the signal completes this gate.
+                var gate = _stopGate;
                 StopStarted.TrySetResult();
-                await _stopGate.Task.ConfigureAwait(false);
+                await gate.Task.ConfigureAwait(false);
             }
 
             _connected = false;
