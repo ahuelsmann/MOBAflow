@@ -174,17 +174,30 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Like the socket transport, every failure is reported through the returned task, never thrown synchronously:
+    /// a missing payload faults it with <see cref="ArgumentNullException"/>, a cancelled token cancels it, and a send
+    /// without a session faults it with <see cref="UdpNotConnectedException"/>. A failed send captures nothing.
+    /// </remarks>
     public Task SendAsync(byte[] data, CancellationToken cancellationToken = default, int maxRetries = 3)
     {
-        ArgumentNullException.ThrowIfNull(data);
-        cancellationToken.ThrowIfCancellationRequested();
+        if (data is null)
+        {
+            return Task.FromException(new ArgumentNullException(nameof(data)));
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled(cancellationToken);
+        }
+
         lock (_gate)
         {
             // A callback of an ended session never reaches a newer session.
             if (_disposed || _session is not { } session || CurrentDelivery.Value is { IsActive: true } delivery
                 && ReferenceEquals(delivery.Session.Owner, this) && !ReferenceEquals(delivery.Session, session))
             {
-                throw new UdpNotConnectedException();
+                return Task.FromException(new UdpNotConnectedException());
             }
 
             var copy = data.ToArray();
@@ -203,10 +216,16 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
             _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, _timeProvider.GetUtcNow(), copy));
             var result = _device.Apply(copy);
-            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description));
+            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description) { Drive = result.Drive });
+            if (result.EndsSubscription)
+            {
+                // LAN_LOGOFF: replies still queued for the client are never delivered; an in-flight one completes.
+                session.DiscardQueuedReplies();
+            }
+
             foreach (var reply in result.Replies)
             {
-                if (!session.Replies.Writer.TryWrite(reply))
+                if (!session.Replies.Writer.TryWrite(new QueuedReply(session.Epoch, reply)))
                 {
                     LogReplyDropped(_logger, Interlocked.Increment(ref _droppedReplies), null);
                 }
@@ -261,6 +280,24 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         lock (_gate)
         {
             return _device.State;
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<SimulatedZ21LocoState> GetLocos()
+    {
+        lock (_gate)
+        {
+            return _device.Locos;
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<int> GetSubscribedLocos()
+    {
+        lock (_gate)
+        {
+            return _device.SubscribedLocos;
         }
     }
 
@@ -321,12 +358,21 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         return turn;
     }
 
+    /// <summary>
+    /// Closes the current session. Its broadcast flags and loco subscriptions end with it, even when no new session
+    /// follows (a cancelled reconnect); the loco state of the device stays.
+    /// </summary>
     private Task CloseCurrentSession()
     {
         lock (_gate)
         {
-            _session?.Close();
-            _session = null;
+            if (_session is { } session)
+            {
+                session.Close();
+                _session = null;
+                _device.EndSession();
+            }
+
             return _lastPump;
         }
     }
@@ -354,14 +400,17 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         }
     }
 
-    private void Deliver(Session session, ReadOnlyMemory<byte> reply)
+    private void Deliver(Session session, QueuedReply queued)
     {
         lock (_deliveryFence)
         {
-            if (session.IsClosed || Volatile.Read(ref _disposed))
+            // A reply queued before LAN_LOGOFF belongs to the ended subscription and is dropped.
+            if (session.IsClosed || Volatile.Read(ref _disposed) || queued.Epoch != session.Epoch)
             {
                 return;
             }
+
+            var reply = queued.Data;
 
             var delivery = new Delivery(session);
             CurrentDelivery.Value = delivery;
@@ -419,16 +468,26 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         public void End() => Interlocked.Exchange(ref _ended, 1);
     }
 
+    /// <summary>A queued reply and the subscription epoch it was produced in.</summary>
+    private readonly record struct QueuedReply(long Epoch, ReadOnlyMemory<byte> Data);
+
     private sealed class Session(SimulatedZ21Transport owner, IPEndPoint endpoint, int replyCapacity)
     {
         private int _closed;
+        private long _epoch;
 
         public SimulatedZ21Transport Owner { get; } = owner;
 
         public IPEndPoint Endpoint { get; } = endpoint;
 
-        public Channel<ReadOnlyMemory<byte>> Replies { get; } = Channel.CreateBounded<ReadOnlyMemory<byte>>(
+        public Channel<QueuedReply> Replies { get; } = Channel.CreateBounded<QueuedReply>(
             new BoundedChannelOptions(replyCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+
+        /// <summary>Gets the subscription epoch; <c>LAN_LOGOFF</c> starts a new one.</summary>
+        public long Epoch => Interlocked.Read(ref _epoch);
+
+        /// <summary>Makes every reply queued so far stale, so the pump drops it.</summary>
+        public void DiscardQueuedReplies() => Interlocked.Increment(ref _epoch);
 
         public Task Pump { get; set; } = Task.CompletedTask;
 

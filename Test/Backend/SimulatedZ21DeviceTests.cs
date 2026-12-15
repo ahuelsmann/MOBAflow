@@ -85,7 +85,7 @@ internal static class SimulatedZ21DeviceTests
 
     [TestCase(0x0000_0000u)]
     [TestCase(0x0000_0002u)]
-    public static void TrackPowerOff_WithoutTheMatchingFlags_BroadcastsNothing(uint flags)
+    public static void TrackPowerOff_WithoutTheMatchingFlags_StillAnswersTheRequester(uint flags)
     {
         var device = new SimulatedZ21Device();
         device.Apply(SetFlags(flags));
@@ -94,7 +94,7 @@ internal static class SimulatedZ21DeviceTests
 
         using (Assert.EnterMultipleScope())
         {
-            AssertReplies(result);
+            AssertReplies(result, BcTrackPowerOff);
             Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted));
             Assert.That(device.State.TrackPowerOn, Is.False);
         }
@@ -110,12 +110,12 @@ internal static class SimulatedZ21DeviceTests
     }
 
     [Test]
-    public static void TrackPowerOff_WithTheSystemStateFlag_BroadcastsOnlyTheSystemState()
+    public static void TrackPowerOff_WithTheSystemStateFlag_AnswersTheRequesterThenBroadcastsTheSystemState()
     {
         var device = new SimulatedZ21Device();
         device.Apply(SetFlags(0x0000_0100));
 
-        AssertReplies(device.Apply(TrackPowerOff), SystemStateTrackOff);
+        AssertReplies(device.Apply(TrackPowerOff), BcTrackPowerOff, SystemStateTrackOff);
     }
 
     [Test]
@@ -159,7 +159,8 @@ internal static class SimulatedZ21DeviceTests
         {
             AssertReplies(logoff);
             Assert.That(logoff.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted));
-            AssertReplies(afterLogoff);
+            Assert.That(logoff.EndsSubscription, Is.True);
+            AssertReplies(afterLogoff, BcTrackPowerOff);
             Assert.That(device.State.BroadcastFlags, Is.Zero);
         }
     }
@@ -183,18 +184,6 @@ internal static class SimulatedZ21DeviceTests
             Assert.That(result.Description, Is.Not.Empty);
             AssertReplies(result);
             Assert.That(device.State, Is.EqualTo(new SimulatedZ21State(true, false, 0)));
-        }
-    }
-
-    [Test]
-    public static void LocoDrive_IsNotModelledYet_AndGetsNoReply()
-    {
-        var result = new SimulatedZ21Device().Apply([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x80, 0x74]);
-
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.NotModelled));
-            AssertReplies(result);
         }
     }
 

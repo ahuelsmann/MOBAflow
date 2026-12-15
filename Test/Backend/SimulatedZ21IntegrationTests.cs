@@ -107,6 +107,46 @@ internal static class SimulatedZ21IntegrationTests
     }
 
     [Test]
+    public static async Task PowerAndStopCommands_ReachTheClientAsLiteralXBusBroadcasts_InCommandOrder()
+    {
+        using var transport = CreateTransport();
+        var z21 = TestRuntimes.CreateZ21(transport, new EventBus(NullLogger<EventBus>.Instance));
+        var xBus = new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
+        transport.Received += (_, args) =>
+        {
+            if (args.Buffer.Length == 7 && args.Buffer[4] is 0x61 or 0x81)
+            {
+                xBus.Enqueue(args.Buffer);
+            }
+        };
+
+        try
+        {
+            await z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+            await z21.SetTrackPowerOffAsync().ConfigureAwait(false);
+            await z21.SetTrackPowerOnAsync().ConfigureAwait(false);
+            await z21.SetEmergencyStopAsync().ConfigureAwait(false);
+
+            var deadline = DateTime.UtcNow + Timeout;
+            while (xBus.Count < 3 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+
+            Assert.That(xBus, Is.EqualTo(new[]
+            {
+                new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61 },
+                new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x01, 0x60 },
+                new byte[] { 0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81 }
+            }));
+        }
+        finally
+        {
+            await z21.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    [Test]
     public static async Task ACancellationDuringTheHandshake_FailsTyped_AndDisconnectEndsTheSession()
     {
         using var transport = CreateTransport();
