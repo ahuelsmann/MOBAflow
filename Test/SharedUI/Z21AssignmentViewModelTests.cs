@@ -274,16 +274,15 @@ internal sealed class Z21AssignmentViewModelTests
     public void AProjectsAccessibleName_NamesItsZ21_AndTheSimulatedOneAsSuch(string address, string expected)
     {
         var project = new ProjectViewModel(new Project { Name = "Station" }, TestViewModelServices.Default);
-        var changes = new List<string?>();
-        project.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
 
         project.Z21IpAddress = address;
 
-        Assert.That(project.AccessibleName, Is.EqualTo(expected));
-        Assert.That(project.ToString(), Is.EqualTo(expected), "List items read their text from ToString.");
-        if (address.Length > 0)
+        using (Assert.EnterMultipleScope())
         {
-            Assert.That(changes, Does.Contain(nameof(ProjectViewModel.AccessibleName)));
+            Assert.That(project.AccessibleName, Is.EqualTo(expected));
+            Assert.That(project.ToString(), Is.EqualTo(expected), "List items read their text from ToString.");
+            Assert.That(ProjectViewModel.FormatAccessibleName(project.Name, project.Z21IpAddress, project.Z21Summary),
+                Is.EqualTo(expected), "The project list binds the formatter to the source properties.");
         }
     }
 

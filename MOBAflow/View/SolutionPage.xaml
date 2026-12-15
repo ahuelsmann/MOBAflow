@@ -89,7 +89,7 @@
                             <Grid
                                 Padding="6"
                                 AllowDrop="True"
-                                AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind viewmodel:ProjectViewModel.FormatAccessibleName(Name, Z21IpAddress, Z21Summary), Mode=OneWay}"
                                 Background="Transparent"
                                 DragOver="ProjectCard_DragOver"
                                 Drop="ProjectCard_Drop">

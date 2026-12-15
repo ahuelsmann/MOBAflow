@@ -13,31 +13,21 @@ using Moba.SharedUI.Service;
 using Moba.Test.Helpers;
 using Moq;
 
-using System.Diagnostics.CodeAnalysis;
-
 /// <summary>
 /// The status bar tells apart the simulated Z21 and a real command station, names it first for screen readers,
 /// announces a simulated connection politely and shows when real Z21 command stations are blocked (#476).
 /// </summary>
 [TestFixture]
-[SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "NUnit creates this fixture through reflection.")]
-internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
+internal static class MainWindowViewModelSimulatorTests
 {
     private const string Simulator = "192.0.2.21";
     private const string RealZ21 = "192.168.0.111";
-    private readonly TestRollingStockPages _rollingStockPages = new();
-
-    [TearDown]
-    public void Dispose()
-    {
-        _rollingStockPages.Dispose();
-        GC.SuppressFinalize(this);
-    }
 
     [Test]
-    public void AProjectOnTheSimulatedZ21_ShowsTheSimulatedTag_AndNamesItFirstForScreenReaders()
+    public static void AProjectOnTheSimulatedZ21_ShowsTheSimulatedTag_AndNamesItFirstForScreenReaders()
     {
-        var (viewModel, eventBus, _) = Create(Z21TransportMode.SimulatorEnabled, Simulator);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, _) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
 
         eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: false)));
 
@@ -50,9 +40,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
     }
 
     [Test]
-    public void AProjectOnARealZ21_ShowsNoSimulatedTag()
+    public static void AProjectOnARealZ21_ShowsNoSimulatedTag()
     {
-        var (viewModel, eventBus, _) = Create(Z21TransportMode.SimulatorEnabled, RealZ21);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, _) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21);
 
         eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
 
@@ -66,9 +57,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
 
     [TestCase(Z21TransportMode.Off)]
     [TestCase(null)]
-    public void WithoutTheSimulator_TheSimulatorAddressIsNotCalledSimulated(Z21TransportMode? mode)
+    public static void WithoutTheSimulator_TheSimulatorAddressIsNotCalledSimulated(Z21TransportMode? mode)
     {
-        var (viewModel, _, _) = Create(mode, Simulator);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, _, _) = Create(pages, mode, Simulator);
 
         using (Assert.EnterMultipleScope())
         {
@@ -78,9 +70,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
     }
 
     [Test]
-    public void ConnectingTheSimulatedZ21_AnnouncesItOnce_AndADisconnectClearsTheAnnouncement()
+    public static void ConnectingTheSimulatedZ21_AnnouncesItOnce_AndADisconnectClearsTheAnnouncement()
     {
-        var (viewModel, eventBus, _) = Create(Z21TransportMode.SimulatorEnabled, Simulator);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, _) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
         var announcements = new List<string>();
         viewModel.PropertyChanged += (_, e) =>
         {
@@ -98,9 +91,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
     }
 
     [Test]
-    public void SimulatorOnlyMode_ShowsThatRealZ21CommandStationsAreBlocked()
+    public static void SimulatorOnlyMode_ShowsThatRealZ21CommandStationsAreBlocked()
     {
-        var (viewModel, _, _) = Create(Z21TransportMode.SimulatorOnly, RealZ21);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, _, _) = Create(pages, Z21TransportMode.SimulatorOnly, RealZ21);
 
         using (Assert.EnterMultipleScope())
         {
@@ -112,9 +106,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
 
     [TestCase(Z21TransportMode.SimulatorEnabled, true)]
     [TestCase(Z21TransportMode.SimulatorOnly, false)]
-    public void TheSimulatedTagGivesWayToTheSimulatorOnlyTag(Z21TransportMode mode, bool showsSimulatedTag)
+    public static void TheSimulatedTagGivesWayToTheSimulatorOnlyTag(Z21TransportMode mode, bool showsSimulatedTag)
     {
-        var (viewModel, _, _) = Create(mode, Simulator);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, _, _) = Create(pages, mode, Simulator);
 
         using (Assert.EnterMultipleScope())
         {
@@ -124,9 +119,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
     }
 
     [Test]
-    public void SelectingAProjectOnTheSimulatedZ21_WhileConnected_AnnouncesIt()
+    public static void SelectingAProjectOnTheSimulatedZ21_WhileConnected_AnnouncesIt()
     {
-        var (viewModel, eventBus, session) = Create(Z21TransportMode.SimulatorEnabled, RealZ21, secondProjectZ21: Simulator);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21, secondProjectZ21: Simulator);
         eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
         var beforeSelection = viewModel.Z21SimulatorAnnouncement;
 
@@ -140,9 +136,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
     }
 
     [Test]
-    public void TheTagFollowsTheSelectedProject_AndItsZ21Address()
+    public static void TheTagFollowsTheSelectedProject_AndItsZ21Address()
     {
-        var (viewModel, _, session) = Create(Z21TransportMode.SimulatorEnabled, RealZ21, secondProjectZ21: Simulator);
+        using var pages = new TestRollingStockPages();
+        var (viewModel, _, session) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21, secondProjectZ21: Simulator);
         var changes = new List<string?>();
         viewModel.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
 
@@ -167,8 +164,8 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
         StatusText = isConnected ? "Connected" : "Disconnected"
     };
 
-    private (MainWindowViewModel ViewModel, EventBus EventBus, SolutionSession Session) Create(
-        Z21TransportMode? mode, string firstProjectZ21, string secondProjectZ21 = "")
+    private static (MainWindowViewModel ViewModel, EventBus EventBus, SolutionSession Session) Create(
+        TestRollingStockPages pages, Z21TransportMode? mode, string firstProjectZ21, string secondProjectZ21 = "")
     {
         var runtime = new Mock<IMobaRuntime>();
         runtime.SetupGet(value => value.Current).Returns(MobaRuntimeSnapshot.Empty);
@@ -186,7 +183,7 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
         var session = TestSolutionSessions.Create(solution, dispatcher, runtime.Object);
         session.SelectedProject = session.SolutionViewModel!.Projects[0];
         var settingsPage = TestSettingsPages.Create(new UiSettings(), dispatcher);
-        var trainsPage = _rollingStockPages.GetTrainsPage(session, runtime.Object, null);
+        var trainsPage = pages.GetTrainsPage(session, runtime.Object, null);
         var gateway = new LocalRuntimeCommandGateway(runtime.Object);
         var viewModel = new MainWindowViewModel(
             runtime.Object,
@@ -195,10 +192,10 @@ internal sealed partial class MainWindowViewModelSimulatorTests : IDisposable
             eventBus,
             settingsPage,
             trainsPage,
-            _rollingStockPages.GetStationsPage(session, runtime.Object, eventBus),
-            _rollingStockPages.GetJourneysPage(session, gateway, dispatcher),
-            _rollingStockPages.GetProjectDiagnostics(session, trainsPage),
-            _rollingStockPages.GetSystemStatus(eventBus, session, settingsPage),
+            pages.GetStationsPage(session, runtime.Object, eventBus),
+            pages.GetJourneysPage(session, gateway, dispatcher),
+            pages.GetProjectDiagnostics(session, trainsPage),
+            pages.GetSystemStatus(eventBus, session, settingsPage),
             session,
             NullLogger<MainWindowViewModel>.Instance,
             new NullDialogService(),

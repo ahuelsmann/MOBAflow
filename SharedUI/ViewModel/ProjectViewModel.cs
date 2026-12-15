@@ -67,7 +67,6 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     {
         // Synchronize back to Model
         Model.Name = value;
-        OnPropertyChanged(nameof(AccessibleName));
     }
 
     /// <summary>
@@ -84,7 +83,6 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
                 Z21SerialNumber = null;
                 OnPropertyChanged(nameof(Z21Summary));
                 OnPropertyChanged(nameof(IsZ21Simulated));
-                OnPropertyChanged(nameof(AccessibleName));
                 RemoveZ21Command.NotifyCanExecuteChanged();
             }
         }
@@ -101,7 +99,6 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
             if (SetProperty(Model.Z21.Port, value, Model.Z21, (z21, port) => z21.Port = port))
             {
                 OnPropertyChanged(nameof(Z21Summary));
-                OnPropertyChanged(nameof(AccessibleName));
             }
         }
     }
@@ -133,11 +130,19 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
 
     /// <summary>
     /// Gets the name screen readers announce for the project in lists: its name and its Z21, with the simulated Z21
-    /// named as such.
+    /// named as such. It raises no change notification of its own, because the session saves the project on every
+    /// project property change; views bind <see cref="FormatAccessibleName"/> to the source properties instead.
     /// </summary>
-    public string AccessibleName => IsZ21Simulated
-        ? $"{Name}, Simulated Z21, no hardware"
-        : $"{Name}, {Z21Summary}";
+    public string AccessibleName => FormatAccessibleName(Name, Z21IpAddress, Z21Summary);
+
+    /// <summary>Formats <see cref="AccessibleName"/> from the properties it depends on.</summary>
+    /// <param name="name">The project name.</param>
+    /// <param name="z21IpAddress">The address of the project's Z21.</param>
+    /// <param name="z21Summary">The project's <see cref="Z21Summary"/>.</param>
+    public static string FormatAccessibleName(string? name, string? z21IpAddress, string? z21Summary) =>
+        SimulatedZ21Address.IsSimulatorAddress(z21IpAddress)
+            ? $"{name}, Simulated Z21, no hardware"
+            : $"{name}, {z21Summary}";
 
     /// <summary>
     /// Returns <see cref="AccessibleName"/>: WinUI list items read the item's text from it before the template's
