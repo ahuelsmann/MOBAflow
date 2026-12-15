@@ -39,12 +39,15 @@ internal sealed class SimulatedZ21LocoStore
     }
 
     /// <summary>The global emergency stop: every known loco gets V = 1 and keeps its direction.</summary>
-    public void StopAll()
+    /// <returns>The number of known locos, all of which now stand in emergency stop.</returns>
+    public int StopAll()
     {
         foreach (var address in _locos.Keys.ToArray())
         {
             _locos[address] = _locos[address] with { RawSpeed = 1 };
         }
+
+        return _locos.Count;
     }
 
     /// <summary>Subscribes the loco; a repeat neither uses a slot nor refreshes the FIFO position.</summary>

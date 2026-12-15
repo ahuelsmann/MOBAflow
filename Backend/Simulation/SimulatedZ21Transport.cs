@@ -177,7 +177,8 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// <remarks>
     /// Like the socket transport, every failure is reported through the returned task, never thrown synchronously:
     /// a missing payload faults it with <see cref="ArgumentNullException"/>, a cancelled token cancels it, and a send
-    /// without a session faults it with <see cref="UdpNotConnectedException"/>. A failed send captures nothing.
+    /// without a session faults it with <see cref="UdpNotConnectedException"/>. Any other failure, for example of the
+    /// injected clock, faults it too. A send that fails before its capture captures and applies nothing.
     /// </remarks>
     public Task SendAsync(byte[] data, CancellationToken cancellationToken = default, int maxRetries = 3)
     {
@@ -191,48 +192,14 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
             return Task.FromCanceled(cancellationToken);
         }
 
-        lock (_gate)
+        try
         {
-            // A callback of an ended session never reaches a newer session.
-            if (_disposed || _session is not { } session || CurrentDelivery.Value is { IsActive: true } delivery
-                && ReferenceEquals(delivery.Session.Owner, this) && !ReferenceEquals(delivery.Session, session))
-            {
-                return Task.FromException(new UdpNotConnectedException());
-            }
-
-            var copy = data.ToArray();
-            var sequence = ++_sequence;
-            // Both buffers are bounded; the oldest entries make room and are counted.
-            if (_wireFrames.Count >= _captureCapacity)
-            {
-                _wireFrames.Dequeue();
-                Interlocked.Increment(ref _evictedCaptures);
-            }
-
-            if (_log.Count >= _captureCapacity)
-            {
-                _log.Dequeue();
-            }
-
-            _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, _timeProvider.GetUtcNow(), copy));
-            var result = _device.Apply(copy);
-            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description) { Drive = result.Drive });
-            if (result.EndsSubscription)
-            {
-                // LAN_LOGOFF: replies still queued for the client are never delivered; an in-flight one completes.
-                session.DiscardQueuedReplies();
-            }
-
-            foreach (var reply in result.Replies)
-            {
-                if (!session.Replies.Writer.TryWrite(new QueuedReply(session.Epoch, reply)))
-                {
-                    LogReplyDropped(_logger, Interlocked.Increment(ref _droppedReplies), null);
-                }
-            }
+            return Send(data);
         }
-
-        return Task.CompletedTask;
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return Task.FromException(ex);
+        }
     }
 
     /// <inheritdoc />
@@ -327,6 +294,56 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         }
     }
 
+    /// <summary>Captures, applies and queues one datagram in the serialized section.</summary>
+    private Task Send(byte[] data)
+    {
+        lock (_gate)
+        {
+            // A callback of an ended session never reaches a newer session.
+            if (_disposed || _session is not { } session || CurrentDelivery.Value is { IsActive: true } delivery
+                && ReferenceEquals(delivery.Session.Owner, this) && !ReferenceEquals(delivery.Session, session))
+            {
+                return Task.FromException(new UdpNotConnectedException());
+            }
+
+            // The clock is read before anything is captured, so its failure leaves no trace.
+            var timestamp = _timeProvider.GetUtcNow();
+            var copy = data.ToArray();
+            var sequence = ++_sequence;
+            // Both buffers are bounded; the oldest entries make room and are counted.
+            if (_wireFrames.Count >= _captureCapacity)
+            {
+                _wireFrames.Dequeue();
+                Interlocked.Increment(ref _evictedCaptures);
+            }
+
+            if (_log.Count >= _captureCapacity)
+            {
+                _log.Dequeue();
+            }
+
+            _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, timestamp, copy));
+            var result = _device.Apply(copy);
+            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description) { Drive = result.Drive });
+            if (result.EndsSubscription)
+            {
+                // LAN_LOGOFF: replies still queued for the client are removed, so they are never delivered and free
+                // their queue slots; a reply the pump already took is dropped by its epoch; an in-flight one completes.
+                session.DiscardQueuedReplies();
+            }
+
+            foreach (var reply in result.Replies)
+            {
+                if (!session.Replies.Writer.TryWrite(new QueuedReply(session.Epoch, reply)))
+                {
+                    LogReplyDropped(_logger, Interlocked.Increment(ref _droppedReplies), null);
+                }
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
     /// <summary>
     /// Waits for the lifecycle turn: connects and stops run one at a time, in call order. The returned turn must be
     /// completed when the operation ends. A cancelled wait still hands the turn on only after the previous one ended.
@@ -404,10 +421,20 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     {
         lock (_deliveryFence)
         {
-            // A reply queued before LAN_LOGOFF belongs to the ended subscription and is dropped.
-            if (session.IsClosed || Volatile.Read(ref _disposed) || queued.Epoch != session.Epoch)
+            if (session.IsClosed || Volatile.Read(ref _disposed))
             {
                 return;
+            }
+
+            // A reply produced before LAN_LOGOFF belongs to the ended subscription and is dropped. The epoch is read
+            // under the gate, so it is ordered with every LAN_LOGOFF capture. A LAN_LOGOFF captured after this check
+            // lets this one delivery complete (the in-flight window), like a datagram already on the wire.
+            lock (_gate)
+            {
+                if (queued.Epoch != session.Epoch)
+                {
+                    return;
+                }
             }
 
             var reply = queued.Data;
@@ -480,14 +507,25 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
         public IPEndPoint Endpoint { get; } = endpoint;
 
+        // Not single-reader: besides the pump, DiscardQueuedReplies drains the queue.
         public Channel<QueuedReply> Replies { get; } = Channel.CreateBounded<QueuedReply>(
-            new BoundedChannelOptions(replyCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+            new BoundedChannelOptions(replyCapacity) { SingleReader = false, FullMode = BoundedChannelFullMode.Wait });
 
         /// <summary>Gets the subscription epoch; <c>LAN_LOGOFF</c> starts a new one.</summary>
         public long Epoch => Interlocked.Read(ref _epoch);
 
-        /// <summary>Makes every reply queued so far stale, so the pump drops it.</summary>
-        public void DiscardQueuedReplies() => Interlocked.Increment(ref _epoch);
+        /// <summary>
+        /// Makes every reply produced so far stale and removes the queued ones, so they free their queue slots and the
+        /// pump drops one it already took. Called under the transport's gate.
+        /// </summary>
+        public void DiscardQueuedReplies()
+        {
+            Interlocked.Increment(ref _epoch);
+            while (Replies.Reader.TryRead(out _))
+            {
+                // Each queued reply is stale; removing it frees its slot.
+            }
+        }
 
         public Task Pump { get; set; } = Task.CompletedTask;
 

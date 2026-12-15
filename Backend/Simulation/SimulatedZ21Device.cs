@@ -164,7 +164,7 @@ public sealed class SimulatedZ21Device
     /// Sets and clears central-state bits and answers the requester. The system state is broadcast under flag
     /// <c>0x100</c> only when the value changed, so a repeated command gets its reply but no second broadcast.
     /// </summary>
-    private SimulatedZ21FrameResult ChangeCentralState(string name, byte[] requesterReply, byte set, byte clear)
+    private SimulatedZ21FrameResult ChangeCentralState(string name, byte[] requesterReply, byte set, byte clear, string note = "")
     {
         var before = _centralState;
         _centralState = (byte)((_centralState & ~clear) | set);
@@ -174,20 +174,38 @@ public sealed class SimulatedZ21Device
             replies.Add(SimulatedZ21Replies.SystemState(_centralState));
         }
 
-        var description = string.Create(CultureInfo.InvariantCulture, $"{name}: central state 0x{_centralState:X2}");
-        return Result(SimulatedZ21FrameOutcome.Accepted, _centralState == before ? description + " (unchanged)" : description, [.. replies]);
+        var description = string.Create(CultureInfo.InvariantCulture,
+            $"{name}: central state 0x{_centralState:X2}{(_centralState == before ? " (unchanged)" : "")}{note}");
+        return Result(SimulatedZ21FrameOutcome.Accepted, description, [.. replies]);
     }
 
-    /// <summary>The global emergency stop: every known loco gets V = 1 (direction kept), without a LOCO_INFO burst.</summary>
+    /// <summary>
+    /// The global emergency stop: every known loco gets V = 1 (direction kept), without a LOCO_INFO burst. The rewrite
+    /// runs on every stop, also a repeated one, so a loco driven during the stop is stopped again.
+    /// </summary>
     private SimulatedZ21FrameResult SetStop()
     {
-        _locos.StopAll();
-        return ChangeCentralState("LAN_X_SET_STOP", SimulatedZ21Replies.BcStopped(), set: Z21Protocol.CentralState.EmergencyStop, clear: 0);
+        var stopped = _locos.StopAll();
+        var note = string.Create(CultureInfo.InvariantCulture, $", {stopped} {(stopped == 1 ? "loco" : "locos")} set to emergency stop");
+        return ChangeCentralState("LAN_X_SET_STOP", SimulatedZ21Replies.BcStopped(),
+            set: Z21Protocol.CentralState.EmergencyStop, clear: 0, note);
     }
 
     private SimulatedZ21FrameResult ApplyLocoCommand(ReadOnlySpan<byte> frame)
     {
         var db0 = frame[5];
+        if (db0 is not (LocoFunctionDb0 or SpeedMode14 or SpeedMode28 or SpeedMode128))
+        {
+            return Rejected($"LAN_X_SET_LOCO_DRIVE DB0 0x{db0:X2} is not a speed mode");
+        }
+
+        // An invalid address is malformed whatever the command, so it is rejected before the mode is judged.
+        var name = db0 == LocoFunctionDb0 ? "LAN_X_SET_LOCO_FUNCTION" : "LAN_X_SET_LOCO_DRIVE";
+        if (!TryDecodeLocoAddress(frame[6], frame[7], out var address, out var longForm, out var reason))
+        {
+            return Rejected($"{name}: {reason}");
+        }
+
         switch (db0)
         {
             case LocoFunctionDb0:
@@ -195,13 +213,6 @@ public sealed class SimulatedZ21Device
             case SpeedMode14 or SpeedMode28:
                 return Result(SimulatedZ21FrameOutcome.Unsupported, string.Create(CultureInfo.InvariantCulture,
                     $"LAN_X_SET_LOCO_DRIVE with {(db0 == SpeedMode14 ? 14 : 28)} speed steps (DB0 0x{db0:X2}) is not supported; state unchanged"));
-            case not SpeedMode128:
-                return Rejected($"LAN_X_SET_LOCO_DRIVE DB0 0x{db0:X2} is not a speed mode");
-        }
-
-        if (!TryDecodeLocoAddress(frame[6], frame[7], out var address, out var longForm, out var reason))
-        {
-            return Rejected($"LAN_X_SET_LOCO_DRIVE: {reason}");
         }
 
         // Length, header, DB0, checksum and address were checked above; the speed byte decodes through #578's parser.

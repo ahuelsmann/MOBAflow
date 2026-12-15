@@ -108,7 +108,8 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         await session.SendAsync(SimulatedZ21TestFrames.Drive3ReverseStep10).ConfigureAwait(false);
 
         var dispose = Task.Run(session.Transport.Dispose);
-        await Task.Delay(50).ConfigureAwait(false);
+        // Dispose has closed the transport and now waits for the blocked delivery; only then is it released.
+        Assert.That(SpinWait.SpinUntil(() => !session.Transport.IsConnected, Timeout), Is.True);
         session.Release();
         await dispose.WaitAsync(Timeout).ConfigureAwait(false);
         var deliveredAtDispose = session.LocoInfos.Length;
@@ -512,7 +513,7 @@ internal static class SimulatedZ21LocoEdgeCaseTests
     }
 
     [Test]
-    public static async Task Case26_AFailedHandshakeDiscardsTheSession_ALaterDriveIsNotCaptured()
+    public static async Task Case26_ACancelledHandshakeFollowedByDisconnect_LeavesNoSession_ALaterDriveFailsUncaptured()
     {
         using var transport = new SimulatedZ21Transport(
             NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System);
@@ -701,6 +702,71 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         {
             SimulatedZ21TestFrames.AssertReplies(repeated, SimulatedZ21TestFrames.BcStopped);
             Assert.That(device.Locos, Is.EqualTo(new[] { new SimulatedZ21LocoState(3, true, 0x01) }));
+            Assert.That(repeated.Description, Does.Contain("(unchanged)").And.Contain("1 loco set to emergency stop"),
+                "The log shows the rewrite even when the central state did not change.");
+        }
+    }
+
+    // ---------------------------------------------------------------- Review round 1 regressions
+
+    [Test]
+    public static async Task Review1_StaleRepliesFillingTheQueueBeforeALogoff_DoNotCostTheNextReplyItsSlot()
+    {
+        var session = await Session.StartAsync(0x0000_0001, blockFirstDelivery: true, replyCapacity: 2).ConfigureAwait(false);
+        await using var sessionLifetime = session.ConfigureAwait(false);
+        await session.SendAsync(SimulatedZ21TestFrames.GetStatus).ConfigureAwait(false);
+        session.WaitUntilBlocked();
+        await session.SendAsync(SimulatedZ21TestFrames.GetStatus).ConfigureAwait(false);
+        await session.SendAsync(SimulatedZ21TestFrames.GetStatus).ConfigureAwait(false);
+        await session.SendAsync(SimulatedZ21TestFrames.Logoff).ConfigureAwait(false);
+
+        await session.SendAsync(SimulatedZ21TestFrames.GetLocoInfo3).ConfigureAwait(false);
+        session.Release();
+        await session.WaitForLocoInfosAsync(1).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.Transport.DroppedReplyCount, Is.Zero, "The stale replies freed their slots at the logoff.");
+            Assert.That(session.LocoInfos, Is.EqualTo(new[] { SimulatedZ21TestFrames.LocoInfo3ForwardStop }));
+            Assert.That(session.Received.Count(frame => frame[4] == 0x62), Is.EqualTo(1), "Only the in-flight status reply arrived.");
+        }
+    }
+
+    [Test]
+    public static async Task Review1_AThrowingClock_FaultsTheSendTask_InsteadOfThrowing_AndCapturesNothing()
+    {
+        using var transport = new SimulatedZ21Transport(
+            NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), new ThrowingTimeProvider());
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        Task? send = null;
+        Assert.DoesNotThrow(() => send = transport.SendAsync(SimulatedZ21TestFrames.Drive3ForwardStep10));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(send!.IsFaulted, Is.True);
+            Assert.That(send.Exception?.InnerException, Is.TypeOf<InvalidOperationException>());
+            Assert.That(transport.GetWireFrames(), Is.Empty);
+            Assert.That(transport.GetLog(), Is.Empty);
+            Assert.That(transport.GetLocos(), Is.Empty, "A send that failed before capture applies nothing.");
+        }
+    }
+
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x10, 0x00, 0x00, 0x80, 0x74 }, "address 0", TestName = "14 steps, address 0")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x40, 0x03, 0x80, 0x35 }, "partial 0xC0 marker", TestName = "28 steps, partial marker")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x27, 0x10, 0x80, 0x41 }, "above 9999", TestName = "28 steps, address above 9999")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0xF8, 0x00, 0x00, 0x01, 0x1D }, "address 0", TestName = "Function, address 0")]
+    public static void Review1_AnInvalidAddress_IsRejected_BeforeTheSpeedModeOrFunctionIsJudged(byte[] frame, string reason)
+    {
+        var device = new SimulatedZ21Device();
+
+        var result = device.Apply(frame);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Rejected));
+            Assert.That(result.Description, Does.Contain(reason));
+            Assert.That(device.Locos, Is.Empty);
         }
     }
 
@@ -893,6 +959,12 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         Z21 = new Z21Endpoint { IpAddress = SimulatedZ21Address.SimulatorAddress.ToString() }
     };
 
+    /// <summary>A clock whose every read fails, standing in for a faulty injected <see cref="TimeProvider"/>.</summary>
+    private sealed class ThrowingTimeProvider : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => throw new InvalidOperationException("The clock failed.");
+    }
+
     /// <summary>A connected simulated transport that records every delivered reply.</summary>
     private sealed class Session : IAsyncDisposable
     {
@@ -902,10 +974,11 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         private readonly bool _blockFirstDelivery;
         private int _deliveries;
 
-        private Session(bool blockFirstDelivery)
+        private Session(bool blockFirstDelivery, int replyCapacity)
         {
             _blockFirstDelivery = blockFirstDelivery;
-            Transport = new SimulatedZ21Transport(NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System);
+            Transport = new SimulatedZ21Transport(
+                NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System, replyCapacity);
             Transport.Received += OnReceived;
         }
 
@@ -915,9 +988,10 @@ internal static class SimulatedZ21LocoEdgeCaseTests
 
         public byte[][] LocoInfos => _received.Where(frame => frame.Length > 4 && frame[4] == 0xEF).ToArray();
 
-        public static async Task<Session> StartAsync(uint flags, bool blockFirstDelivery = false)
+        public static async Task<Session> StartAsync(
+            uint flags, bool blockFirstDelivery = false, int replyCapacity = SimulatedZ21Transport.DefaultReplyCapacity)
         {
-            var session = new Session(blockFirstDelivery);
+            var session = new Session(blockFirstDelivery, replyCapacity);
             await session.Transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
             await session.SendAsync(SimulatedZ21TestFrames.SetFlags(flags)).ConfigureAwait(false);
             return session;
