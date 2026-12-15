@@ -314,6 +314,13 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
             // The clock is read before anything is captured, so its failure leaves no trace.
             var timestamp = _timeProvider.GetUtcNow();
+
+            // The gate is re-entrant: a clock that stops or disposes this transport has closed the session by now.
+            if (_disposed || !ReferenceEquals(_session, session))
+            {
+                return Task.FromException(new UdpNotConnectedException());
+            }
+
             var copy = data.ToArray();
             var sequence = ++_sequence;
             // Both buffers are bounded; the oldest entries make room and are counted.

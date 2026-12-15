@@ -753,6 +753,27 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         }
     }
 
+    [Test]
+    public static async Task Review3_AClockThatStopsTheTransport_FailsTheSend_AndCapturesNothing()
+    {
+        Action? onRead = null;
+        using var transport = new SimulatedZ21Transport(
+            NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), new CallbackTimeProvider(() => onRead?.Invoke()));
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        var stop = Task.CompletedTask;
+        onRead = () => stop = transport.StopAsync();
+
+        var send = transport.SendAsync(SimulatedZ21TestFrames.Drive3ForwardStep10);
+        await stop.WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(send.Exception?.InnerException, Is.TypeOf<UdpNotConnectedException>());
+            Assert.That(transport.GetWireFrames(), Is.Empty);
+            Assert.That(transport.GetLocos(), Is.Empty, "A drive of the closed session does not reach the kept loco state.");
+        }
+    }
+
     [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x10, 0x00, 0x00, 0x80, 0x74 }, "address 0", TestName = "{m}(14 steps, address 0)")]
     [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x40, 0x03, 0x80, 0x35 }, "partial 0xC0 marker", TestName = "{m}(28 steps, partial marker)")]
     [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x27, 0x10, 0x80, 0x41 }, "above 9999", TestName = "{m}(28 steps, address above 9999)")]
@@ -998,6 +1019,16 @@ internal static class SimulatedZ21LocoEdgeCaseTests
         Name = name,
         Z21 = new Z21Endpoint { IpAddress = SimulatedZ21Address.SimulatorAddress.ToString() }
     };
+
+    /// <summary>A clock that runs an action on every read.</summary>
+    private sealed class CallbackTimeProvider(Action onRead) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            onRead();
+            return DateTimeOffset.UnixEpoch;
+        }
+    }
 
     /// <summary>A clock whose every read fails, standing in for a faulty injected <see cref="TimeProvider"/>.</summary>
     private sealed class ThrowingTimeProvider : TimeProvider
