@@ -80,6 +80,12 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Subscribers run one after another on the session's pump. A subscriber may call <see cref="StopAsync"/> or
+    /// <see cref="Dispose"/> directly; later subscribers of that delivery are then skipped. A subscriber must not
+    /// synchronously wait for a <see cref="StopAsync"/> or <see cref="Dispose"/> running on another thread, because
+    /// that call waits for the subscriber's own delivery to finish.
+    /// </remarks>
     public event EventHandler<UdpReceivedEventArgs>? Received;
 
     /// <inheritdoc />
@@ -99,6 +105,9 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
     /// <summary>Gets or sets a fault the next connects throw after the previous session ended; for tests.</summary>
     internal Exception? ConnectFault { get; set; }
+
+    /// <summary>Gets or sets an action a connect runs after the earlier pumps ended, before it installs the session; for tests.</summary>
+    internal Action? BeforeSessionInstall { get; set; }
 
     /// <inheritdoc />
     public async Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default)
@@ -127,6 +136,11 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
             {
                 throw fault;
             }
+
+            BeforeSessionInstall?.Invoke();
+
+            // A cancellation that arrived after the earlier pumps ended still installs no session.
+            cancellationToken.ThrowIfCancellationRequested();
 
             lock (_gate)
             {
@@ -224,6 +238,10 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Waits for an in-flight <see cref="Received"/> delivery unless called from inside it; a subscriber must therefore
+    /// not synchronously wait for a Dispose running on another thread.
+    /// </remarks>
     public void Dispose()
     {
         lock (_gate)
@@ -315,12 +333,22 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
             CurrentDelivery.Value = delivery;
             try
             {
-                Received?.Invoke(this, new UdpReceivedEventArgs(reply.ToArray(), session.Endpoint));
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Like a socket receiver, the pump survives a failing subscriber so later replies still arrive.
-                LogReceiverFailed(_logger, ex);
+                if (Received is not { } handlers)
+                {
+                    return;
+                }
+
+                var args = new UdpReceivedEventArgs(reply.ToArray(), session.Endpoint);
+                foreach (var handler in handlers.GetInvocationList().Cast<EventHandler<UdpReceivedEventArgs>>())
+                {
+                    // A subscriber that stopped or disposed the transport ends this delivery for the remaining ones.
+                    if (session.IsClosed || Volatile.Read(ref _disposed))
+                    {
+                        break;
+                    }
+
+                    InvokeSubscriber(handler, args);
+                }
             }
             finally
             {
@@ -328,6 +356,19 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
                 delivery.End();
                 CurrentDelivery.Value = null;
             }
+        }
+    }
+
+    private void InvokeSubscriber(EventHandler<UdpReceivedEventArgs> handler, UdpReceivedEventArgs args)
+    {
+        try
+        {
+            handler(this, args);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Like a socket receiver, the pump survives a failing subscriber so later replies still arrive.
+            LogReceiverFailed(_logger, ex);
         }
     }
 

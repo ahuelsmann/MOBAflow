@@ -356,6 +356,43 @@ internal static class SimulatedZ21TransportTests
     }
 
     [Test]
+    public static async Task ASubscriberDisposingTheTransport_StopsTheRemainingSubscribersOfThatDelivery()
+    {
+        using var transport = CreateTransport();
+        var laterCalls = 0;
+        var firstDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.Received += (_, _) =>
+        {
+            transport.Dispose();
+            firstDone.TrySetResult();
+        };
+        transport.Received += (_, _) => Interlocked.Increment(ref laterCalls);
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        await firstDone.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        Assert.That(Volatile.Read(ref laterCalls), Is.Zero);
+    }
+
+    [Test]
+    public static async Task ACancellationRequestedAfterTheOldPumpEnded_StillInstallsNoSession()
+    {
+        using var transport = CreateTransport();
+        using var cancellation = new CancellationTokenSource();
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        // The old pump has already ended when the cancellation arrives, right before the new session would be installed.
+        transport.BeforeSessionInstall = cancellation.Cancel;
+        await Assert.CatchAsync<OperationCanceledException>(
+            () => transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress, cancellationToken: cancellation.Token)).ConfigureAwait(false);
+
+        Assert.That(transport.IsConnected, Is.False);
+        await Assert.ThrowsAsync<UdpNotConnectedException>(() => transport.SendAsync(Handshake)).ConfigureAwait(false);
+    }
+
+    [Test]
     public static async Task ACancelledReconnect_WhileWaitingForTheOldCallback_InstallsNoSession()
     {
         using var transport = CreateTransport();
