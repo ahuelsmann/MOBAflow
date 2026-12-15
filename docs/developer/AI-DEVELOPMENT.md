@@ -144,7 +144,9 @@ the Common, Speech.Base, Backend, MOBApi and SharedUI mutation checks; Domain mu
 and firmware steps also depend on input paths. Android Release AAB runs on PRs that change
 `MOBAsmart/` or `quality/analyzer-baseline.android.json` and on manual dispatch with
 `validate_android=true`; shared-project changes do not start it.
-Main pushes and manual runs enable the remaining scopes. See
+Main pushes and manual runs enable the remaining scopes. Pushes to task branches (`fix/**`, `feat/**`, `test/**`,
+`docs/**`, `chore/**`, `refactor/**`, `perf/**`, `ci/**`) run Quality too, scoped against the merge-base with `main`, and a
+newer push cancels the older run of that branch; the mutation lanes skip those pushes and run on `main`. Fast-forward `main` only after the branch run on the exact head is green. See
 [Build Performance](BUILD-PERFORMANCE.md#ci-note) and
 [`Get-QualityChangeScope.ps1`](../../scripts/Get-QualityChangeScope.ps1) for the exact selection.
 [Documentation consistency](DOCUMENTATION-CONSISTENCY.md) describes the always-on
