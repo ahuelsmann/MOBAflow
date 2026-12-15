@@ -72,6 +72,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   and suggests entering a locomotive address or deleting the action; for empty or unreadable
   bytes the workflow is blocked without that hint. Complete raw commands are still sent exactly
   as stored (#582).
+- Turnout feedback in the interlocking is now matched to the right turnout. The Z21 reports a turnout
+  address one lower than the one in the project, so a reply for turnout 5 was applied to turnout 4, and
+  the sample project's turnout 100 never got a confirmation. A reply that says a turnout was never switched
+  now only makes that one turnout unknown; before, it reset the state of every turnout. Found by code review;
+  not checked on a real Z21 (#589).
 - The request for a turnout's state announced a length one byte too long, so a Z21 could ignore
   it and the turnout state went unanswered. The request now has its real length (#585).
 - Train Control and workflow drive commands now encode the speed step the way the Z21
