@@ -198,7 +198,7 @@ internal static class WorkflowDriveCommandWireTests
     }
 
     private static TestCaseData Case(string name, CommandActionPayload payload) =>
-        new TestCaseData(new WorkflowAction { Type = ActionType.Command, Command = payload }) { TestName = name };
+        new(new WorkflowAction { Type = ActionType.Command, Command = payload }) { TestName = name };
 
     private static WorkflowAction DriveAction(int address, int step, string direction) => new()
     {
