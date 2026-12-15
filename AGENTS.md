@@ -5,6 +5,8 @@ on Windows and Linux.
 
 ## Working agreement
 
+- Read [maintainer preferences](docs/developer/MAINTAINER-PREFERENCES.md) at session start. Agent sessions do not
+  share chat or private memory, so when the maintainer states a lasting preference, add it there in the same slice.
 - Complete the requested work through implementation, relevant validation, and a concise handoff.
   Make routine, reversible decisions from repository evidence without asking for confirmation.
 - Ask only when missing information materially affects correctness or scope and cannot be inferred, or an action
@@ -45,7 +47,7 @@ Since 2026-11-16 every agent (Claude Code, ChatGPT Codex, Antigravity) follows t
 - **Sync with main.** Before every push that hands work on for review or Master merge, merge current `main` of the configured GitHub remote into the branch, resolve conflicts locally, and rerun the affected local checks. Merge, never rebase or force-push a shared branch, and never rewrite `main`.
 - **Multi-model team and cross-family SwarmBus review.** Writer, companion reviewer (`P2`/`P1`/`P3`), and for UI/TrackPlan/editorial slices `P3` Head of UI/UX (`Gemini 4 Carbon`) review pushed branch commits via `SwarmBus` while the slice grows.
 - **Independent final review and Master merge.** At Ready every slice (`H`, `M` and `L`) receives a fresh independent
-  `P1` Claude review (`Claude Opus 5.5` — exact required tier and ceiling) plus independent cross-family `P2`/`P3` verification on the exact branch `head` and `origin/main` base (neither may be the writer's or companion's session). With zero open Blocker/High/Medium findings and green local Release/analyzer/test checks (plus applicable local Stryker verification), a standing Master session squashes/fast-forwards onto `origin/main` (`Closes #<id>` / `Refs #<id>`), deletes the remote task branch, releases explicit `bus_locks`, and monitors post-merge `main` CI (`.github/workflows/quality.yml`) and SonarCloud (`branch=main`, `0` open issues).
+  `P1` Claude review (`Claude Opus 5.5` — exact required tier and ceiling) plus independent cross-family `P2`/`P3` verification on the exact branch `head` and `origin/main` base (neither may be the writer's or companion's session). With zero open Blocker/High/Medium findings and green local Release/analyzer/test checks (plus applicable local Stryker verification), a standing Master session prepares the final commit first (`Closes #<id>` / `Refs #<id>`, squash or merge done, nothing amended or added afterwards), pushes the branch, requires a successful Quality run with `event=push` whose `headSha` equals that commit (`gh run list --branch <branch> --workflow Quality --event push --json headSha,conclusion`; build and tests, mutation lanes run only on `main`), then fast-forwards `origin/main` to that exact SHA, deletes the remote task branch, releases explicit `bus_locks`, and monitors post-merge `main` CI (`.github/workflows/quality.yml`) and SonarCloud (`branch=main`, `0` open issues).
 - **Guard rails.** Two failed fix attempts on the same finding (in companion or final review), or more than ten
   agent messages on one topic, stop the loop and go to the user. Multi-slice features stay behind feature toggles until complete.
 - **People.** The user decides product goals, priorities, material UX, fundamental architecture, new costs and every

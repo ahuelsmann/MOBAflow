@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { parseTools } from '../../examples/parse-tools';
 import toolsJson from '../../examples/tools.json';
 import type { RecorderEntry } from '../../examples/types';
@@ -10,11 +10,17 @@ import './tools.css';
 const recorder = parseTools(toolsJson).recorder;
 
 type State = 'Idle' | 'Recording' | 'Paused';
+type Control = 'start' | 'pause' | 'resume';
+
+/** The button that stays operable after a session change; a pressed button becomes disabled, so focus moves on to it. */
+const nextControl: Record<State, Control> = { Idle: 'start', Recording: 'pause', Paused: 'resume' };
 
 /** Recorder example page (FR-080): session controls, markers and notes, timeline filters and selection in browser memory only. */
 export function RecorderPage() {
   const prefix = useId();
   const [state, setState] = useState<State>('Idle');
+  const controls = useRef<Record<Control, HTMLButtonElement | null>>({ start: null, pause: null, resume: null });
+  const moveFocus = useRef(false);
   const [session, setSession] = useState('Recording');
   const [entries, setEntries] = useState<RecorderEntry[]>(recorder.entries);
   const [note, setNote] = useState('');
@@ -26,6 +32,17 @@ export function RecorderPage() {
   const visible = entries.filter((entry) => (!category || entry.category === category)
     && (!severity || entry.severity === severity) && (!query || entry.text.toLowerCase().includes(query)));
   const selected = entries.find((entry) => entry.id === selectedId);
+
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    controls.current[nextControl[state]]?.focus();
+  }, [state]);
+
+  function changeState(next: State) {
+    moveFocus.current = true;
+    setState(next);
+  }
 
   function append(kind: 'Marker' | 'Note') {
     const text = note.trim() === '' ? `${kind} added` : note.trim();
@@ -45,10 +62,10 @@ export function RecorderPage() {
             <label htmlFor={`${prefix}-session`}>Session name</label>
             <input id={`${prefix}-session`} className="tools-input" value={session} placeholder="Recording" onChange={(event) => setSession(event.currentTarget.value)} />
           </div>
-          <button type="button" disabled={state !== 'Idle'} onClick={() => setState('Recording')}>Start</button>
-          <button type="button" disabled={state !== 'Recording'} onClick={() => setState('Paused')}>Pause</button>
-          <button type="button" disabled={state !== 'Paused'} onClick={() => setState('Recording')}>Resume</button>
-          <button type="button" disabled={state === 'Idle'} onClick={() => setState('Idle')}>Stop</button>
+          <button type="button" ref={(node) => { controls.current.start = node; }} disabled={state !== 'Idle'} onClick={() => changeState('Recording')}>Start</button>
+          <button type="button" ref={(node) => { controls.current.pause = node; }} disabled={state !== 'Recording'} onClick={() => changeState('Paused')}>Pause</button>
+          <button type="button" ref={(node) => { controls.current.resume = node; }} disabled={state !== 'Paused'} onClick={() => changeState('Recording')}>Resume</button>
+          <button type="button" disabled={state === 'Idle'} onClick={() => changeState('Idle')}>Stop</button>
           <InertButton className="tools-command">Import</InertButton>
           <InertButton className="tools-command">Export</InertButton>
           <p className="tools-state" role="status">State: {state}</p>

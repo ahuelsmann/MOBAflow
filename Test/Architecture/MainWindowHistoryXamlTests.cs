@@ -71,6 +71,20 @@ internal static class MainWindowHistoryXamlTests
             Does.Match(@"args\.Handled\s*=\s*ViewModel\.TryHandleHistoryShortcut\(" + Regex.Escape(shortcut) + ","));
     }
 
+    [TestCase("MainWindow.xaml.cs", "OnUndoAccelerator", "HistoryShortcut.Undo")]
+    [TestCase("MainWindow.xaml.cs", "OnRedoAccelerator", "HistoryShortcut.Redo")]
+    [TestCase("TrackPlanPage.xaml.cs", "OnUndoAccelerator", "HistoryShortcut.Undo")]
+    [TestCase("TrackPlanPage.xaml.cs", "OnRedoAccelerator", "HistoryShortcut.Redo")]
+    public static void AcceleratorHandlers_PassTheOpenContentDialogStateSoUndoNeverRunsBehindADialog(string file, string handler, string shortcut)
+    {
+        var code = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "MOBAflow", "View", file));
+        var start = code.IndexOf($"void {handler}(", StringComparison.Ordinal);
+
+        Assert.That(start, Is.GreaterThanOrEqualTo(0));
+        var body = code[start..code.IndexOf(';', code.IndexOf("args.Handled", start, StringComparison.Ordinal))];
+        Assert.That(body, Does.Contain(shortcut).And.Contain("DialogService.IsContentDialogOpen("));
+    }
+
     private static bool IsInvokable(string elementName) =>
         elementName.EndsWith("Button", StringComparison.Ordinal)
         || elementName.StartsWith("MenuFlyoutItem", StringComparison.Ordinal)

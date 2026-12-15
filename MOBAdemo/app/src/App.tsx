@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { ShellBars } from './shell/bars/ShellBars';
 import { ShellLayout } from './shell/layout/ShellLayout';
-import { DemoShell } from './shell/navigation/DemoShell';
 import { useDemoTheme } from './shell/theme/useDemoTheme';
 
 export interface AppProps {
@@ -13,13 +12,18 @@ type LoadState = 'loading' | 'ready' | 'error';
 
 export function App({ load }: Readonly<AppProps>) {
   const [state, setState] = useState<LoadState>('loading');
+  const [Pages, setPages] = useState<ComponentType | null>(null);
   const { theme, toggleTheme } = useDemoTheme();
 
   useEffect(() => {
     let cancelled = false;
-    load().then(
-      () => {
-        if (!cancelled) setState('ready');
+    // The page modules parse their example files when they are imported. Importing them in parallel with
+    // the data load (no extra round trip) turns a broken example file or a failed chunk into the error view.
+    Promise.all([load(), import('./shell/navigation/DemoShell')]).then(
+      ([, module]) => {
+        if (cancelled) return;
+        setPages(() => module.DemoShell);
+        setState('ready');
       },
       () => {
         if (!cancelled) setState('error');
@@ -39,7 +43,7 @@ export function App({ load }: Readonly<AppProps>) {
             <p>The demo data could not be loaded. Please reload the page.</p>
           </div>
         )}
-        {state === 'ready' && <DemoShell />}
+        {state === 'ready' && Pages !== null && <Pages />}
       </ShellBars>
     </ShellLayout>
   );

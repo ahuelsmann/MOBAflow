@@ -77,6 +77,7 @@ internal static class TrackPlanHistoryXamlTests
             Assert.That(undoBody, Does.Contain("args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo"));
             Assert.That(redoBody, Does.Contain("args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo"));
             Assert.That(keyDownBody, Does.Contain("ViewModel.TryHandleHistoryKeyDown("));
+            Assert.That(keyDownBody, Does.Contain("DialogService.IsContentDialogOpen("));
             Assert.That(keyDownBody, Does.Contain("e.Handled = handled;"));
         }
     }

@@ -4,6 +4,8 @@ namespace Moba.Backend.Network;
 
 using Microsoft.Extensions.Logging;
 
+using Simulation;
+
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -43,6 +45,7 @@ public class UdpWrapper : IUdpClientWrapper
     private Task? _receiverTask;
     private bool _disposed;
     private readonly ILogger<UdpWrapper> _logger;
+    private readonly Func<UdpClient> _createClient;
 
     // Performance tracking
     private int _totalSendCount;
@@ -97,7 +100,17 @@ public class UdpWrapper : IUdpClientWrapper
     /// </summary>
     /// <param name="logger">Logger for diagnostics and performance statistics.</param>
     public UdpWrapper(ILogger<UdpWrapper> logger)
+        : this(logger, static () => new UdpClient())
     {
+    }
+
+    /// <summary>
+    /// Creates the wrapper with a factory for its UDP client, so tests can prove that no socket is opened.
+    /// </summary>
+    internal UdpWrapper(ILogger<UdpWrapper> logger, Func<UdpClient> createClient)
+    {
+        ArgumentNullException.ThrowIfNull(createClient);
+        _createClient = createClient;
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
         _logger.LogInformation("UdpWrapper initialized");
@@ -110,6 +123,7 @@ public class UdpWrapper : IUdpClientWrapper
     /// <param name="address">Z21 IP address</param>
     /// <param name="port">Z21 UDP port (default: 21105)</param>
     /// <param name="cancellationToken">Token to cancel the operation</param>
+    /// <exception cref="ReservedZ21AddressException">The address is reserved for Z21 simulation; no socket is opened.</exception>
     public async Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default)
     {
         // Check if already disposed
@@ -118,6 +132,15 @@ public class UdpWrapper : IUdpClientWrapper
             throw new ObjectDisposedException(nameof(UdpWrapper), "Cannot connect after disposal");
         }
 
+        // Validate and connect with a private copy: a caller mutating its IPAddress instance later (for example
+        // while a reconnect waits for StopAsync) cannot redirect the socket. The simulation range never reaches
+        // a real socket, in any host and on any port.
+        ArgumentNullException.ThrowIfNull(address);
+        var remoteAddress = address.AddressFamily == AddressFamily.InterNetworkV6
+            ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
+            : new IPAddress(address.GetAddressBytes());
+        SimulatedZ21Address.ThrowIfReserved(remoteAddress);
+
         // If already connected, stop the existing connection first
         if (_client != null)
         {
@@ -125,10 +148,10 @@ public class UdpWrapper : IUdpClientWrapper
             await StopAsync().ConfigureAwait(false);
         }
 
-        _logger.LogInformation("Connecting to {Address}:{Port}", address, port);
+        _logger.LogInformation("Connecting to {Address}:{Port}", remoteAddress, port);
 
-        _client = new UdpClient();
-        _client.Connect(address, port);
+        _client = _createClient();
+        _client.Connect(remoteAddress, port);
         _client.DontFragment = false;
         _client.EnableBroadcast = false;
 

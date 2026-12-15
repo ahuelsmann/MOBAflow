@@ -56,14 +56,15 @@ public sealed partial class MainWindowViewModel
     /// </summary>
     /// <param name="shortcut">The requested action.</param>
     /// <param name="focusedElement">The focused element at the time of the key press.</param>
+    /// <param name="modalDialogOpen">Whether a modal dialog is open; the key then belongs to the dialog and the solution history stays untouched.</param>
     /// <returns>
-    /// <see langword="false"/> only when a focused text input keeps the key for its own text undo; otherwise
+    /// <see langword="false"/> when a modal dialog is open or a focused text input keeps the key for its own text undo; otherwise
     /// <see langword="true"/>: the shell owns the key and runs the action when one is available (an empty history still
     /// swallows the key, so it never falls through to another control).
     /// </returns>
-    public bool TryHandleHistoryShortcut(HistoryShortcut shortcut, object? focusedElement)
+    public bool TryHandleHistoryShortcut(HistoryShortcut shortcut, object? focusedElement, bool modalDialogOpen = false)
     {
-        if (SolutionShortcutGuard.ShouldYield(focusedElement))
+        if (modalDialogOpen || SolutionShortcutGuard.ShouldYield(focusedElement))
         {
             return false;
         }

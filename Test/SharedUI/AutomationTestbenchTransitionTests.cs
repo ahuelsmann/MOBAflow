@@ -478,6 +478,8 @@ internal static class AutomationTestbenchTransitionTests
         await vm.CreateScenarioCommand.ExecuteAsync(null).ConfigureAwait(false);
         vm.DraftScenarioName = "Count 10 to 12";
         vm.ApplyScenarioNameCommand.Execute(null);
+        // Keep the 15 s virtual timeline while pacing wall time in milliseconds so test & Stryker runs stay fast.
+        vm.SetPlaybackSpeed(1_000.0);
         vm.TargetJourneyOptions.Single().IsSelected = true;
         vm.TargetWorkflowOptions.Single().IsSelected = true;
         vm.JourneyInitialStateEditors.Single().IsActive = true;
@@ -913,7 +915,7 @@ internal static class AutomationTestbenchTransitionTests
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, WorkflowId = workflow.Id, Enabled = true });
         project.Journeys.Add(journey);
 
-        var scenario = new AutomationScenario { Name = "Long Run" };
+        var scenario = new AutomationScenario { Name = "Long Run", PlaybackSpeed = 100.0 };
         scenario.SelectedJourneyIds.Add(journey.Id);
         scenario.SelectedWorkflowIds.Add(workflow.Id);
         scenario.InitialState.JourneyStates.Add(new JourneyInitialState

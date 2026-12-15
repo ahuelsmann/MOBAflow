@@ -4,6 +4,8 @@ namespace Moba.Backend.Discovery;
 using Common.Discovery;
 using Protocol;
 
+using Simulation;
+
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
@@ -16,6 +18,16 @@ using System.Net.Sockets;
 public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) : IZ21DiscoveryService
 {
     private readonly ILocalIpv4AddressSource _localAddresses = localAddresses ?? throw new ArgumentNullException(nameof(localAddresses));
+    private readonly Func<UdpClient> _createClient = static () => new UdpClient();
+
+    /// <summary>
+    /// Creates the service with a factory for its UDP clients, so tests can prove that no socket is opened.
+    /// </summary>
+    internal Z21DiscoveryService(ILocalIpv4AddressSource localAddresses, Func<UdpClient> createClient)
+        : this(localAddresses)
+    {
+        _createClient = createClient ?? throw new ArgumentNullException(nameof(createClient));
+    }
 
     private static readonly int[] DiscoveryPorts = [Z21Protocol.DefaultPort, Z21Protocol.AlternativePort];
 
@@ -32,7 +44,8 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
         try
         {
             if (!string.IsNullOrWhiteSpace(preferredIpAddress)
-                && IPAddress.TryParse(preferredIpAddress.Trim(), out var preferred))
+                && IPAddress.TryParse(preferredIpAddress.Trim(), out var preferred)
+                && !SimulatedZ21Address.IsReserved(preferred))
             {
                 var preferredResult = await ProbeEndpointAsync(preferred, PreferredProbeTimeoutMs, cancellationToken)
                     .ConfigureAwait(false);
@@ -83,7 +96,8 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(sender);
         z21 = null;
-        if (!Z21MessageParser.IsSerialNumber(data) || !Z21MessageParser.TryParseSerialNumber(data, out var serialNumber))
+        if (SimulatedZ21Address.IsReserved(sender.Address)
+            || !Z21MessageParser.IsSerialNumber(data) || !Z21MessageParser.TryParseSerialNumber(data, out var serialNumber))
         {
             return false;
         }
@@ -95,14 +109,14 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
     private async Task<List<DiscoveredZ21>> CollectSerialNumberResponsesAsync(int port, CancellationToken cancellationToken)
     {
         var found = new List<DiscoveredZ21>();
-        var candidates = SubnetCandidateBuilder.BuildCandidates(_localAddresses.GetCandidateLocalIpv4Addresses());
+        var candidates = BuildRealCandidates();
         if (candidates.Count == 0)
         {
             return found;
         }
 
         var request = Z21Command.BuildGetSerialNumber();
-        using var udp = new UdpClient();
+        using var udp = _createClient();
         udp.Client.SendTimeout = SendReceiveTimeoutMs;
         foreach (var ip in candidates)
         {
@@ -142,6 +156,11 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
         return found;
     }
 
+    /// <summary>Subnet candidates without the simulation range, which no probe may reach.</summary>
+    private List<IPAddress> BuildRealCandidates() =>
+        [.. SubnetCandidateBuilder.BuildCandidates(_localAddresses.GetCandidateLocalIpv4Addresses())
+            .Where(candidate => !SimulatedZ21Address.IsReserved(candidate))];
+
     private static uint ToSortKey(string ipAddress)
         => IPAddress.TryParse(ipAddress, out var address) && address.AddressFamily == AddressFamily.InterNetwork
             ? BinaryPrimitives.ReadUInt32BigEndian(address.GetAddressBytes())
@@ -149,7 +168,7 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
 
     private async Task<string?> ScanSubnetsAsync(int port, CancellationToken cancellationToken)
     {
-        var candidates = SubnetCandidateBuilder.BuildCandidates(_localAddresses.GetCandidateLocalIpv4Addresses());
+        var candidates = BuildRealCandidates();
         if (candidates.Count == 0)
         {
             return null;
@@ -157,7 +176,7 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
 
         var handshake = Z21Command.BuildHandshake();
 
-        using var udp = new UdpClient();
+        using var udp = _createClient();
         udp.Client.ReceiveTimeout = ReceiveAnyTimeoutMs;
         udp.Client.SendTimeout = SendReceiveTimeoutMs;
 
@@ -184,7 +203,9 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
         try
         {
             var result = await udp.ReceiveAsync(cts.Token).ConfigureAwait(false);
-            return IsZ21Response(result.Buffer) ? result.RemoteEndPoint.Address.ToString() : null;
+            return IsZ21Response(result.Buffer) && !SimulatedZ21Address.IsReserved(result.RemoteEndPoint.Address)
+                ? result.RemoteEndPoint.Address.ToString()
+                : null;
         }
         catch (OperationCanceledException)
         {
@@ -192,7 +213,7 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
         }
     }
 
-    private static async Task<string?> ProbeEndpointAsync(
+    private async Task<string?> ProbeEndpointAsync(
         IPAddress address,
         int timeoutMs,
         CancellationToken cancellationToken)
@@ -201,7 +222,7 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
 
         foreach (var port in DiscoveryPorts)
         {
-            using var udp = new UdpClient();
+            using var udp = _createClient();
             udp.Client.ReceiveTimeout = timeoutMs;
             udp.Client.SendTimeout = SendReceiveTimeoutMs;
 
@@ -220,7 +241,7 @@ public sealed class Z21DiscoveryService(ILocalIpv4AddressSource localAddresses) 
             try
             {
                 var result = await udp.ReceiveAsync(cts.Token).ConfigureAwait(false);
-                if (IsZ21Response(result.Buffer))
+                if (IsZ21Response(result.Buffer) && !SimulatedZ21Address.IsReserved(result.RemoteEndPoint.Address))
                 {
                     return result.RemoteEndPoint.Address.ToString();
                 }

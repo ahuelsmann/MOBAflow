@@ -217,4 +217,49 @@ internal sealed class LocomotiveManagementViewModelTests
             File.Delete(path);
         }
     }
+
+    [Test]
+    public async Task ImportCvSnapshot_ReportsSaveFailureHonestly_WhenImportAlreadyApplied()
+    {
+        var detector = new Mock<IDigitalAddressConflictDetector>();
+        detector.Setup(candidate => candidate.Detect(It.IsAny<Project>()))
+            .Returns(new DigitalAddressConflictReport([], []));
+        var path = Path.Combine(Path.GetTempPath(), $"cv-import-{Guid.NewGuid():N}.json");
+        var cvService = new DecoderCvService();
+        await File.WriteAllTextAsync(path, cvService.Export(new DecoderCvSnapshot
+        {
+            Name = "Imported",
+            Values = [new DecoderCvValue { Number = 1, Value = 7 }]
+        })).ConfigureAwait(false);
+        var picker = new Mock<IFilePickerService>();
+        picker.Setup(candidate => candidate.BrowseForJsonFileAsync()).ReturnsAsync(path);
+        var locomotive = new Locomotive();
+        var project = new Project { Locomotives = [locomotive] };
+        var sessionMock = new Mock<ISolutionSession>();
+        sessionMock.SetupGet(candidate => candidate.Solution).Returns(new Solution { Projects = [project] });
+        sessionMock.Setup(candidate => candidate.SaveSolutionInternalAsync())
+            .ThrowsAsync(new IOException("disk full"));
+        var viewModel = TestRollingStockPages.CreateManagement(
+            detector.Object,
+            sessionMock.Object,
+            decoderCvService: cvService,
+            filePicker: picker.Object);
+        viewModel.SetContext(project, locomotive);
+
+        try
+        {
+            await viewModel.ImportCvSnapshotCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(locomotive.Decoder!.CvSnapshots.Single().Name, Is.EqualTo("Imported"));
+                Assert.That(viewModel.OperationStatus, Does.StartWith("CV backup imported, but saving the solution failed"));
+                Assert.That(viewModel.OperationStatus, Does.Not.Contain("CV import failed"));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

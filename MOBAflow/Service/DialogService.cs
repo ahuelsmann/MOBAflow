@@ -122,6 +122,11 @@ public sealed class DialogService : IDialogService
     /// </summary>
     internal static bool IsAnotherDialogOpen(int hResult) => hResult == AsyncOperationNotStartedHResult;
 
-    private static bool IsContentDialogOpen(XamlRoot xamlRoot) =>
-        VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(popup => popup.Child is ContentDialog);
+    /// <summary>
+    /// Whether a ContentDialog is open on the given root. A missing root counts as no dialog, so
+    /// window-level shortcuts keep working before the window has content.
+    /// </summary>
+    internal static bool IsContentDialogOpen(XamlRoot? xamlRoot) =>
+        xamlRoot is not null
+        && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(popup => popup.Child is ContentDialog);
 }

@@ -3,9 +3,9 @@ namespace Moba.MOBAflow.View;
 
 using System.ComponentModel;
 using System.Globalization;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Moba.MOBAflow.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
@@ -21,10 +21,14 @@ internal sealed partial class TrainCardDialog : ContentDialog
     private bool _wasPrinting;
     private bool _pendingPrintFocusReturn;
     private XamlRoot? _subscribedXamlRoot;
+    private readonly ILogger _logger;
+    private bool _isClosed;
 
-    public TrainCardDialog(TrainCardViewModel viewModel)
+    public TrainCardDialog(TrainCardViewModel viewModel, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         ViewModel = viewModel;
         InitializeComponent();
 
@@ -66,12 +70,101 @@ internal sealed partial class TrainCardDialog : ContentDialog
     public static Visibility HasTextVisibility(string? value) =>
         string.IsNullOrWhiteSpace(value) ? Visibility.Collapsed : Visibility.Visible;
 
-    /// <summary>Decodes the current photo file fresh (no shared cache) so screen and print show the same, latest file.</summary>
-    public static ImageSource? LoadPhoto(string? photoPath) => TrainCardPhotoLoader.CreateScreenImage(photoPath);
+    private async void PhotoImage_Loaded(object sender, RoutedEventArgs e) => await RefreshPhotoAsync(sender).ConfigureAwait(true);
 
-    /// <summary>Shows the photo only while a readable file exists; a missing photo collapses the image and drops it from UI Automation.</summary>
-    public static Visibility PhotoVisibility(string? photoPath) =>
-        TrainCardPhotoLoader.HasReadablePhotoFile(photoPath) ? Visibility.Visible : Visibility.Collapsed;
+    private async void PhotoImage_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) =>
+        await RefreshPhotoAsync(sender).ConfigureAwait(true);
+
+    /// <summary>
+    /// Top-level handler shell for an async void event: any non-fatal failure is logged and leaves the card in its
+    /// no-photo state instead of reaching App.OnUnhandledException, which would end the process.
+    /// </summary>
+    private async Task RefreshPhotoAsync(object sender)
+    {
+        if (sender is Image image)
+        {
+            await LoadPhotoAsync(image).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Logs a photo failure; a failing logger must never turn into a second exception in an async void handler.</summary>
+    private void LogPhotoFailure(Exception exception)
+    {
+        try
+        {
+            LogPhotoLoadFailed(_logger, exception);
+        }
+        catch (Exception loggingFailure) when (loggingFailure is not AccessViolationException)
+        {
+            // Logging is best effort here: the card must stay usable even if the logger itself is broken.
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Train card photo could not be loaded; the card is shown without it")]
+    private static partial void LogPhotoLoadFailed(ILogger logger, Exception exception);
+
+    /// <summary>Puts the image into the no-photo state and invalidates any load still in flight for it.</summary>
+    private static PhotoLoadState ResetPhoto(Image image, TrainCardPosition? position)
+    {
+        var state = new PhotoLoadState(position);
+        image.Tag = state;
+        image.Source = null;
+        image.Visibility = Visibility.Collapsed;
+        return state;
+    }
+
+    /// <summary>
+    /// Reads and validates the photo once off the UI thread, then shows it. The image stays collapsed until a decoded
+    /// photo is ready. A recycled image or a changed data context is reset first, so an item without a photo never
+    /// keeps a previous item's image; a closed dialog or a newer load leaves the image untouched.
+    /// </summary>
+    private async Task LoadPhotoAsync(Image image)
+    {
+        PhotoLoadState? state = null;
+        try
+        {
+            var position = image.DataContext as TrainCardPosition;
+            if (image.Tag is PhotoLoadState current && ReferenceEquals(current.Position, position))
+            {
+                return;
+            }
+
+            state = ResetPhoto(image, position);
+            if (position is not { HasPhoto: true })
+            {
+                return;
+            }
+
+            var photo = await TrainCardPhotoLoader.ReadDecodablePhotoBytesAsync(position.PhotoPath, CancellationToken.None).ConfigureAwait(true);
+            if (photo is null || _isClosed || !ReferenceEquals(image.Tag, state))
+            {
+                return;
+            }
+
+            var source = await TrainCardPhotoLoader.CreateImageAsync(photo).ConfigureAwait(true);
+            if (source is null || _isClosed || !ReferenceEquals(image.Tag, state))
+            {
+                return;
+            }
+
+            image.Source = source;
+            image.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is not AccessViolationException)
+        {
+            // Top level of an async void event: never let a non-fatal failure end the process.
+            LogPhotoFailure(ex);
+
+            // Only the load that still owns the image may clear it; a stale one must not wipe a newer photo.
+            if (state is not null && !_isClosed && ReferenceEquals(image.Tag, state))
+            {
+                ResetPhoto(image, state.Position);
+            }
+        }
+    }
+
+    /// <summary>Marks which card position an image was last loaded for; a new instance invalidates pending loads.</summary>
+    private sealed record PhotoLoadState(TrainCardPosition? Position);
 
     private void PhotoImage_ImageFailed(object sender, ExceptionRoutedEventArgs e)
     {
@@ -113,6 +206,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
         _ = sender;
         _ = args;
         _isOpened = true;
+        _isClosed = false;
         _wasPrinting = ViewModel.IsPrinting;
         _pendingPrintFocusReturn = false;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -144,6 +238,7 @@ internal sealed partial class TrainCardDialog : ContentDialog
     {
         _ = sender;
         _ = args;
+        _isClosed = true;
         _isOpened = false;
         _wasPrinting = false;
         _pendingPrintFocusReturn = false;

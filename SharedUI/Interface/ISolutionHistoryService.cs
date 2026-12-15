@@ -135,6 +135,10 @@ public interface ISolutionHistoryService : INotifyPropertyChanged
     /// <summary>Clears all history state and releases stored references.</summary>
     void Clear();
 
+    /// <summary>Publishes a user-facing status or warning as <see cref="StatusMessage"/> (for example a refused edit).</summary>
+    /// <param name="message">Non-empty message; ignored when empty.</param>
+    void ReportStatus(string message);
+
     /// <summary>Clears the current <see cref="StatusMessage"/>.</summary>
     void DismissStatusMessage();
 }

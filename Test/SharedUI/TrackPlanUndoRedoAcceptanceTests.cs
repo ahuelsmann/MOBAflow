@@ -650,6 +650,50 @@ internal static class TrackPlanUndoRedoAcceptanceTests
     }
 
     [Test]
+    public static void HistoryShortcuts_WhileAContentDialogIsOpen_RunNothingOnThePage()
+    {
+        var runtime = new Mock<IMobaRuntime>();
+        runtime.SetupGet(value => value.Current).Returns(MobaRuntimeSnapshot.Empty);
+        runtime.Setup(value => value.GetTrafficPackets()).Returns(Array.Empty<Z21TrafficPacket>());
+        var session = TestSolutionSessions.Create(
+            new Solution { Projects = [new Project { Name = "Original" }] },
+            CreateDispatcher(),
+            runtime.Object,
+            TestFileServices.CreateMock().Object);
+        var plan = new EditableTrackPlan();
+        using var editorService = new TrackPlanEditorService(
+            plan,
+            new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA),
+            TrackPlanTestGeometry.PikoA,
+            new SelectionService(),
+            session.History,
+            session);
+        using var trackPlanVm = new TrackPlanViewModel(
+            editorService,
+            Mock.Of<IDialogService>(),
+            TestLayouts.Create(new UiSettings()));
+        trackPlanVm.PlaceSegment(new PlacedSegment(new G231(), 0, 0, 0), snapEnabled: false);
+        trackPlanVm.PlaceSegment(new PlacedSegment(new G231(), 300, 0, 0), snapEnabled: false);
+        trackPlanVm.UndoCommand.Execute(null);
+        var (undoCount, redoCount) = (session.History.UndoCount, session.History.RedoCount);
+
+        var undo = trackPlanVm.TryHandleHistoryShortcut(HistoryShortcut.Undo, new Button(), modalDialogOpen: true);
+        var redo = trackPlanVm.TryHandleHistoryShortcut(HistoryShortcut.Redo, null, modalDialogOpen: true);
+        var keyDownHandled = false;
+        var keyDownReported = trackPlanVm.TryHandleHistoryKeyDown(true, false, true, false, null, ref keyDownHandled, modalDialogOpen: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((undoCount, redoCount), Is.EqualTo((1, 1)), "Fixture: one undo step and one redo step must be available.");
+            Assert.That((undo, redo), Is.EqualTo((false, false)));
+            Assert.That((keyDownReported, keyDownHandled), Is.EqualTo((true, false)), "The KeyDown path must also leave the key to the dialog.");
+            Assert.That(plan.Segments, Has.Count.EqualTo(1));
+            Assert.That((session.History.UndoCount, session.History.RedoCount), Is.EqualTo((undoCount, redoCount)));
+            Assert.That((session.History.CanUndo, session.History.CanRedo), Is.EqualTo((true, true)));
+        }
+    }
+
+    [Test]
     public static void HistoryShortcuts_RouteWithSingleExecution_YieldInsideTextInputs_AndTriggerShellFeedback()
     {
         using var pages = new TestRollingStockPages();
@@ -1058,6 +1102,57 @@ internal static class TrackPlanUndoRedoAcceptanceTests
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
+        }
+    }
+
+    [Test]
+    public static void TrackPlanEdit_WhileAutoSaveSuppressed_StillRecordsUndoStepAndUpdatesProject()
+    {
+        var project = new Project { Name = "P" };
+        var session = TestSolutionSessions.Create(
+            new Solution { Projects = [project] }, CreateDispatcher(),
+            Mock.Of<IConnectionRuntime>(), TestFileServices.CreateMock().Object);
+        var plan = new EditableTrackPlan();
+        using var editorService = new TrackPlanEditorService(
+            plan, new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA), TrackPlanTestGeometry.PikoA,
+            new SelectionService(), session.History, session);
+        var segment = new PlacedSegment(new G231(), 0, 0, 0);
+
+        using (session.SuppressAutoSave())
+        {
+            editorService.PlaceSegment(segment, snapEnabled: false);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(project.TrackPlan?.Segments.Select(s => s.Id), Is.EqualTo(new[] { segment.Segment.No }));
+            Assert.That(session.History.CanUndo, Is.True);
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(plan.Segments, Is.Empty);
+        }
+    }
+
+    [Test]
+    public static void TrackPlanEdit_WhenPlanWasReplacedOutsideTheEditor_IsRefusedWithStatusMessage()
+    {
+        var project = new Project { Name = "P" };
+        var session = TestSolutionSessions.Create(
+            new Solution { Projects = [project] }, CreateDispatcher(),
+            Mock.Of<IConnectionRuntime>(), TestFileServices.CreateMock().Object);
+        var plan = new EditableTrackPlan();
+        using var editorService = new TrackPlanEditorService(
+            plan, new TrackPlanInteractionService(plan, TrackPlanTestGeometry.PikoA), TrackPlanTestGeometry.PikoA,
+            new SelectionService(), session.History, session);
+        editorService.PlaceSegment(new PlacedSegment(new G231(), 0, 0, 0), snapEnabled: false);
+        var undoCount = session.History.UndoCount;
+        project.TrackPlan = new TrackPlanDocument();
+
+        editorService.PlaceSegment(new PlacedSegment(new G231(), 500, 0, 0), snapEnabled: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(session.History.UndoCount, Is.EqualTo(undoCount));
+            Assert.That(session.History.StatusMessage, Is.Not.Null.And.Not.Empty);
         }
     }
 

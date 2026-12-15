@@ -416,6 +416,35 @@ internal static partial class SolutionSessionHistoryTests
         }
     }
 
+    [Test]
+    public static void TrainControlFunctionAppearance_ForLocomotiveOfAnotherProject_IsRecordedWithThatProjectAsOwner()
+    {
+        var foreign = new Locomotive { Name = "BR 218", DigitalAddress = 9 };
+        var selected = new Project { Name = "Selected" };
+        var other = new Project { Name = "Other", Locomotives = [foreign] };
+        var session = CreateSession(new Solution { Projects = [selected, other] }, out _, out _);
+        var runtimeMock = new Mock<IMobaRuntime>();
+        runtimeMock.SetupGet(x => x.Current).Returns(MobaRuntimeSnapshot.Empty);
+        var settingsMock = new Mock<ISettingsService>();
+        settingsMock.Setup(x => x.GetSettings()).Returns(new UiSettings());
+        using var trainControl = new TrainControlViewModel(
+            runtimeMock.Object, new LocalRuntimeCommandGateway(runtimeMock.Object), settingsMock.Object,
+            session, NullLogger<TrainControlViewModel>.Instance, ImmediateUiDispatcher.Instance,
+            new EventBus(NullLogger<EventBus>.Instance), new NullFunctionAppearancePicker(),
+            new NullRuntimeRoutingState(), options: new TrainControlViewModelOptions());
+        trainControl.ProjectLocomotives.Add(new LocomotiveViewModel(foreign));
+        trainControl.LocoAddress = 9;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(trainControl.SetFunctionSymbol(0, "headlight.png"), Is.True);
+            Assert.That(foreign.FunctionSymbols?[0], Is.EqualTo("headlight.png"));
+            Assert.That(session.History.CanUndo, Is.True);
+            Assert.That(session.History.Undo(), Is.True);
+            Assert.That(foreign.FunctionSymbols, Is.Null);
+        }
+    }
+
     private sealed partial class FailingViews : ObservableCollection<LocomotiveViewModel>
     {
         protected override void InsertItem(int index, LocomotiveViewModel item) => throw new InvalidOperationException("view failed");

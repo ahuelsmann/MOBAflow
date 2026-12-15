@@ -217,7 +217,8 @@ public sealed partial class TrackPlanViewModel : ObservableObject, IDisposable
         bool isZKey,
         bool isYKey,
         object? focusedElement,
-        ref bool handled)
+        ref bool handled,
+        bool modalDialogOpen = false)
     {
         if (handled || !isCtrlPressed)
         {
@@ -237,17 +238,18 @@ public sealed partial class TrackPlanViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        handled = TryHandleHistoryShortcut(shortcut.Value, focusedElement);
+        handled = TryHandleHistoryShortcut(shortcut.Value, focusedElement, modalDialogOpen);
         return true;
     }
 
     /// <summary>
     /// Handles <c>Ctrl+Z</c> / <c>Ctrl+Y</c> / <c>Ctrl+Shift+Z</c> on the track plan page. A focused text input keeps
     /// the key for its own text undo; otherwise this page owns the keystroke so the shell does not run a second step.
+    /// While a modal dialog is open the key belongs to the dialog, so nothing runs and the key is not swallowed.
     /// </summary>
-    public bool TryHandleHistoryShortcut(HistoryShortcut shortcut, object? focusedElement)
+    public bool TryHandleHistoryShortcut(HistoryShortcut shortcut, object? focusedElement, bool modalDialogOpen = false)
     {
-        if (SolutionShortcutGuard.ShouldYield(focusedElement))
+        if (modalDialogOpen || SolutionShortcutGuard.ShouldYield(focusedElement))
         {
             return false;
         }

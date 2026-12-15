@@ -364,6 +364,7 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
             return;
         var project = _project;
         var session = _session;
+        var importApplied = false;
         try
         {
             var path = await _filePicker.BrowseForJsonFileAsync();
@@ -397,16 +398,21 @@ public sealed partial class LocomotiveManagementViewModel : ObservableObject
                 redo: () => ApplyImportedCvSnapshot(vmRef, locomotive, decoder, snapshot, add: true),
                 canApply: () => IsProjectLocomotiveInSolution(session, project, locomotive),
                 owner: project);
+            // From here on the snapshot is imported and the undo step is recorded: a failing save must not claim otherwise.
+            // Suppressed auto-save (loading, batch edits) stays suppressed, like for every other history-recorded edit.
+            importApplied = true;
             if (!session.IsAutoSaveSuppressed)
             {
                 session.NotifyProjectEdited(project);
-                await session.SaveSolutionInternalAsync();
+                await session.SaveSolutionInternalAsync().ConfigureAwait(true);
             }
             OperationStatus = "CV backup imported.";
         }
         catch (Exception exception)
         {
-            OperationStatus = $"CV import failed: {exception.Message}";
+            OperationStatus = importApplied
+                ? $"CV backup imported, but saving the solution failed: {exception.Message}"
+                : $"CV import failed: {exception.Message}";
         }
     }
 

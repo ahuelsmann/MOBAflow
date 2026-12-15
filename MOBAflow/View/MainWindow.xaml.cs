@@ -530,10 +530,10 @@ public sealed partial class MainWindow
     // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z sit on RootGrid (not invokable). Handled is false only when a focused text input keeps
     // the key for its own text undo; every other key press is owned by the shell, even when there is nothing to undo.
     private void OnUndoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
-        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement());
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Undo, GetFocusedElement(), DialogService.IsContentDialogOpen(Content?.XamlRoot));
 
     private void OnRedoAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
-        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo, GetFocusedElement());
+        args.Handled = ViewModel.TryHandleHistoryShortcut(HistoryShortcut.Redo, GetFocusedElement(), DialogService.IsContentDialogOpen(Content?.XamlRoot));
 
     private void OnFocusManagerGotFocus(object? sender, FocusManagerGotFocusEventArgs e) =>
         ViewModel.NotifyFocusChanged(null, e.NewFocusedElement);

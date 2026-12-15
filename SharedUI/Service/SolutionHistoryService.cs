@@ -471,6 +471,15 @@ public sealed partial class SolutionHistoryService : ObservableObject, ISolution
     internal void ReportCommandCompleted(bool isUndo, string description) =>
         Raise(() => CommandCompleted?.Invoke(this, new HistoryAppliedEventArgs(isUndo, description)));
 
+    /// <inheritdoc />
+    public void ReportStatus(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            SetStatus(message);
+        }
+    }
+
     internal void ReportFailureStatus(string message)
     {
         if (string.IsNullOrEmpty(StatusMessage))

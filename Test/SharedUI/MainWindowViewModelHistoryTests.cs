@@ -151,6 +151,33 @@ internal static class MainWindowViewModelHistoryTests
         }
     }
 
+    [TestCase(HistoryShortcut.Undo)]
+    [TestCase(HistoryShortcut.Redo)]
+    public static void Shortcut_WhileAContentDialogIsOpen_YieldsAndLeavesTheSolutionAndBothHistoryStacksUntouched(HistoryShortcut shortcut)
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, session) = Create(pages);
+
+        // Seed one undo step and one redo step: edit, edit, undo.
+        session.SelectedProject!.Name = "First edit";
+        session.History.CommitCoalescing();
+        session.SelectedProject.Name = "Second edit";
+        session.History.CommitCoalescing();
+        viewModel.UndoCommand.Execute(null);
+        var (undoCount, redoCount) = (session.History.UndoCount, session.History.RedoCount);
+
+        var handled = viewModel.TryHandleHistoryShortcut(shortcut, new Button(), modalDialogOpen: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((undoCount, redoCount), Is.EqualTo((1, 1)), "Fixture: one undo step and one redo step must be available.");
+            Assert.That(handled, Is.False, "The key must pass on to the dialog, not be swallowed.");
+            Assert.That(session.SelectedProject.Name, Is.EqualTo("First edit"));
+            Assert.That((session.History.UndoCount, session.History.RedoCount), Is.EqualTo((1, 1)));
+            Assert.That((session.History.CanUndo, session.History.CanRedo), Is.EqualTo((true, true)));
+        }
+    }
+
     [Test]
     public static void Shortcut_OutsideATextInput_UndoesAndRedoes()
     {
