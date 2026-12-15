@@ -209,6 +209,17 @@ jobs:
         shell: pwsh
         run: ./scripts/Test-MutationLaneCoverage.ps1
 
+      # Task branches skip the mutation lanes; a host that does not compile would otherwise only fail on main (#588).
+      - name: Build the mutation test hosts
+        shell: pwsh
+        run: |
+          $hosts = @(Get-ChildItem MutationTest -Recurse -File -Filter '*.MutationTests.csproj')
+          if ($hosts.Count -eq 0) { throw 'No mutation test hosts found.' }
+          foreach ($project in $hosts) {
+            dotnet build $project.FullName --configuration Debug --verbosity quiet --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Mutation test host does not build: $($project.Name)" }
+          }
+
       - name: Test analyzer baseline guard
         shell: pwsh
         run: ./scripts/Test-AnalyzerBaseline.Tests.ps1

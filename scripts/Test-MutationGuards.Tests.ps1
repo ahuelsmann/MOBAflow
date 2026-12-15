@@ -68,6 +68,20 @@ try {
     Assert-Fails $laneGuard $laneParameters 'host does not reference mutation target' 'does not reference'
     [void] (Write-Fixture 'MutationTest/Host.csproj' $validProject)
     Assert-Succeeds $laneGuard $laneParameters 'wildcard includes Speech tests'
+    $validTest = Get-Content -Raw -LiteralPath $testFile
+    foreach ($name in 'TestName = "Short frame"', 'TestName="label"', 'TestName = nameof(Label)') {
+        [void] (Write-Fixture 'Test/Speech/SpeechSettingsTests.cs' "[TestFixture] class SettingsTests { [TestCase(1, $name)] void SettingsTest(int n) {} }")
+        Assert-Fails $laneGuard $laneParameters "renamed case without its method name: $name" 'without the method name'
+    }
+    foreach ($call in '.SetName("label")', '.SetName ("label")', ".SetName(`n    `"label`")") {
+        [void] (Write-Fixture 'Test/Speech/SpeechSettingsTests.cs' "[TestFixture] class SettingsTests { [TestCaseSource(nameof(Cases))] void SettingsTest(int n) {} static object[] Cases = [new TestCaseData(1)$call]; }")
+        Assert-Fails $laneGuard $laneParameters "SetName without the method name: $call" 'without the method name'
+    }
+    [void] (Write-Fixture 'Test/Speech/SpeechSettingsTests.cs' "// not TestName = `"label`"`n[TestFixture] class SettingsTests {`n    /// <summary>Never TestName = `"label`".</summary>`n    [Test] void SettingsTest() {} }")
+    Assert-Succeeds $laneGuard $laneParameters 'comment lines may show the rejected form'
+    [void] (Write-Fixture 'Test/Speech/SpeechSettingsTests.cs' '[TestFixture] class SettingsTests { [TestCase(1, TestName = "{m}(one)")] void SettingsTest(int n) {} static object[] Cases = [new TestCaseData(1).SetName("{m}(two)"), new TestCaseData(2).SetArgDisplayNames("three")]; }')
+    Assert-Succeeds $laneGuard $laneParameters 'renamed cases that keep their method name'
+    [void] (Write-Fixture 'Test/Speech/SpeechSettingsTests.cs' $validTest)
     Assert-Succeeds $laneGuard @{ RepositoryRoot = $fixture; RequireActive = $true } 'active and planned overlap is active'
     Write-HostProject '<Compile Include="../Test/Speech/*.cs" /><Compile Remove="../Test/Speech/SpeechSettingsTests.cs" Condition="''$(Configuration)'' == ''Debug''" />'
     Assert-Fails $laneGuard $laneParameters 'effective conditional Compile Remove' 'Registered tests missing'
