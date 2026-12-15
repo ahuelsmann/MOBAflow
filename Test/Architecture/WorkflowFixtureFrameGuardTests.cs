@@ -67,6 +67,9 @@ internal static class WorkflowFixtureFrameGuardTests
             void Strings() { var a = new() { BytesBase64 = "!!!" }; var b = new() { BytesBase64 = "" }; }
             void Offsets() { var a = Convert.ToBase64String(new byte[] { 4, 0, 16, 0 }, 0, 4); var b = Convert.ToBase64String([0x08], 0, 1, Base64FormattingOptions.None); }
             void Options() { var a = Convert.ToBase64String(new byte[] { 4, 0, 16, 0 }, Base64FormattingOptions.None); }
+            void OptionsInVariable() { var a = Convert.ToBase64String(new byte[] { 0x0C }, options); }
+            void OptionsNamedFirst() { var a = Convert.ToBase64String(options: o, inArray: new byte[] { 0x0D }); }
+            void SizedZero() { var a = Convert.ToBase64String(new byte[0u]); }
             void Widths() { var a = Convert.ToBase64String([(byte)0u, 0x05L, 7UL, 255, 1u]); var b = Convert.ToBase64String([256, 1]); }
         #if WINDOWS
             void OnlyOnWindows() { var a = Convert.ToBase64String([0x0B]); }
@@ -85,6 +88,9 @@ internal static class WorkflowFixtureFrameGuardTests
         "N.Samples.Strings:<undecodable>", "N.Samples.Strings:<empty>",
         "N.Samples.Offsets:<unsupported>",
         "N.Samples.Options:04 00 10 00",
+        "N.Samples.OptionsInVariable:0C",
+        "N.Samples.OptionsNamedFirst:0D",
+        "N.Samples.SizedZero:<empty>",
         "N.Samples.Widths:00 05 07 FF 01",
         "N.Samples.OnlyOnWindows:0B",
     ];
@@ -275,14 +281,15 @@ internal static class WorkflowFixtureFrameGuardTests
             SyntaxNode scanned = call.ArgumentList;
             if (name == "ToBase64String" && arguments.Count > 1)
             {
-                // ToBase64String(bytes, Base64FormattingOptions) is plain; offset and length overloads are not evaluated.
-                if (arguments.Count == 2 && arguments[1].ToString().Contains("Base64FormattingOptions", StringComparison.Ordinal))
+                // One- and two-argument overloads take the whole payload (the second argument is the formatting options);
+                // the offset and length overloads (3 or 4 arguments) are not evaluated.
+                if (arguments.Count == 2)
                 {
-                    scanned = arguments[0];
+                    scanned = arguments.FirstOrDefault(argument => argument.NameColon?.Name.Identifier.Text == "inArray") ?? arguments[0];
                 }
                 else
                 {
-                    if (NumericVectors(call.ArgumentList, topLevelMayBeEmpty: true).Any() || ContainsLiteralArray(call.ArgumentList))
+                    if (ContainsLiteralArray(call.ArgumentList))
                         yield return new FixtureVector(file, TypeOf(call), MemberOf(call), UnsupportedPayload);
                     continue;
                 }
@@ -362,7 +369,9 @@ internal static class WorkflowFixtureFrameGuardTests
 
     private static bool EmptyArrayCreation(ArrayCreationExpressionSyntax creation) =>
         creation.Type.RankSpecifiers.Count == 1
-        && creation.Type.RankSpecifiers[0].Sizes is [LiteralExpressionSyntax { Token.Value: 0 }];
+        && creation.Type.RankSpecifiers[0].Sizes is [LiteralExpressionSyntax size]
+        && TryIntegral(size.Token.Value, out var length)
+        && length == 0;
 
     private static bool ContainsLiteralArray(SyntaxNode node) =>
         node.DescendantNodes().Any(descendant => descendant is CollectionExpressionSyntax or ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax);
