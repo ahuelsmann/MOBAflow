@@ -36,6 +36,12 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     /// <summary>Reason shown for a real Z21 while only the simulator may be used.</summary>
     public const string RealZ21BlockedReason = "Real Z21 blocked – simulator-only mode";
 
+    /// <summary>The command-line switch that enables the simulated Z21 next to real Z21 command stations.</summary>
+    public const string SimulatorSwitch = "--z21-simulator";
+
+    /// <summary>The command-line switch that allows only the simulated Z21 and blocks every real Z21.</summary>
+    public const string SimulatorOnlySwitch = "--z21-simulator-only";
+
     /// <summary>Gets the default policy: real Z21 only.</summary>
     public static Z21TransportPolicy Off { get; } = new(Z21TransportMode.Off);
 
@@ -57,6 +63,22 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     }
 
     /// <summary>
+    /// Builds the startup policy from the persisted setting and the process command line. A switch counts only as an
+    /// exact argument, compared without culture and ignoring case; anything else, for example
+    /// <c>--z21-simulator=true</c>, is ignored.
+    /// </summary>
+    /// <param name="settingEnabled">The persisted developer setting.</param>
+    /// <param name="commandLineArguments">The process arguments; null entries are ignored.</param>
+    public static Z21TransportPolicy FromStartup(bool settingEnabled, IReadOnlyList<string> commandLineArguments)
+    {
+        ArgumentNullException.ThrowIfNull(commandLineArguments);
+        return FromStartup(
+            settingEnabled,
+            HasSwitch(commandLineArguments, SimulatorSwitch),
+            HasSwitch(commandLineArguments, SimulatorOnlySwitch));
+    }
+
+    /// <summary>
     /// Returns why the address must not be connected under this policy, or null when it may be.
     /// </summary>
     /// <param name="address">The address to connect.</param>
@@ -75,4 +97,7 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
 
         return Mode == Z21TransportMode.SimulatorOnly ? RealZ21BlockedReason : null;
     }
+
+    private static bool HasSwitch(IReadOnlyList<string> arguments, string name) =>
+        arguments.Any(argument => string.Equals(argument, name, StringComparison.OrdinalIgnoreCase));
 }

@@ -23,6 +23,7 @@ internal sealed class Z21AssignmentViewModelTests
 {
     private static readonly string[] BothAddresses = ["192.168.0.111", "192.168.0.112"];
     private static readonly string[] SecondAddress = ["192.168.0.112"];
+    private static readonly string[] FirstAddress = ["192.168.0.111"];
 
     [Test]
     public async Task Search_ListsOnlyZ21sThatNoProjectUses()
@@ -126,6 +127,37 @@ internal sealed class Z21AssignmentViewModelTests
             Assert.That(first.Model.Z21.IpAddress, Is.Empty);
             Assert.That(first.RemoveZ21Command.CanExecute(null), Is.False);
             Assert.That(viewModel.UnassignedZ21s.Select(z21 => z21.IpAddress), Is.EqualTo(BothAddresses));
+        }
+    }
+
+    [Test]
+    public async Task Search_LabelsTheSimulatedZ21_SortsItLast_AndLetsItBeAssigned()
+    {
+        var discovery = new Mock<IZ21DiscoveryService>();
+        discovery.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DiscoveredZ21[])[
+                new DiscoveredZ21("192.0.2.21", 21105, 21021),
+                new DiscoveredZ21("192.168.0.111", 21105, 1001)
+            ]);
+        var session = CreateSession(TwoProjects(firstProjectZ21: string.Empty));
+        var viewModel = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
+        await viewModel.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
+        var real = viewModel.UnassignedZ21s[0];
+        var simulated = viewModel.UnassignedZ21s[1];
+        var target = session.SolutionViewModel!.Projects[1];
+
+        var assigned = viewModel.AssignToProject(simulated, target);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(real.IsSimulated, Is.False);
+            Assert.That(real.Title, Is.EqualTo("Z21 192.168.0.111"));
+            Assert.That(simulated.IsSimulated, Is.True);
+            Assert.That(simulated.Title, Is.EqualTo("Simulated Z21 (no hardware)"));
+            Assert.That(simulated.Detail, Is.EqualTo("Simulator, not a real command station (192.0.2.21)"));
+            Assert.That(assigned, Is.True);
+            Assert.That(target.Model.Z21.IpAddress, Is.EqualTo("192.0.2.21"));
+            Assert.That(viewModel.UnassignedZ21s.Select(z21 => z21.IpAddress), Is.EqualTo(FirstAddress));
         }
     }
 

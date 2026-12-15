@@ -92,6 +92,8 @@ internal class SettingsService : ISettingsService
 
         _settings.Z21.AutoConnectRetryIntervalSeconds = source.Z21.AutoConnectRetryIntervalSeconds;
         _settings.Z21.SystemStatePollingIntervalSeconds = source.Z21.SystemStatePollingIntervalSeconds;
+        // Read by the Z21 transport policy once at startup; a changed value takes effect after a restart.
+        _settings.Z21.Simulator.Enabled = source.Z21.Simulator.Enabled;
 
         _settings.Counter.CountOfFeedbackPoints = source.Counter.CountOfFeedbackPoints;
         _settings.Counter.TargetLapCount = source.Counter.TargetLapCount;

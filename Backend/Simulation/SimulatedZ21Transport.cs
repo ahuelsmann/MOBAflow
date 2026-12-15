@@ -32,6 +32,9 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// <summary>The default number of replies a session queues before it drops further replies.</summary>
     public const int DefaultReplyCapacity = 256;
 
+    /// <summary>The default number of captured datagrams and log entries kept before the oldest are evicted.</summary>
+    public const int DefaultCaptureCapacity = 10_000;
+
     private static readonly Action<ILogger, Exception?> LogReceiverFailed = LoggerMessage.Define(
         LogLevel.Warning, new EventId(1, nameof(LogReceiverFailed)), "A receiver of the simulated Z21 failed");
 
@@ -45,15 +48,17 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     private readonly SimulatedZ21Device _device;
     private readonly TimeProvider _timeProvider;
     private readonly int _replyCapacity;
+    private readonly int _captureCapacity;
     private readonly Lock _gate = new();
     private readonly Lock _deliveryFence = new();
-    private readonly List<SimulatedZ21WireFrame> _wireFrames = [];
-    private readonly List<SimulatedZ21LogEntry> _log = [];
+    private readonly Queue<SimulatedZ21WireFrame> _wireFrames = new();
+    private readonly Queue<SimulatedZ21LogEntry> _log = new();
     private Session? _session;
     private Task _lastPump = Task.CompletedTask;
     private Task _lifecycleTail = Task.CompletedTask;
     private long _sequence;
     private long _droppedReplies;
+    private long _evictedCaptures;
     private bool _disposed;
 
     /// <summary>
@@ -63,20 +68,24 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// <param name="device">The simulated device this transport talks to.</param>
     /// <param name="timeProvider">Clock for capture timestamps.</param>
     /// <param name="replyCapacity">Replies a session queues before it drops further replies.</param>
+    /// <param name="captureCapacity">Captured datagrams and log entries kept before the oldest are evicted.</param>
     public SimulatedZ21Transport(
         ILogger<SimulatedZ21Transport> logger,
         SimulatedZ21Device device,
         TimeProvider timeProvider,
-        int replyCapacity = DefaultReplyCapacity)
+        int replyCapacity = DefaultReplyCapacity,
+        int captureCapacity = DefaultCaptureCapacity)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(replyCapacity);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(captureCapacity);
         _logger = logger;
         _device = device;
         _timeProvider = timeProvider;
         _replyCapacity = replyCapacity;
+        _captureCapacity = captureCapacity;
     }
 
     /// <inheritdoc />
@@ -102,6 +111,9 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
     /// <inheritdoc />
     public long DroppedReplyCount => Interlocked.Read(ref _droppedReplies);
+
+    /// <inheritdoc />
+    public long EvictedCaptureCount => Interlocked.Read(ref _evictedCaptures);
 
     /// <summary>Gets or sets a fault the next connects throw after the previous session ended; for tests.</summary>
     internal Exception? ConnectFault { get; set; }
@@ -174,9 +186,21 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
             var copy = data.ToArray();
             var sequence = ++_sequence;
-            _wireFrames.Add(new SimulatedZ21WireFrame(sequence, _timeProvider.GetUtcNow(), copy));
+            // Both buffers are bounded; the oldest entries make room and are counted.
+            if (_wireFrames.Count >= _captureCapacity)
+            {
+                _wireFrames.Dequeue();
+                Interlocked.Increment(ref _evictedCaptures);
+            }
+
+            if (_log.Count >= _captureCapacity)
+            {
+                _log.Dequeue();
+            }
+
+            _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, _timeProvider.GetUtcNow(), copy));
             var result = _device.Apply(copy);
-            _log.Add(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description));
+            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description));
             foreach (var reply in result.Replies)
             {
                 if (!session.Replies.Writer.TryWrite(reply))
@@ -304,8 +328,15 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         }
     }
 
+    /// <summary>
+    /// True only on the pump's own stack while a callback runs. Work a callback starts on another thread, for example
+    /// <c>Task.Run(() => z21.RecoverConnectionAsync(...))</c>, inherits the marker through its execution context but is
+    /// not inside the delivery: it may wait for the pump, so its connects and stops wait like any other caller's.
+    /// </summary>
     private bool IsInsideDelivery() =>
-        CurrentDelivery.Value is { IsActive: true } delivery && ReferenceEquals(delivery.Session.Owner, this);
+        CurrentDelivery.Value is { IsActive: true } delivery
+        && ReferenceEquals(delivery.Session.Owner, this)
+        && delivery.ThreadId == Environment.CurrentManagedThreadId;
 
     private async Task PumpAsync(Session session)
     {
@@ -377,6 +408,8 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         private int _ended;
 
         public Session Session { get; } = session;
+
+        public int ThreadId { get; } = Environment.CurrentManagedThreadId;
 
         public bool IsActive => Volatile.Read(ref _ended) == 0;
 

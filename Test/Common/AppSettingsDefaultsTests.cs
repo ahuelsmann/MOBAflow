@@ -236,6 +236,23 @@ internal class AppSettingsDefaultsTests
     }
 
     [Test]
+    public void Z21_Simulator_is_off_by_default_and_loads_from_hand_edited_settings()
+    {
+        var defaults = new AppSettings();
+        var enabled = JsonSerializer.Deserialize<AppSettings>("{\"Z21\":{\"Simulator\":{\"Enabled\":true}}}");
+        var withoutSection = JsonSerializer.Deserialize<AppSettings>("{\"Z21\":{\"AutoConnectRetryIntervalSeconds\":5}}");
+        var nullSection = JsonSerializer.Deserialize<AppSettings>("{\"Z21\":{\"Simulator\":null}}");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(defaults.Z21.Simulator.Enabled, Is.False);
+            Assert.That(enabled!.Z21.Simulator.Enabled, Is.True);
+            Assert.That(withoutSection!.Z21.Simulator.Enabled, Is.False);
+            Assert.That(nullSection!.Z21.Simulator.Enabled, Is.False, "A null section stays off instead of failing.");
+        }
+    }
+
+    [Test]
     public void Application_IsDarkMode_default_is_true()
     {
         var app = new ApplicationSettings();

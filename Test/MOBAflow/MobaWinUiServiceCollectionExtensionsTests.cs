@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.MOBAflow;
 
+using Moba.Backend.Discovery;
 using Moba.Backend.Interface;
+using Moba.Backend.Network;
+using Moba.Backend.Simulation;
 using Moba.Backend.Service;
 using Moba.Backend.Service.AutomationTestbench;
 using Moba.Backend.Service.Recording;
@@ -91,6 +94,39 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
             Assert.That(replayService, Is.Not.Null);
             Assert.That(provider.GetRequiredService<IRecordingReplayStatusSource>(), Is.SameAs(replayService));
         });
+    }
+
+    [Test]
+    public async Task Z21Composition_UsesTheTransportSelectorAndTheSimulatedDiscovery_OffByDefault()
+    {
+        var provider = CreateValidatorServiceProvider();
+        await using var lifetime = provider.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(provider.GetRequiredService<Z21TransportPolicy>().Mode, Is.EqualTo(Z21TransportMode.Off));
+            Assert.That(provider.GetRequiredService<IZ21DiscoveryService>(), Is.InstanceOf<SimulatedZ21DiscoveryService>());
+            Assert.That(provider.GetRequiredService<IUdpClientWrapper>(), Is.InstanceOf<Z21TransportSelector>());
+            Assert.That(provider.GetRequiredService<ProjectRuntimeServices>().TransportPolicy,
+                Is.SameAs(provider.GetRequiredService<Z21TransportPolicy>()));
+        }
+    }
+
+    [Test]
+    public async Task Z21Composition_InSimulatorOnlyMode_BlocksARealZ21AndFindsOnlyTheSimulatedOne()
+    {
+        var provider = CreateValidatorServiceProvider(services =>
+            services.AddSingleton(new Z21TransportPolicy(Z21TransportMode.SimulatorOnly)));
+        await using var lifetime = provider.ConfigureAwait(false);
+        var registry = provider.GetRequiredService<Z21ConnectionRegistry>();
+        var lease = registry.Acquire(new Project { Name = "Station", Z21 = { IpAddress = "192.168.0.111" } });
+
+        await Assert.ThrowsAsync<RealZ21BlockedException>(
+            () => lease.Z21.ConnectAsync(System.Net.IPAddress.Parse("192.168.0.111"))).ConfigureAwait(false);
+        var found = await provider.GetRequiredService<IZ21DiscoveryService>().DiscoverAllAsync().ConfigureAwait(false);
+        lease.Release();
+
+        Assert.That(found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
     }
 
     [Test]

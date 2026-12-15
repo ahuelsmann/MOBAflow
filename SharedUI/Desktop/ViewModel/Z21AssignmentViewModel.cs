@@ -12,6 +12,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Net.Sockets;
 using Backend.Discovery;
+using Backend.Simulation;
 using Moba.SharedUI.ViewModel;
 
 /// <summary>
@@ -177,7 +178,11 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
     private void RebuildUnassigned()
     {
         UnassignedZ21s.Clear();
-        foreach (var z21 in _found.Where(z21 => FindOwner(z21.IpAddress) is null))
+        // The simulated Z21 is always listed after every real command station.
+        var unassigned = _found
+            .Where(z21 => FindOwner(z21.IpAddress) is null)
+            .OrderBy(z21 => SimulatedZ21Address.IsReserved(z21.IpAddress));
+        foreach (var z21 in unassigned)
         {
             UnassignedZ21s.Add(new Z21AssignmentCandidate(z21.IpAddress, z21.Port, z21.SerialNumber));
         }
@@ -204,9 +209,17 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
 /// <param name="SerialNumber">Serial number reported by the Z21.</param>
 public sealed record Z21AssignmentCandidate(string IpAddress, int Port, uint SerialNumber)
 {
+    /// <summary>Gets the title shown for the simulated Z21.</summary>
+    public const string SimulatedTitle = "Simulated Z21 (no hardware)";
+
+    /// <summary>Gets a value indicating whether this is the simulated Z21 rather than a real command station.</summary>
+    public bool IsSimulated => SimulatedZ21Address.IsReserved(IpAddress);
+
     /// <summary>Gets the title shown for the Z21.</summary>
-    public string Title => $"Z21 {IpAddress}";
+    public string Title => IsSimulated ? SimulatedTitle : $"Z21 {IpAddress}";
 
     /// <summary>Gets the details shown for the Z21.</summary>
-    public string Detail => $"Serial number {SerialNumber}, port {Port}";
+    public string Detail => IsSimulated
+        ? $"Simulator, not a real command station ({IpAddress})"
+        : $"Serial number {SerialNumber}, port {Port}";
 }

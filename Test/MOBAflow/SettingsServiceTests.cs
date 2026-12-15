@@ -45,6 +45,39 @@ internal sealed class SettingsServiceTests
         }
     }
     [Test]
+    public async Task Z21Simulator_SavesAndReloads_AndStaysOffAfterAReset()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "mobaflow-z21-simulator-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "appsettings.json");
+        try
+        {
+            var settings = new UiSettings();
+            var service = new SettingsService(settings, NullLogger<SettingsService>.Instance, path);
+            settings.Z21.Simulator.Enabled = true;
+            await service.SaveSettingsAsync(settings).ConfigureAwait(false);
+            var loaded = new UiSettings();
+            _ = new SettingsService(loaded, NullLogger<SettingsService>.Instance, path);
+            var enabledAfterReload = loaded.Z21.Simulator.Enabled;
+
+            await service.ResetToDefaultsAsync().ConfigureAwait(false);
+            var reset = new UiSettings { Z21 = { Simulator = { Enabled = true } } };
+            _ = new SettingsService(reset, NullLogger<SettingsService>.Instance, path);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(enabledAfterReload, Is.True);
+                Assert.That(reset.Z21.Simulator.Enabled, Is.False, "A reset turns the simulator off again.");
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+            Directory.Delete(directory);
+        }
+    }
+
+    [Test]
     public async Task SpeechOptions_SaveAndReloadBothLocalProviderSections()
     {
         var directory = Path.Combine(Path.GetTempPath(), "mobaflow-speech-settings-" + Guid.NewGuid().ToString("N"));

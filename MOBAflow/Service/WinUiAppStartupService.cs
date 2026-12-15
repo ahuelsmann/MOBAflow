@@ -62,6 +62,10 @@ internal sealed class WinUiAppStartupService
         _ = services.GetRequiredService<ISettingsService>();
         LogStartupCheckpoint("Settings service resolved");
 
+        // The Z21 transport policy is fixed here, from the loaded settings and the command line, for the whole run.
+        var z21TransportPolicy = services.GetRequiredService<Backend.Simulation.Z21TransportPolicy>();
+        logger.LogInformation("Z21 transport mode for this run: {Z21TransportMode}", z21TransportPolicy.Mode);
+
         var appSettings = services.GetRequiredService<Common.Configuration.AppSettings>();
         PhotoPathToImageConverter.SetPhotoBasePath(appSettings.Application.PhotoStoragePath);
 

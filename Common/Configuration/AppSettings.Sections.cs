@@ -48,6 +48,22 @@ public class Z21Settings
     /// Set to 1-30 if you want redundant polling in addition to broadcasts.
     /// </summary>
     public int SystemStatePollingIntervalSeconds { get; set; }
+
+    /// <summary>
+    /// The simulated Z21 for working without hardware. Off by default; a change takes effect after a restart.
+    /// A missing or null section stays off.
+    /// </summary>
+    public Z21SimulatorSettings Simulator { get; set => field = value ?? new(); } = new();
+}
+
+/// <summary>Opt-in for the simulated Z21 (no hardware) at 192.0.2.21.</summary>
+public class Z21SimulatorSettings
+{
+    /// <summary>
+    /// When true, the Z21 finder offers the simulated Z21 next to real command stations and a project assigned to it
+    /// connects to the in-process simulator. The <c>--z21-simulator</c> command-line switch has the same effect.
+    /// </summary>
+    public bool Enabled { get; set; }
 }
 
 /// <summary>Shared text-to-speech selection and request options.</summary>

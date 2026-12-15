@@ -11,6 +11,8 @@ using Interlocking;
 
 using Microsoft.Extensions.Logging;
 
+using Simulation;
+
 /// <summary>
 /// Builds the runtime of one project: runtime service, journey and workflow execution, feedback counters,
 /// interlocking and whistle automation on the connection of the project's Z21. Stateless workflow handlers,
@@ -71,7 +73,7 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
                     loggers),
                 InterlockingRuntime = interlocking,
                 InPortCounterService = counters,
-                EndpointSource = new ProjectZ21EndpointSource(project, unavailableReason)
+                EndpointSource = new ProjectZ21EndpointSource(project, unavailableReason, shared.TransportPolicy)
             },
             loggers.CreateLogger<MobaRuntimeService>());
         var whistle = ProjectRuntimeComposition.CreateWhistleAutomationService(
@@ -127,6 +129,12 @@ public sealed class ProjectRuntimeServices
 
     /// <summary>Gets where the feedback counters of a project are kept.</summary>
     public required Func<Guid, InPortCounterPersistence> CounterPersistence { get; init; }
+
+    /// <summary>
+    /// Gets the startup Z21 transport policy; null in a host without simulator support, where every address of the
+    /// simulation range is unavailable.
+    /// </summary>
+    public Z21TransportPolicy? TransportPolicy { get; init; }
 }
 
 /// <summary>

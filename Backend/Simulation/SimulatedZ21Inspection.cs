@@ -51,6 +51,12 @@ public interface ISimulatedZ21Inspector
     /// <summary>Gets the number of replies dropped because the reply queue was full.</summary>
     long DroppedReplyCount { get; }
 
+    /// <summary>
+    /// Gets the number of the oldest captured datagrams evicted to keep the wire capture and the decoded log bounded;
+    /// the sequence numbers of the kept entries show where the gap is.
+    /// </summary>
+    long EvictedCaptureCount { get; }
+
     /// <summary>Returns a snapshot of the captured datagrams in capture order.</summary>
     IReadOnlyList<SimulatedZ21WireFrame> GetWireFrames();
 

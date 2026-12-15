@@ -6,6 +6,7 @@ using Moba.Backend.Service;
 using Moba.Backend.Simulation;
 using Moba.Domain;
 
+using System.Globalization;
 using System.Net;
 
 /// <summary>
@@ -67,6 +68,68 @@ internal static class SimulatedZ21AddressTests
         var policy = Z21TransportPolicy.FromStartup(setting, simulatorSwitch, simulatorOnlySwitch);
 
         Assert.That(policy.Mode, Is.EqualTo(expected));
+    }
+
+    [TestCase(false, false, false, Z21TransportMode.Off)]
+    [TestCase(true, false, false, Z21TransportMode.SimulatorEnabled)]
+    [TestCase(false, true, false, Z21TransportMode.SimulatorEnabled)]
+    [TestCase(true, true, false, Z21TransportMode.SimulatorEnabled)]
+    [TestCase(false, false, true, Z21TransportMode.SimulatorOnly)]
+    [TestCase(true, false, true, Z21TransportMode.SimulatorOnly)]
+    [TestCase(false, true, true, Z21TransportMode.SimulatorOnly)]
+    [TestCase(true, true, true, Z21TransportMode.SimulatorOnly)]
+    public static void FromStartup_ReadsTheSwitchesFromTheCommandLine(
+        bool setting, bool simulatorSwitch, bool simulatorOnlySwitch, Z21TransportMode expected)
+    {
+        var arguments = new List<string> { @"C:\Program Files\MOBAflow\MOBAflow.exe", "--solution", "sample.json" };
+        if (simulatorOnlySwitch)
+        {
+            arguments.Add(Z21TransportPolicy.SimulatorOnlySwitch);
+        }
+
+        if (simulatorSwitch)
+        {
+            arguments.Add(Z21TransportPolicy.SimulatorSwitch);
+        }
+
+        var policy = Z21TransportPolicy.FromStartup(setting, arguments);
+
+        Assert.That(policy.Mode, Is.EqualTo(expected));
+    }
+
+    [TestCase("--Z21-SIMULATOR-ONLY", Z21TransportMode.SimulatorOnly)]
+    [TestCase("--Z21-Simulator", Z21TransportMode.SimulatorEnabled)]
+    [TestCase("--z21-simulator=true", Z21TransportMode.Off)]
+    [TestCase("--z21-simulator-on", Z21TransportMode.Off)]
+    [TestCase("z21-simulator", Z21TransportMode.Off)]
+    [TestCase(" --z21-simulator", Z21TransportMode.Off)]
+    [TestCase("", Z21TransportMode.Off)]
+    public static void FromStartup_MatchesOnlyTheExactSwitch_IgnoringCaseWithoutCulture(string argument, Z21TransportMode expected)
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            // Turkish casing maps "i" differently; switches must still match.
+            CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+
+            Assert.That(Z21TransportPolicy.FromStartup(false, ["MOBAflow.exe", argument]).Mode, Is.EqualTo(expected));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Test]
+    public static void FromStartup_WithoutArguments_UsesTheSettingAndRefusesANullList()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Z21TransportPolicy.FromStartup(false, []).Mode, Is.EqualTo(Z21TransportMode.Off));
+            Assert.That(Z21TransportPolicy.FromStartup(true, []).Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
+            Assert.That(Z21TransportPolicy.FromStartup(false, [null!, "--z21-simulator"]).Mode, Is.EqualTo(Z21TransportMode.SimulatorEnabled));
+            Assert.Throws<ArgumentNullException>(() => Z21TransportPolicy.FromStartup(false, null!));
+        }
     }
 
     [TestCase(Z21TransportMode.Off, "192.0.2.21", Z21TransportPolicy.SimulatorTurnedOffReason)]

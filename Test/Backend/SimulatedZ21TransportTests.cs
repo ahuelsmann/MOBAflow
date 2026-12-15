@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using Moba.Backend.Network;
 using Moba.Backend.Simulation;
+using Moba.Common.Events;
+using Moba.Test.Helpers;
 
 using System.Collections.Concurrent;
 using System.Net;
@@ -20,6 +22,8 @@ internal static class SimulatedZ21TransportTests
     private static readonly byte[] Handshake = [0x04, 0x00, 0x85, 0x00];
     private static readonly byte[] GetSerialNumber = [0x04, 0x00, 0x10, 0x00];
     private static readonly byte[] GetHwInfo = [0x04, 0x00, 0x1A, 0x00];
+    private static readonly byte[] Logoff = [0x04, 0x00, 0x30, 0x00];
+    private static readonly long[] LastThreeSequences = [3, 4, 5];
 
     [TestCase("192.168.0.111")]
     [TestCase("192.0.2.22")]
@@ -462,6 +466,114 @@ internal static class SimulatedZ21TransportTests
 
         Assert.That(transport.IsConnected, Is.False);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress)).ConfigureAwait(false);
+    }
+
+    [Test]
+    public static async Task TheWireCaptureAndLog_AreRingBuffers_ThatCountEvictedEntries()
+    {
+        using var transport = new SimulatedZ21Transport(
+            NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System, captureCapacity: 3);
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await transport.SendAsync(GetSerialNumber).ConfigureAwait(false);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(SimulatedZ21Transport.DefaultCaptureCapacity, Is.EqualTo(10_000));
+            Assert.That(transport.GetWireFrames().Select(frame => frame.Sequence), Is.EqualTo(LastThreeSequences));
+            Assert.That(transport.GetLog().Select(entry => entry.Sequence), Is.EqualTo(LastThreeSequences));
+            Assert.That(transport.EvictedCaptureCount, Is.EqualTo(2));
+            Assert.Throws<ArgumentOutOfRangeException>(() => _ = new SimulatedZ21Transport(
+                NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System, captureCapacity: 0));
+        }
+    }
+
+    [Test]
+    public static async Task WorkAHandlerStartsOnAnotherThread_CanReconnect_WhileTheDeliveryStillRuns()
+    {
+        using var transport = CreateTransport();
+        using var connectStarted = new ManualResetEventSlim();
+        Task? reconnect = null;
+        var faultedWhileDeliveryRan = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.Received += (_, _) =>
+        {
+            if (reconnect is not null)
+            {
+                return;
+            }
+
+            // Like Z21.RecoverConnectionAsync started with Task.Run from a handler: another thread, same context.
+            reconnect = Task.Run(() =>
+            {
+                var connect = transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress);
+                connectStarted.Set();
+                return connect;
+            });
+            connectStarted.Wait(Timeout);
+            faultedWhileDeliveryRan.TrySetResult(reconnect.IsFaulted);
+        };
+        await transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        var faulted = await faultedWhileDeliveryRan.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        await reconnect!.WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(faulted, Is.False, "Only the callback's own thread is inside the delivery.");
+            Assert.That(transport.IsConnected, Is.True, "The reconnect waits for the delivery and then installs a new session.");
+        }
+    }
+
+    [Test]
+    public static async Task Z21RecoveryStartedFromAHandler_ReconnectsTheSimulatedZ21()
+    {
+        using var transport = CreateTransport();
+        var z21 = TestRuntimes.CreateZ21(transport, new EventBus(NullLogger<EventBus>.Instance));
+        Task? recovery = null;
+        try
+        {
+            await z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+            transport.Received += (_, _) =>
+            {
+                if (recovery is not null)
+                {
+                    return;
+                }
+
+                // The handler drops the session and starts recovery on another thread while its delivery still runs.
+                transport.StopAsync().GetAwaiter().GetResult();
+                recovery = Task.Run(() => z21.RecoverConnectionAsync(SimulatedZ21Address.SimulatorAddress));
+                SpinWait.SpinUntil(() => recovery.IsCompleted, TimeSpan.FromMilliseconds(200));
+            };
+
+            await transport.SendAsync(GetSerialNumber).ConfigureAwait(false);
+            await WaitUntilAsync(() => recovery is not null).ConfigureAwait(false);
+            await recovery!.WaitAsync(Timeout).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(transport.IsConnected, Is.True);
+                Assert.That(transport.GetWireFrames().Select(frame => frame.Data.ToArray()), Has.Some.EqualTo(Logoff),
+                    "The recovery sequence (LAN_LOGOFF) reached the simulator.");
+            }
+        }
+        finally
+        {
+            await z21.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10).ConfigureAwait(false);
+        }
     }
 
     private static SimulatedZ21Transport CreateTransport(int replyCapacity = SimulatedZ21Transport.DefaultReplyCapacity) =>

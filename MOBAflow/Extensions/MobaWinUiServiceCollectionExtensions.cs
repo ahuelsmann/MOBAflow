@@ -3,13 +3,16 @@
 namespace Moba.MOBAflow.Extensions;
 
 using Backend.Data;
+using Backend.Discovery;
 using Backend.Interface;
 using Backend.Network;
 using Backend.Service;
 using Backend.Service.AutomationTestbench;
 using Backend.Service.ProjectRuntimes;
 using Backend.Service.TrackPlan;
+using Backend.Simulation;
 using Common.Configuration;
+using Common.Discovery;
 using Common.Events;
 using Common.Multiplex;
 using MOBAdisplay.Rendering;
@@ -171,6 +174,7 @@ public static class MobaWinUiServiceCollectionExtensions
     /// </summary>
     private static void AddMobaWinUiProjectRuntimes(this IServiceCollection services)
     {
+        services.AddMobaWinUiZ21Transports();
         services.AddSingleton(sp =>
         {
             var loggers = sp.GetRequiredService<ILoggerFactory>();
@@ -184,7 +188,7 @@ public static class MobaWinUiServiceCollectionExtensions
                     applicationBus,
                     dispatcher.InvokeOnUiLowPriority),
                 bus => new Z21(
-                    new UdpWrapper(loggers.CreateLogger<UdpWrapper>()),
+                    CreateZ21Transport(sp),
                     bus,
                     loggers.CreateLogger<Z21>(),
                     new Z21Monitor(loggers.CreateLogger<Z21Monitor>())));
@@ -202,7 +206,8 @@ public static class MobaWinUiServiceCollectionExtensions
             // Feedback counters are stored per project.
             CounterPersistence = projectId => InPortCounterPersistence.InStore(new FileInPortCounterStore(
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "MOBAflow", "inport-counters", $"{projectId:N}.json")))
+                    "MOBAflow", "inport-counters", $"{projectId:N}.json"))),
+            TransportPolicy = sp.GetRequiredService<Z21TransportPolicy>()
         });
         services.AddSingleton<ProjectRuntimeFactory>();
         services.AddSingleton<ProjectRuntimeHost>();
@@ -211,6 +216,38 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<ILocomotiveTrainRuntimeUsageReader>(sp => sp.GetRequiredService<ProjectRuntimeHost>());
         services.AddSingleton<IMobaRuntime, SelectedProjectRuntime>();
         services.AddSingleton<IInterlockingRuntime, SelectedProjectInterlocking>();
+    }
+
+    /// <summary>
+    /// Registers the startup Z21 transport policy (setting <c>Z21.Simulator.Enabled</c> or <c>--z21-simulator</c>;
+    /// <c>--z21-simulator-only</c> wins), the transport selector every Z21 connection uses and the Z21 finder that
+    /// lists the simulated Z21 only while the simulator is on. Registered before the backend defaults, which only
+    /// fill in what is missing.
+    /// </summary>
+    private static void AddMobaWinUiZ21Transports(this IServiceCollection services)
+    {
+        services.AddSingleton(sp => Z21TransportPolicy.FromStartup(
+            sp.GetRequiredService<AppSettings>().Z21.Simulator.Enabled,
+            Environment.GetCommandLineArgs()));
+        services.AddSingleton<IUdpClientWrapper>(CreateZ21Transport);
+        services.AddSingleton<IZ21DiscoveryService>(sp => new SimulatedZ21DiscoveryService(
+            sp.GetRequiredService<Z21TransportPolicy>(),
+            new Z21DiscoveryService(sp.GetRequiredService<ILocalIpv4AddressSource>())));
+    }
+
+    /// <summary>
+    /// Creates the transport of one Z21 connection. The real UDP transport and the simulator are only built when
+    /// the selector needs them.
+    /// </summary>
+    private static Z21TransportSelector CreateZ21Transport(IServiceProvider sp)
+    {
+        var loggers = sp.GetRequiredService<ILoggerFactory>();
+        var timeProvider = sp.GetRequiredService<TimeProvider>();
+        return new Z21TransportSelector(
+            sp.GetRequiredService<Z21TransportPolicy>(),
+            () => new UdpWrapper(loggers.CreateLogger<UdpWrapper>()),
+            () => new SimulatedZ21Transport(
+                loggers.CreateLogger<SimulatedZ21Transport>(), new SimulatedZ21Device(), timeProvider));
     }
 
     /// <summary>
