@@ -201,7 +201,7 @@ internal sealed class SemanticTurnoutRuntimeCoordinatorTests
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 7, 20, 10, 0, 0, TimeSpan.Zero));
         var coordinator = CreateCoordinator(new RecordingTurnoutEffectGateway(), clock);
         var commandCorrelation = Guid.NewGuid();
-        await coordinator.RequestAsync(TurnoutId, TurnoutPosition.Straight, commandCorrelation);
+        await coordinator.RequestAsync(TurnoutId, TurnoutPosition.Straight, commandCorrelation).ConfigureAwait(false);
         var pending = coordinator.Snapshot[TurnoutId];
         clock.Advance(TimeSpan.FromSeconds(2));
 
@@ -209,13 +209,13 @@ internal sealed class SemanticTurnoutRuntimeCoordinatorTests
         clock.Advance(TimeSpan.FromSeconds(4));
         var expired = coordinator.ExpirePending(Guid.NewGuid()).Single();
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(transition.Status, Is.EqualTo(TurnoutRuntimeTransitionStatus.Accepted));
             Assert.That(transition.State, Is.EqualTo(pending), "Command, correlation and deadline are untouched.");
             Assert.That(expired.Code, Is.EqualTo("turnout.confirmation.timeout"));
             Assert.That(expired.State.Lifecycle, Is.EqualTo(TurnoutLifecycle.Failed));
-        });
+        }
     }
 
     [Test]
@@ -226,21 +226,21 @@ internal sealed class SemanticTurnoutRuntimeCoordinatorTests
         var coordinator = CreateCoordinator(gateway, clock);
         var commandCorrelation = Guid.NewGuid();
         var request = coordinator.RequestAsync(TurnoutId, TurnoutPosition.Straight, commandCorrelation);
-        await gateway.CommandStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await gateway.CommandStarted.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         coordinator.InvalidateFeedback(500, Guid.NewGuid());
         var whileRequested = coordinator.Snapshot[TurnoutId];
         gateway.Complete(new TurnoutEffectResult(TurnoutEffectStatus.Succeeded));
-        await request;
+        await request.ConfigureAwait(false);
         coordinator.ObserveFeedback(500, true, Guid.NewGuid());
         var confirmed = coordinator.ObserveFeedback(501, false, Guid.NewGuid()).Single();
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(whileRequested.Lifecycle, Is.EqualTo(TurnoutLifecycle.Requested));
             Assert.That(whileRequested.CommandCorrelationId, Is.EqualTo(commandCorrelation));
             Assert.That(confirmed.State.Lifecycle, Is.EqualTo(TurnoutLifecycle.Confirmed));
-        });
+        }
     }
 
     [Test]
