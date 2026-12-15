@@ -400,7 +400,7 @@ public static class Z21Command
 
         return
         [
-            0x09, 0x00,  // DataLen = 9 bytes
+            0x08, 0x00,  // DataLen = 8 bytes
                 Z21Protocol.Header.LAN_X_HEADER, 0x00,
                 Z21Protocol.XHeader.X_GET_TURNOUT_INFO,  // 0x43
                 adrMsb, adrLsb,

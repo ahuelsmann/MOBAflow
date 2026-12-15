@@ -355,6 +355,79 @@ internal sealed class Z21CommandTests
         });
     }
 
+    // LAN_X_GET_TURNOUT_INFO is 8 bytes (#585): 08 00 40 00 43 FAdr_MSB FAdr_LSB XOR with FAdr = address - 1.
+    [TestCase(1, "08 00 40 00 43 00 00 43", TestName = "{m}(address 1)")]
+    [TestCase(201, "08 00 40 00 43 00 C8 8B", TestName = "{m}(address 201)")]
+    [TestCase(256, "08 00 40 00 43 00 FF BC", TestName = "{m}(address 256, last with MSB 0)")]
+    [TestCase(257, "08 00 40 00 43 01 00 42", TestName = "{m}(address 257, first with MSB 1)")]
+    [TestCase(1024, "08 00 40 00 43 03 FF BF", TestName = "{m}(address 1024)")]
+    [TestCase(2044, "08 00 40 00 43 07 FB BF", TestName = "{m}(address 2044, upper bound)")]
+    public void BuildGetTurnoutInfo_ProducesTheLiteralSpecFrame(int decoderAddress, string expectedHex)
+    {
+        Assert.That(Z21Command.BuildGetTurnoutInfo(decoderAddress), Is.EqualTo(Hex(expectedHex)));
+    }
+
+    [Test]
+    public void BuildGetTurnoutInfo_EveryAddress_DeclaresItsLengthAndCarriesAnIndependentChecksum()
+    {
+        var failures = new List<string>();
+        for (var address = 1; address <= 2044; address++)
+        {
+            var packet = Z21Command.BuildGetTurnoutInfo(address);
+            var fAdr = address - 1;
+            var expectedXor = (byte)(0x43 ^ (fAdr >> 8) ^ (fAdr & 0xFF));
+            if (packet.Length != 8 || packet[0] != 0x08 || packet[1] != 0x00 || packet[^1] != expectedXor)
+                failures.Add($"{address}: {Convert.ToHexString(packet)}");
+        }
+
+        Assert.That(failures, Is.Empty);
+    }
+
+    // Out-of-range addresses are not validated (unchanged by #585); the current bytes are pinned so a later change is deliberate.
+    [TestCase(0, "08 00 40 00 43 FF FF 43", TestName = "{m}(address 0)")]
+    [TestCase(-1, "08 00 40 00 43 FF FE 42", TestName = "{m}(address -1)")]
+    [TestCase(2045, "08 00 40 00 43 07 FC B8", TestName = "{m}(address 2045)")]
+    public void BuildGetTurnoutInfo_OutOfRangeAddress_KeepsItsCurrentBytes(int decoderAddress, string expectedHex)
+    {
+        Assert.That(Z21Command.BuildGetTurnoutInfo(decoderAddress), Is.EqualTo(Hex(expectedHex)));
+    }
+
+    [Test]
+    public void EveryPublicBuilder_ReturnsACompleteSingleFrame()
+    {
+        var builders = typeof(Z21Command).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(method => method.Name.StartsWith("Build", StringComparison.Ordinal) && method.ReturnType == typeof(byte[]))
+            .ToList();
+        var failures = new List<string>();
+
+        foreach (var builder in builders)
+        {
+            var arguments = builder.GetParameters()
+                .Select(parameter => parameter.ParameterType == typeof(bool) ? (object)true : parameter.HasDefaultValue ? parameter.DefaultValue! : 1)
+                .ToArray();
+            var packet = (byte[])builder.Invoke(null, arguments)!;
+            if (!Z21Command.IsCompleteFrameSequence(packet) || (packet[0] | (packet[1] << 8)) != packet.Length)
+                failures.Add($"{builder.Name}: {Convert.ToHexString(packet)}");
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(builders, Has.Count.GreaterThanOrEqualTo(14), "Every Build... method is walked.");
+            Assert.That(failures, Is.Empty);
+        }
+    }
+
+    [Test]
+    public void BuildGetTurnoutInfo_IsAcceptedByTheSimulatedZ21AsAWellFormedFrame()
+    {
+        var device = new Moba.Backend.Simulation.SimulatedZ21Device();
+
+        var result = device.Apply(Z21Command.BuildGetTurnoutInfo(201));
+
+        Assert.That(result.Outcome, Is.EqualTo(Moba.Backend.Simulation.SimulatedZ21FrameOutcome.NotModelled),
+            "The simulator knows the 8-byte frame (it does not model turnouts yet); the 9-byte frame was Rejected.");
+    }
+
     [TestCase(1)]
     [TestCase(127)]
     [TestCase(128)]
