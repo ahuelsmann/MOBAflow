@@ -42,7 +42,7 @@ internal sealed class InterlockingRuntimeServiceTests
         var fixture = CreateFixture();
         await fixture.Runtime.ActivateAsync(fixture.Definition);
         fixture.EventBus.Publish(new FeedbackStateChangedEvent(10, true, Guid.NewGuid()));
-        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(500, true, Guid.NewGuid()));
+        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, true, Guid.NewGuid()));
         await WaitForSynchronizationAsync(fixture.Runtime);
         await fixture.Runtime.SetTurnoutAsync(fixture.TurnoutId, TurnoutPosition.Straight, Guid.NewGuid());
 
@@ -72,7 +72,7 @@ internal sealed class InterlockingRuntimeServiceTests
         Assert.That(fixture.Runtime.IsSynchronized, Is.False);
 
         fixture.EventBus.Publish(new FeedbackStateChangedEvent(10, true, Guid.NewGuid()));
-        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(500, true, Guid.NewGuid()));
+        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, true, Guid.NewGuid()));
         await WaitForSynchronizationAsync(fixture.Runtime);
 
         Assert.Multiple(() =>
@@ -90,10 +90,10 @@ internal sealed class InterlockingRuntimeServiceTests
         var fixture = CreateFixture();
         await fixture.Runtime.ActivateAsync(fixture.Definition);
         fixture.EventBus.Publish(new FeedbackStateChangedEvent(10, true, Guid.NewGuid()));
-        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(500, true, Guid.NewGuid()));
+        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, true, Guid.NewGuid()));
         await WaitForSynchronizationAsync(fixture.Runtime);
 
-        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(500, false, Guid.NewGuid(), IsSwitched: false));
+        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, false, Guid.NewGuid(), IsSwitched: false));
         var invalidated = await WaitForStateAsync(
             fixture.Runtime,
             state => state.Turnouts[fixture.TurnoutId].Lifecycle == TurnoutLifecycle.Unknown);
@@ -111,7 +111,7 @@ internal sealed class InterlockingRuntimeServiceTests
         var fixture = CreateFixture();
         await fixture.Runtime.ActivateAsync(fixture.Definition).ConfigureAwait(false);
         fixture.EventBus.Publish(new FeedbackStateChangedEvent(10, true, Guid.NewGuid()));
-        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(500, true, Guid.NewGuid()));
+        fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, true, Guid.NewGuid()));
         await WaitForSynchronizationAsync(fixture.Runtime).ConfigureAwait(false);
 
         var result = await fixture.Runtime.SetTurnoutAsync(
@@ -298,7 +298,7 @@ internal sealed class InterlockingRuntimeServiceTests
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            fixture.EventBus.Publish(new TurnoutInfoChangedEvent(500, true, Guid.NewGuid()));
+            fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, true, Guid.NewGuid()));
             fixture.EventBus.Publish(new FeedbackStateChangedEvent(10, true, Guid.NewGuid()));
             await runtime.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Assert.That(runtime.Current.Blocks[fixture.BlockId].Occupancy, Is.EqualTo(BlockOccupancy.Free));
