@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.SharedUI;
 
+using System.Globalization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moba.Backend.Model;
 using Moba.Backend.Simulation;
@@ -27,9 +28,9 @@ internal static class MainWindowViewModelSimulatorTests
     public static void AProjectOnTheSimulatedZ21_ShowsTheSimulatedTag_AndNamesItFirstForScreenReaders()
     {
         using var pages = new TestRollingStockPages();
-        var (viewModel, eventBus, _) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
 
-        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: false)));
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: false, fromSimulator: true)));
 
         using (Assert.EnterMultipleScope())
         {
@@ -43,9 +44,9 @@ internal static class MainWindowViewModelSimulatorTests
     public static void AProjectOnARealZ21_ShowsNoSimulatedTag()
     {
         using var pages = new TestRollingStockPages();
-        var (viewModel, eventBus, _) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21);
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21);
 
-        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: true)));
 
         using (Assert.EnterMultipleScope())
         {
@@ -73,7 +74,8 @@ internal static class MainWindowViewModelSimulatorTests
     public static void ConnectingTheSimulatedZ21_AnnouncesItOnce_AndADisconnectClearsTheAnnouncement()
     {
         using var pages = new TestRollingStockPages();
-        var (viewModel, eventBus, _) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
+        var simulated = SelectedId(session);
         var announcements = new List<string>();
         viewModel.PropertyChanged += (_, e) =>
         {
@@ -83,9 +85,9 @@ internal static class MainWindowViewModelSimulatorTests
             }
         };
 
-        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
-        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
-        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: false)));
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(simulated, isConnected: true, fromSimulator: true)));
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(simulated, isConnected: true, fromSimulator: true)));
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(simulated, isConnected: false, fromSimulator: true)));
 
         Assert.That(announcements, Is.EqualTo(new[] { "Simulated Z21 connected. No hardware is used.", string.Empty }));
     }
@@ -119,19 +121,46 @@ internal static class MainWindowViewModelSimulatorTests
     }
 
     [Test]
-    public static void SelectingAProjectOnTheSimulatedZ21_WhileConnected_AnnouncesIt()
+    public static void SelectingTheSimulatedProject_AnnouncesNothing_UntilItsOwnRuntimeReportsTheConnection()
     {
         using var pages = new TestRollingStockPages();
         var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, RealZ21, secondProjectZ21: Simulator);
-        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(isConnected: true)));
-        var beforeSelection = viewModel.Z21SimulatorAnnouncement;
+        var real = SelectedId(session);
+        var simulated = session.SolutionViewModel!.Projects[1].Model.Id;
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(real, isConnected: true)));
 
-        session.SelectedProject = session.SolutionViewModel!.Projects[1];
+        // The selection changes before the runtime of the new project publishes its snapshot: the connected state
+        // still belongs to the real Z21 and must not be called simulated.
+        session.SelectedProject = session.SolutionViewModel.Projects[1];
+        var afterSelection = (viewModel.Z21SimulatorAnnouncement, viewModel.Z21StatusAccessibleName, viewModel.IsSimulatedZ21Selected);
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(simulated, isConnected: false, fromSimulator: true)));
+        var whileConnecting = viewModel.Z21SimulatorAnnouncement;
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(simulated, isConnected: true, fromSimulator: true)));
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(beforeSelection, Is.Empty);
+            Assert.That(afterSelection.Z21SimulatorAnnouncement, Is.Empty);
+            Assert.That(afterSelection.Z21StatusAccessibleName, Is.EqualTo("Z21: Connected"));
+            Assert.That(afterSelection.IsSimulatedZ21Selected, Is.True, "The tag shows the assignment at once.");
+            Assert.That(whileConnecting, Is.Empty);
             Assert.That(viewModel.Z21SimulatorAnnouncement, Is.EqualTo(MainWindowViewModel.SimulatedZ21ConnectedAnnouncement));
+            Assert.That(viewModel.Z21StatusAccessibleName, Is.EqualTo("Simulated Z21, no hardware: Connected"));
+        }
+    }
+
+    [Test]
+    public static void AConnectedSnapshotOfAnotherProject_IsNeverAnnouncedAsSimulated()
+    {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator, secondProjectZ21: RealZ21);
+        var real = session.SolutionViewModel!.Projects[1].Model.Id;
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(real, isConnected: true)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Z21SimulatorAnnouncement, Is.Empty);
+            Assert.That(viewModel.Z21StatusAccessibleName, Is.EqualTo("Z21: Connected"));
         }
     }
 
@@ -156,8 +185,27 @@ internal static class MainWindowViewModelSimulatorTests
         }
     }
 
-    private static MobaRuntimeSnapshot Snapshot(bool isConnected) => new()
+    [Test]
+    public static void AConnectionThatDoesNotIdentifyAsTheSimulator_IsNotAnnouncedAsSimulated()
     {
+        using var pages = new TestRollingStockPages();
+        var (viewModel, eventBus, session) = Create(pages, Z21TransportMode.SimulatorEnabled, Simulator);
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(Snapshot(SelectedId(session), isConnected: true)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Z21SimulatorAnnouncement, Is.Empty);
+            Assert.That(viewModel.Z21StatusAccessibleName, Is.EqualTo("Z21: Connected"));
+        }
+    }
+
+    private static Guid SelectedId(SolutionSession session) => session.SelectedProject!.Model.Id;
+
+    private static MobaRuntimeSnapshot Snapshot(Guid projectId, bool isConnected, bool fromSimulator = false) => new()
+    {
+        ProjectId = projectId,
+        SerialNumber = fromSimulator ? SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture) : "1001",
         IsConnected = isConnected,
         IsZ21Connecting = false,
         HasSeenSuccessfulConnection = isConnected,

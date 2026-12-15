@@ -46,6 +46,18 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     public static Z21TransportPolicy Off { get; } = new(Z21TransportMode.Off);
 
     /// <summary>
+    /// Gets a value indicating whether the persisted developer setting was on when the policy was built. The settings
+    /// page compares the saved setting with it to tell whether a restart is needed.
+    /// </summary>
+    public bool SettingEnabledAtStartup { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether <c>--z21-simulator</c> turned the simulator on for this run, whatever the
+    /// setting says. Not set in simulator-only mode, which has its own switch.
+    /// </summary>
+    public bool StartedWithSimulatorSwitch { get; init; }
+
+    /// <summary>
     /// Builds the startup policy. The setting OR <c>--z21-simulator</c> enables the simulator;
     /// <c>--z21-simulator-only</c> implies it and takes precedence over everything.
     /// </summary>
@@ -56,10 +68,15 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     {
         if (simulatorOnlySwitch)
         {
-            return new Z21TransportPolicy(Z21TransportMode.SimulatorOnly);
+            return new Z21TransportPolicy(Z21TransportMode.SimulatorOnly) { SettingEnabledAtStartup = settingEnabled };
         }
 
-        return settingEnabled || simulatorSwitch ? new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled) : Off;
+        var mode = settingEnabled || simulatorSwitch ? Z21TransportMode.SimulatorEnabled : Z21TransportMode.Off;
+        return new Z21TransportPolicy(mode)
+        {
+            SettingEnabledAtStartup = settingEnabled,
+            StartedWithSimulatorSwitch = simulatorSwitch
+        };
     }
 
     /// <summary>

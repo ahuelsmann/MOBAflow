@@ -765,9 +765,11 @@ public sealed partial class SolutionSession : ObservableObject, ISolutionSession
         && ((typeof(WorkflowActionViewModel).IsAssignableFrom(type) && WorkflowActionViewModel.IsDerivedOrPresentationOnly(name))
             || (typeof(WorkflowViewModel).IsAssignableFrom(type) && name is nameof(WorkflowViewModel.Actions) or nameof(WorkflowViewModel.ActionSummary))
             // The project statistics follow its collections; the collection steps announce themselves (NotifyProjectEdited).
+            // The Z21 summary and the simulated flag follow the Z21 address, which is the edit.
             || (typeof(ProjectViewModel).IsAssignableFrom(type) && name is nameof(ProjectViewModel.JourneyCount) or nameof(ProjectViewModel.StationCount)
                 or nameof(ProjectViewModel.WorkflowCount) or nameof(ProjectViewModel.TrainCount) or nameof(ProjectViewModel.LocomotiveCount)
-                or nameof(ProjectViewModel.WagonCount) or nameof(ProjectViewModel.AutomationScenarioCount)));
+                or nameof(ProjectViewModel.WagonCount) or nameof(ProjectViewModel.AutomationScenarioCount)
+                or nameof(ProjectViewModel.Z21Summary) or nameof(ProjectViewModel.IsZ21Simulated)));
 
     private static bool IsNonPersistentProperty(string? name) =>
         name is not null

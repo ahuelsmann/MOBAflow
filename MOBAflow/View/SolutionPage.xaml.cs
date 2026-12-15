@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
@@ -165,12 +166,32 @@ internal sealed partial class SolutionPage
 
     private void Z21ListView_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        // Enter assigns the focused Z21 like a double-click, so the finder works without a mouse.
-        if (e.Key == VirtualKey.Enter && sender is ListView { SelectedItem: Z21AssignmentCandidate z21 })
+        // Enter assigns the focused Z21 like a double-click, so the finder works without a mouse. The focused row
+        // counts, not the selection: arrow keys with Ctrl move the focus without selecting.
+        if (e.Key == VirtualKey.Enter
+            && sender is ListView listView
+            && FindRow(e.OriginalSource as DependencyObject, listView) is { } row
+            && listView.ItemFromContainer(row) is Z21AssignmentCandidate z21)
         {
+            listView.SelectedItem = z21;
             Z21Assignment.AssignToSelectedProjectCommand.Execute(z21);
             e.Handled = true;
         }
+    }
+
+    private static ListViewItem? FindRow(DependencyObject? element, ListView listView)
+    {
+        while (element is not null && !ReferenceEquals(element, listView))
+        {
+            if (element is ListViewItem row)
+            {
+                return row;
+            }
+
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        return null;
     }
 
     private void ProjectCard_DragOver(object sender, DragEventArgs e)

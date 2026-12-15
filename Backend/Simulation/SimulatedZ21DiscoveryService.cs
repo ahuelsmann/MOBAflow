@@ -12,7 +12,8 @@ using System.Net.Sockets;
 /// <list type="bullet">
 /// <item>off: the physical search unchanged;</item>
 /// <item>simulator enabled: the physical results plus the simulated Z21, listed last; when the network search fails
-/// (socket or missing network), <see cref="Z21NetworkSearchFailedException"/> still carries the simulated Z21;</item>
+/// with a <see cref="SocketException"/>, <see cref="Z21NetworkSearchFailedException"/> still carries the simulated
+/// Z21. Any other exception and a cancellation pass through unchanged;</item>
 /// <item>simulator-only: only the simulated Z21; the physical search never runs.</item>
 /// </list>
 /// Single-target discovery never returns the simulated Z21, so nothing can pick it automatically.
@@ -35,9 +36,16 @@ public sealed class SimulatedZ21DiscoveryService : IZ21DiscoveryService
         _physical = physical;
     }
 
-    /// <summary>Gets the finder entry of the simulated Z21.</summary>
+    /// <summary>Gets the finder entry of the simulated Z21; this one instance is the only simulated entry.</summary>
     public static DiscoveredZ21 SimulatedZ21 { get; } =
         new(SimulatedZ21Address.SimulatorAddress.ToString(), Z21Protocol.DefaultPort, SimulatedZ21Device.SerialNumber);
+
+    /// <summary>
+    /// Returns true only for the entry this finder adds itself (<see cref="SimulatedZ21"/>, compared by reference).
+    /// A physical result is never the simulator, even at the simulator's address or with its serial number.
+    /// </summary>
+    /// <param name="entry">A finder entry.</param>
+    public static bool IsOwnEntry(DiscoveredZ21? entry) => ReferenceEquals(entry, SimulatedZ21);
 
     /// <inheritdoc />
     public Task<string?> DiscoverZ21Async(string? preferredIpAddress = null, CancellationToken cancellationToken = default)
@@ -64,10 +72,8 @@ public sealed class SimulatedZ21DiscoveryService : IZ21DiscoveryService
                 }
                 catch (SocketException ex)
                 {
-                    throw new Z21NetworkSearchFailedException([SimulatedZ21], ex);
-                }
-                catch (InvalidOperationException ex)
-                {
+                    // A socket error after cancellation is the cancellation; other errors are not network failures.
+                    cancellationToken.ThrowIfCancellationRequested();
                     throw new Z21NetworkSearchFailedException([SimulatedZ21], ex);
                 }
 

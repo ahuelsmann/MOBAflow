@@ -83,21 +83,27 @@ and never sends anything to the network.
 
 - **Turn it on:** in **Settings > Developer**, switch on **Simulated Z21 (no
   hardware)**, or start MOBAflow with `--z21-simulator`. The setting is stored as
-  `"Z21": { "Simulator": { "Enabled": true } }` in `appsettings.json`. A change
-  takes effect after a restart; the section says so until you restart and shows
-  which Z21 transport the current run uses.
+  `"Z21": { "Simulator": { "Enabled": true } }` in `appsettings.json`. Real Z21
+  command stations keep working next to it. A change takes effect after a
+  restart; the section says so until you restart and shows which Z21 transport
+  the current run uses. With `--z21-simulator` the simulator is on for that run
+  whatever the setting says, and the section explains that.
 - **Use it:** **Z21 Finder** then also lists **Simulated Z21 (no hardware)**
   ("Simulator, not a real command station") with a **Simulated** tag, always
   after the real command stations. Assign it to a project like any other Z21: drag
-  it onto the project, double-click it, or select it and press Enter. It uses the
-  reserved address `192.0.2.21`, which never belongs to a real device. If the
-  network search fails, the finder says so and still lists the simulated Z21.
+  it onto the project, double-click it, or move the focus to it and press Enter.
+  It uses the reserved address `192.0.2.21`, which never belongs to a real device.
+  If the network search fails, the finder says so and still lists the simulated
+  Z21, or says that it is already assigned to a project.
 - **See it:** a project on the simulated Z21 shows **Simulated Z21 (no hardware)**
   in the project list and its properties, and the status bar shows a **Simulated**
-  tag next to the Z21 status.
+  tag next to the Z21 status. While the status says connected, the tag follows
+  the connection itself, so switching projects never calls a real connection
+  simulated.
 - **Screen readers:** Narrator and other screen readers name the simulated Z21
   first ("Simulated Z21, no hardware") in the finder and in the status bar, and
-  announce once, politely, when the simulated Z21 connects.
+  announce once, politely, when the selected project's connection reports the
+  simulated Z21.
 - **Simulator-only mode:** `--z21-simulator-only` allows only the simulated Z21
   for that run. The status bar shows **Simulator-only mode – real Z21 blocked**,
   the finder does not search the network, and projects with a real Z21 stay

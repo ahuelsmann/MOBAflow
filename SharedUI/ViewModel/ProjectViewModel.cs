@@ -13,6 +13,7 @@ using Interface;
 using Moba.SharedUI.Service;
 
 using System.Collections.ObjectModel;
+using System.Net;
 
 /// <summary>
 /// ViewModel wrapper for Project model that maintains a hierarchical collection structure
@@ -126,7 +127,7 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     /// Gets a value indicating whether the project uses the simulated Z21 (192.0.2.21) rather than a real command
     /// station. Other addresses of the reserved simulation range are not the simulator.
     /// </summary>
-    public bool IsZ21Simulated => SimulatedZ21Address.IsSimulatorAddress(Z21IpAddress);
+    public bool IsZ21Simulated => IsSimulatorAddress(Z21IpAddress);
 
     /// <summary>
     /// Gets the name screen readers announce for the project in lists: its name and its Z21, with the simulated Z21
@@ -135,12 +136,17 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
     /// </summary>
     public string AccessibleName => FormatAccessibleName(Name, Z21IpAddress, Z21Summary);
 
+    private static bool IsSimulatorAddress(string? address) =>
+        !string.IsNullOrWhiteSpace(address)
+        && IPAddress.TryParse(address.Trim(), out var parsed)
+        && SimulatedZ21Address.IsSimulator(parsed);
+
     /// <summary>Formats <see cref="AccessibleName"/> from the properties it depends on.</summary>
     /// <param name="name">The project name.</param>
     /// <param name="z21IpAddress">The address of the project's Z21.</param>
     /// <param name="z21Summary">The project's <see cref="Z21Summary"/>.</param>
     public static string FormatAccessibleName(string? name, string? z21IpAddress, string? z21Summary) =>
-        SimulatedZ21Address.IsSimulatorAddress(z21IpAddress)
+        IsSimulatorAddress(z21IpAddress)
             ? $"{name}, Simulated Z21, no hardware"
             : $"{name}, {z21Summary}";
 

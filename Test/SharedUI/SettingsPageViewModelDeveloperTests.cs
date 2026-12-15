@@ -53,6 +53,57 @@ internal static class SettingsPageViewModelDeveloperTests
         Assert.That(viewModel.Z21SimulatorRunningText, Is.EqualTo(expected));
     }
 
+    [TestCase(false, new string[0], false, false)]
+    [TestCase(true, new string[0], true, false)]
+    [TestCase(false, new[] { "--z21-simulator" }, false, true)]
+    [TestCase(true, new[] { "--Z21-SIMULATOR" }, true, true)]
+    [TestCase(true, new[] { "--z21-simulator-only" }, true, false)]
+    public static void TheStartupPolicyRecordsWhereTheSimulatorCameFrom(
+        bool setting, string[] arguments, bool expectedSetting, bool expectedSwitch)
+    {
+        var policy = Z21TransportPolicy.FromStartup(setting, arguments);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(policy.SettingEnabledAtStartup, Is.EqualTo(expectedSetting));
+            Assert.That(policy.StartedWithSimulatorSwitch, Is.EqualTo(expectedSwitch));
+        }
+    }
+
+    [Test]
+    public static void StartedWithTheSimulatorSwitch_TheSectionExplainsIt_AndAsksForARestartOnlyForASettingChange()
+    {
+        var (viewModel, _, _) = Create(Z21TransportPolicy.FromStartup(false, (string[])["--z21-simulator"]));
+
+        var pendingAtStart = viewModel.IsZ21SimulatorRestartPending;
+        viewModel.Z21SimulatorEnabled = true;
+        var pendingAfterChange = viewModel.IsZ21SimulatorRestartPending;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pendingAtStart, Is.False, "The setting still has its startup value.");
+            Assert.That(pendingAfterChange, Is.True);
+            Assert.That(viewModel.Z21SimulatorRunningText, Is.EqualTo(
+                "This run: the simulated Z21 (192.0.2.21) is available next to real Z21 command stations, because MOBAflow started with --z21-simulator. That switch turns the simulator on whatever this setting says."));
+        }
+    }
+
+    [Test]
+    public static void StartedWithTheSettingOn_TurningItOffAsksForARestart()
+    {
+        var (viewModel, settings, _) = Create(Z21TransportPolicy.FromStartup(true, Array.Empty<string>()), settingEnabled: true);
+
+        var pendingAtStart = viewModel.IsZ21SimulatorRestartPending;
+        viewModel.Z21SimulatorEnabled = false;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pendingAtStart, Is.False);
+            Assert.That(viewModel.IsZ21SimulatorRestartPending, Is.True);
+            Assert.That(settings.Z21.Simulator.Enabled, Is.False);
+        }
+    }
+
     [Test]
     public static void InSimulatorOnlyMode_ChangingTheSettingAsksForNoRestart()
     {
@@ -105,9 +156,13 @@ internal static class SettingsPageViewModelDeveloperTests
     }
 
     private static (SettingsPageViewModel ViewModel, UiSettings Settings, Mock<ISettingsService> Persistence) Create(
-        Z21TransportMode? mode)
+        Z21TransportMode? mode) =>
+        Create(mode is { } known ? new Z21TransportPolicy(known) : null);
+
+    private static (SettingsPageViewModel ViewModel, UiSettings Settings, Mock<ISettingsService> Persistence) Create(
+        Z21TransportPolicy? policy, bool settingEnabled = false)
     {
-        var settings = new UiSettings();
+        var settings = new UiSettings { Z21 = { Simulator = { Enabled = settingEnabled } } };
         var persistence = new Mock<ISettingsService>();
         persistence.Setup(service => service.GetSettings()).Returns(settings);
         persistence.Setup(service => service.SaveSettingsAsync(settings)).Returns(Task.CompletedTask);
@@ -115,7 +170,7 @@ internal static class SettingsPageViewModelDeveloperTests
             ImmediateUiDispatcher.Instance, NullLogger<SettingsPageViewModel>.Instance, TestSettingsPages.NoFeatureToggles(),
             new NullSpeechOutput())
         {
-            ActiveZ21TransportPolicy = mode is { } known ? new Z21TransportPolicy(known) : null
+            ActiveZ21TransportPolicy = policy
         };
         return (viewModel, settings, persistence);
     }

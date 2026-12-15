@@ -29,8 +29,6 @@ using System.Net.Sockets;
 /// no socket stays open. Dispose disposes every created transport even when one fails; it logs each failure and
 /// never throws. From inside the selector's own <see cref="Received"/> callback a stop only stops the current
 /// transport without waiting for its turn, and a connect fails, because waiting there would wait on the callback.
-/// This holds for the real UDP transport too: every Z21 connection goes through the selector, so a reconnect from a
-/// Received handler, simulated or real, must be started fire-and-forget on another thread.
 /// </para>
 /// </summary>
 public sealed class Z21TransportSelector : IUdpClientWrapper

@@ -781,7 +781,7 @@
 
                     <StackPanel Padding="56,16,0,16" Spacing="12">
                         <ToggleSwitch
-                            AutomationProperties.HelpText="Offers the simulated Z21 at 192.0.2.21 in the Z21 Finder from the next start on. No hardware is used."
+                            AutomationProperties.HelpText="Adds a simulated Z21 at 192.0.2.21 to the Z21 finder; real Z21 command stations keep working. Takes effect after a restart."
                             AutomationProperties.Name="Simulated Z21 (no hardware)"
                             Header="Simulated Z21 (no hardware)"
                             IsOn="{x:Bind ViewModel.Z21SimulatorEnabled, Mode=TwoWay}"

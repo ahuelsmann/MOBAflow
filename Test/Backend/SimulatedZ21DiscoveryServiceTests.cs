@@ -85,18 +85,59 @@ internal static class SimulatedZ21DiscoveryServiceTests
     public static async Task SimulatorEnabled_StillListsTheSimulatedZ21_WhenTheNetworkSearchFails()
     {
         var socketFailure = new SocketException(10050);
-        var operationFailure = new InvalidOperationException("No local IPv4 address.");
 
-        var afterSocketFailure = await SearchFailureOf(socketFailure).ConfigureAwait(false);
-        var afterOperationFailure = await SearchFailureOf(operationFailure).ConfigureAwait(false);
+        var searchFailure = await SearchFailureOf(socketFailure).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(afterSocketFailure.Found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
-            Assert.That(afterSocketFailure.InnerException, Is.SameAs(socketFailure));
-            Assert.That(afterOperationFailure.Found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
-            Assert.That(afterOperationFailure.InnerException, Is.SameAs(operationFailure));
-            Assert.That(afterOperationFailure.Message, Is.EqualTo(operationFailure.Message));
+            Assert.That(searchFailure.Found, Is.EqualTo(new[] { SimulatedZ21DiscoveryService.SimulatedZ21 }));
+            Assert.That(searchFailure.Found[0], Is.SameAs(SimulatedZ21DiscoveryService.SimulatedZ21));
+            Assert.That(searchFailure.InnerException, Is.SameAs(socketFailure));
+            Assert.That(searchFailure.Message, Is.EqualTo(socketFailure.Message));
+        }
+    }
+
+    [Test]
+    public static async Task SimulatorEnabled_DoesNotWrapProgrammingOrLifetimeErrors()
+    {
+        var invalid = new InvalidOperationException("Broken state.");
+        var disposed = new ObjectDisposedException("UdpClient");
+
+        var thrownInvalid = await ThrownBySimulatorEnabledSearch<InvalidOperationException>(invalid).ConfigureAwait(false);
+        var thrownDisposed = await ThrownBySimulatorEnabledSearch<ObjectDisposedException>(disposed).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(thrownInvalid, Is.SameAs(invalid));
+            Assert.That(thrownDisposed, Is.SameAs(disposed));
+        }
+    }
+
+    [Test]
+    public static async Task SimulatorEnabled_ReportsASocketFailureAfterCancellation_AsCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var physical = new Mock<IZ21DiscoveryService>();
+        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await cancellation.CancelAsync().ConfigureAwait(false);
+                throw new SocketException(995);
+            });
+        var discovery = new SimulatedZ21DiscoveryService(new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), physical.Object);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => discovery.DiscoverAllAsync(cancellation.Token))
+            .ConfigureAwait(false);
+    }
+
+    [Test]
+    public static void TheFindersOwnEntryIsRecognisedByProvenance_NotByAddress()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(SimulatedZ21DiscoveryService.IsOwnEntry(SimulatedZ21DiscoveryService.SimulatedZ21), Is.True);
+            Assert.That(SimulatedZ21DiscoveryService.IsOwnEntry(new DiscoveredZ21("192.0.2.21", 21105, SimulatedZ21Device.SerialNumber)), Is.False);
+            Assert.That(SimulatedZ21DiscoveryService.IsOwnEntry(null), Is.False);
         }
     }
 
@@ -154,6 +195,15 @@ internal static class SimulatedZ21DiscoveryServiceTests
             Assert.Throws<ArgumentNullException>(() => _ = new SimulatedZ21DiscoveryService(null!, Physical().Object));
             Assert.Throws<ArgumentNullException>(() => _ = new SimulatedZ21DiscoveryService(Z21TransportPolicy.Off, null!));
         }
+    }
+
+    private static async Task<TException> ThrownBySimulatorEnabledSearch<TException>(TException failure)
+        where TException : Exception
+    {
+        var physical = new Mock<IZ21DiscoveryService>();
+        physical.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        var discovery = new SimulatedZ21DiscoveryService(new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), physical.Object);
+        return (await Assert.ThrowsAsync<TException>(() => discovery.DiscoverAllAsync()).ConfigureAwait(false))!;
     }
 
     private static async Task<Z21NetworkSearchFailedException> SearchFailureOf(Exception failure)

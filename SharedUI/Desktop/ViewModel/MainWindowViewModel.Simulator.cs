@@ -8,7 +8,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Moba.SharedUI.Interface;
 using Moba.SharedUI.ViewModel;
 
+using Moba.Common.Events;
+using Moba.Contracts.Runtime;
+
 using System.ComponentModel;
+using System.Globalization;
 
 /// <summary>
 /// MainWindowViewModel - status bar state that tells the simulated Z21 apart from a real command station (#476).
@@ -38,39 +42,78 @@ public partial class MainWindowViewModel
     public partial bool IsSimulatedZ21Selected { get; private set; }
 
     /// <summary>
-    /// Gets a value indicating whether the status bar shows the "Simulated" tag; in simulator-only mode its own tag
-    /// already says so, which keeps the status bar short.
+    /// Gets a value indicating whether the active connection is the simulated Z21: the latest runtime snapshot belongs
+    /// to the selected project, reports a connection and carries the simulated device's serial number. The selected
+    /// project's address alone never makes a connection simulated, because the selection changes before the new
+    /// project's runtime publishes its first snapshot.
     /// </summary>
-    public bool ShowSimulatedZ21Tag => IsSimulatedZ21Selected && !IsSimulatorOnlyMode;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Z21StatusAccessibleName))]
+    [NotifyPropertyChangedFor(nameof(ShowSimulatedZ21Tag))]
+    public partial bool IsSimulatedZ21Connected { get; private set; }
 
     /// <summary>
-    /// Gets the text of the status bar's polite live region: set once when the simulated Z21 connects, empty otherwise.
-    /// A real connection keeps the existing operating state announcement.
+    /// Gets a value indicating whether the status bar shows the "Simulated" tag. While the status says connected the
+    /// tag follows the active connection, otherwise the selected project's assignment. In simulator-only mode its own
+    /// tag already says so, which keeps the status bar short.
+    /// </summary>
+    public bool ShowSimulatedZ21Tag => !IsSimulatorOnlyMode && NamesTheZ21Simulated;
+
+    /// <summary>
+    /// Gets the text announced politely once when the simulated Z21 connects, empty otherwise. A real connection keeps
+    /// the existing operating state announcement.
     /// </summary>
     [ObservableProperty]
     public partial string Z21SimulatorAnnouncement { get; private set; } = string.Empty;
 
     /// <summary>Gets the name screen readers announce for the Z21 status; the simulated Z21 is named first.</summary>
-    public string Z21StatusAccessibleName => IsSimulatedZ21Selected
+    public string Z21StatusAccessibleName => NamesTheZ21Simulated
         ? $"Simulated Z21, no hardware: {StatusText}"
         : $"Z21: {StatusText}";
+
+    private static readonly string SimulatedSerialNumber =
+        SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>A "connected" claim comes only from the active connection; otherwise the assignment is named.</summary>
+    private bool NamesTheZ21Simulated => IsConnected ? IsSimulatedZ21Connected : IsSimulatedZ21Selected;
 
     private void AttachZ21SimulatorStatus()
     {
         _session.PropertyChanged += OnSessionChangedForZ21Simulator;
         _session.ModelChanged += OnSessionModelChangedForZ21Simulator;
         PropertyChanged += OnOwnPropertyChangedForZ21Simulator;
+        _eventBusSubscriptions.Add(_eventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChangedForZ21Simulator));
         IsSimulatedZ21Selected = ComputeIsSimulatedZ21Selected();
+        ApplySimulatorConnection(_runtimeSnapshots.Current);
     }
 
     private bool ComputeIsSimulatedZ21Selected() =>
         _z21TransportPolicy is { Mode: not Z21TransportMode.Off }
         && _session.SelectedProject is { IsZ21Simulated: true };
 
+    private void OnRuntimeSnapshotChangedForZ21Simulator(RuntimeSnapshotChangedEvent e)
+    {
+        if (!_isShuttingDown)
+        {
+            ApplySimulatorConnection(e.Snapshot);
+        }
+    }
+
+    private void ApplySimulatorConnection(MobaRuntimeSnapshot snapshot)
+    {
+        IsSimulatedZ21Connected = _z21TransportPolicy is { Mode: not Z21TransportMode.Off }
+            && _session.SelectedProject is { } selected
+            && snapshot.ProjectId == selected.Model.Id
+            && snapshot.IsConnected
+            && string.Equals(snapshot.SerialNumber, SimulatedSerialNumber, StringComparison.Ordinal);
+    }
+
     private void OnSessionChangedForZ21Simulator(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ISolutionSession.SelectedProject))
         {
+            // Only the tag follows the selection; the connection state waits for the new runtime's own snapshot.
+            IsSimulatedZ21Connected = false;
             IsSimulatedZ21Selected = ComputeIsSimulatedZ21Selected();
         }
     }
@@ -90,13 +133,12 @@ public partial class MainWindowViewModel
         switch (e.PropertyName)
         {
             case nameof(StatusText):
-                OnPropertyChanged(nameof(Z21StatusAccessibleName));
-                break;
             case nameof(IsConnected):
-            case nameof(IsSimulatedZ21Selected):
-                Z21SimulatorAnnouncement = IsConnected && IsSimulatedZ21Selected
-                    ? SimulatedZ21ConnectedAnnouncement
-                    : string.Empty;
+                OnPropertyChanged(nameof(Z21StatusAccessibleName));
+                OnPropertyChanged(nameof(ShowSimulatedZ21Tag));
+                break;
+            case nameof(IsSimulatedZ21Connected):
+                Z21SimulatorAnnouncement = IsSimulatedZ21Connected ? SimulatedZ21ConnectedAnnouncement : string.Empty;
                 break;
         }
     }

@@ -31,24 +31,26 @@ public sealed partial class SettingsPageViewModel
     }
 
     /// <summary>
-    /// Gets a value indicating whether a restart is needed before the saved setting applies. Simulator-only mode
-    /// comes from a command-line switch, so the setting changes nothing there.
+    /// Gets a value indicating whether a restart is needed before the saved setting applies: the saved setting differs
+    /// from its value when this run started. Simulator-only mode comes from a command-line switch, so the setting
+    /// changes nothing there.
     /// </summary>
-    public bool IsZ21SimulatorRestartPending => ActiveZ21TransportPolicy?.Mode switch
+    public bool IsZ21SimulatorRestartPending => ActiveZ21TransportPolicy switch
     {
-        Z21TransportMode.SimulatorOnly => false,
-        Z21TransportMode.SimulatorEnabled => !Z21SimulatorEnabled,
-        Z21TransportMode.Off => Z21SimulatorEnabled,
-        _ => Z21SimulatorEnabled != _z21SimulatorEnabledAtStart
+        { Mode: Z21TransportMode.SimulatorOnly } => false,
+        { } policy => Z21SimulatorEnabled != policy.SettingEnabledAtStartup,
+        null => Z21SimulatorEnabled != _z21SimulatorEnabledAtStart
     };
 
     /// <summary>Gets which Z21 transport this run uses; empty when the host does not report it.</summary>
-    public string Z21SimulatorRunningText => ActiveZ21TransportPolicy?.Mode switch
+    public string Z21SimulatorRunningText => ActiveZ21TransportPolicy switch
     {
-        Z21TransportMode.Off => "This run: simulator off. MOBAflow uses only real Z21 command stations.",
-        Z21TransportMode.SimulatorEnabled =>
+        { Mode: Z21TransportMode.Off } => "This run: simulator off. MOBAflow uses only real Z21 command stations.",
+        { Mode: Z21TransportMode.SimulatorEnabled, StartedWithSimulatorSwitch: true } =>
+            $"This run: the simulated Z21 ({SimulatedZ21Address.SimulatorAddress}) is available next to real Z21 command stations, because MOBAflow started with {Z21TransportPolicy.SimulatorSwitch}. That switch turns the simulator on whatever this setting says.",
+        { Mode: Z21TransportMode.SimulatorEnabled } =>
             $"This run: the simulated Z21 ({SimulatedZ21Address.SimulatorAddress}) is available next to real Z21 command stations.",
-        Z21TransportMode.SimulatorOnly =>
+        { Mode: Z21TransportMode.SimulatorOnly } =>
             $"This run: simulator-only mode ({Z21TransportPolicy.SimulatorOnlySwitch}). Real Z21 command stations are blocked, and this setting has no effect while MOBAflow starts with that switch.",
         _ => string.Empty
     };

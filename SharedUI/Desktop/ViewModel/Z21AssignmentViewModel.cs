@@ -121,7 +121,9 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
             _found = ex.Found;
             _hasSearched = false;
             RebuildUnassigned();
-            StatusText = $"The network search failed; only the simulated Z21 is listed. {ex.Message}";
+            StatusText = UnassignedZ21s.Count > 0
+                ? $"The network search failed; only the simulated Z21 is listed. {ex.Message}"
+                : $"The network search failed; the simulated Z21 is already assigned to a project. {ex.Message}";
             return;
         }
         catch (SocketException ex)
@@ -188,13 +190,15 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
     private void RebuildUnassigned()
     {
         UnassignedZ21s.Clear();
-        // The simulated Z21 is always listed after every real command station.
+        // The simulated Z21 is always listed after every real command station. Only the finder's own entry is the
+        // simulator; a physical result is labelled as real whatever its address.
         var unassigned = _found
             .Where(z21 => FindOwner(z21.IpAddress) is null)
-            .OrderBy(z21 => SimulatedZ21Address.IsSimulatorAddress(z21.IpAddress));
+            .OrderBy(SimulatedZ21DiscoveryService.IsOwnEntry);
         foreach (var z21 in unassigned)
         {
-            UnassignedZ21s.Add(new Z21AssignmentCandidate(z21.IpAddress, z21.Port, z21.SerialNumber));
+            UnassignedZ21s.Add(new Z21AssignmentCandidate(
+                z21.IpAddress, z21.Port, z21.SerialNumber, SimulatedZ21DiscoveryService.IsOwnEntry(z21)));
         }
 
         if (!_hasSearched)
@@ -217,13 +221,13 @@ public sealed partial class Z21AssignmentViewModel : ObservableObject
 /// <param name="IpAddress">IP address of the Z21.</param>
 /// <param name="Port">UDP port of the Z21.</param>
 /// <param name="SerialNumber">Serial number reported by the Z21.</param>
-public sealed record Z21AssignmentCandidate(string IpAddress, int Port, uint SerialNumber)
+/// <param name="IsSimulated">
+/// Whether this is the simulated Z21 rather than a real command station; set from the finder entry's provenance.
+/// </param>
+public sealed record Z21AssignmentCandidate(string IpAddress, int Port, uint SerialNumber, bool IsSimulated = false)
 {
     /// <summary>Gets the title shown for the simulated Z21.</summary>
     public const string SimulatedTitle = "Simulated Z21 (no hardware)";
-
-    /// <summary>Gets a value indicating whether this is the simulated Z21 rather than a real command station.</summary>
-    public bool IsSimulated => SimulatedZ21Address.IsSimulatorAddress(IpAddress);
 
     /// <summary>Gets the title shown for the Z21.</summary>
     public string Title => IsSimulated ? SimulatedTitle : $"Z21 {IpAddress}";

@@ -138,7 +138,7 @@ internal sealed class Z21AssignmentViewModelTests
         var discovery = new Mock<IZ21DiscoveryService>();
         discovery.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync((DiscoveredZ21[])[
-                new DiscoveredZ21("192.0.2.21", 21105, 21021),
+                SimulatedZ21DiscoveryService.SimulatedZ21,
                 new DiscoveredZ21("192.168.0.111", 21105, 1001)
             ]);
         var session = CreateSession(TwoProjects(firstProjectZ21: string.Empty));
@@ -197,11 +197,19 @@ internal sealed class Z21AssignmentViewModelTests
         }
     }
 
+    [TestCase("192.0.2.21")]
     [TestCase("192.0.2.5")]
-    [TestCase("192.0.2.210")]
-    public void AReservedAddressThatIsNotTheSimulator_IsNotLabelledSimulated(string address)
+    public async Task Search_LabelsOnlyTheFindersOwnSimulatedEntry_NotAPhysicalResultAtTheSameAddress(string address)
     {
-        var candidate = new Z21AssignmentCandidate(address, 21105, 0);
+        // With the simulator off the decorator passes physical results through; only its own entry is the simulator.
+        var discovery = new Mock<IZ21DiscoveryService>();
+        discovery.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DiscoveredZ21[])[new DiscoveredZ21(address, 21105, 4242)]);
+        var session = CreateSession(TwoProjects(firstProjectZ21: string.Empty));
+        var viewModel = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
+
+        await viewModel.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
+        var candidate = viewModel.UnassignedZ21s.Single();
 
         using (Assert.EnterMultipleScope())
         {
@@ -214,7 +222,7 @@ internal sealed class Z21AssignmentViewModelTests
     [Test]
     public void TheFinderEntriesNameTheSimulatedZ21FirstForScreenReaders()
     {
-        var simulated = new Z21AssignmentCandidate("192.0.2.21", 21105, 21021);
+        var simulated = new Z21AssignmentCandidate("192.0.2.21", 21105, 21021, IsSimulated: true);
         var real = new Z21AssignmentCandidate("192.168.0.111", 21105, 1001);
 
         using (Assert.EnterMultipleScope())
@@ -245,6 +253,57 @@ internal sealed class Z21AssignmentViewModelTests
             Assert.That(viewModel.UnassignedZ21s[0].IsSimulated, Is.True);
             Assert.That(viewModel.StatusText, Does.StartWith("The network search failed; only the simulated Z21 is listed."));
             Assert.That(viewModel.IsSearching, Is.False);
+        }
+    }
+
+    [Test]
+    public async Task Search_SaysSo_WhenTheNetworkSearchFailsAndTheSimulatedZ21IsAlreadyAssigned()
+    {
+        var discovery = new Mock<IZ21DiscoveryService>();
+        discovery.Setup(value => value.DiscoverAllAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Z21NetworkSearchFailedException(
+                (DiscoveredZ21[])[SimulatedZ21DiscoveryService.SimulatedZ21],
+                new System.Net.Sockets.SocketException(10050)));
+        var session = CreateSession(TwoProjects(firstProjectZ21: "192.0.2.21"));
+        var viewModel = new Z21AssignmentViewModel(session, discovery.Object, NullLogger<Z21AssignmentViewModel>.Instance);
+
+        await viewModel.SearchCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.UnassignedZ21s, Is.Empty);
+            Assert.That(viewModel.StatusText,
+                Does.StartWith("The network search failed; the simulated Z21 is already assigned to a project."));
+        }
+    }
+
+    [Test]
+    public void OneZ21AddressEdit_SavesAndRecreatesTheRuntimeOnce()
+    {
+        // The derived Z21 summary and simulated flag change with the address; they are not edits of their own.
+        var runtimes = new Mock<IProjectRuntimeHost>();
+        var dispatcher = new Mock<IUiDispatcher>();
+        dispatcher.Setup(value => value.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(action => action());
+        var session = new SolutionSession(
+            TwoProjects(firstProjectZ21: string.Empty),
+            TestFileServices.CreateMock().Object,
+            dispatcher.Object,
+            runtimes.Object,
+            NullLogger<SolutionSession>.Instance, TestViewModelServices.Default);
+        var project = session.SolutionViewModel!.Projects[0];
+        session.SelectedProject = project;
+        runtimes.Invocations.Clear();
+        // Every tracked edit raises ModelChanged once and then saves the solution.
+        var saves = new List<string?>();
+        session.ModelChanged += (_, e) => saves.Add(e.PropertyName);
+
+        project.Z21IpAddress = "192.0.2.21";
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saves, Is.EqualTo(new[] { nameof(ProjectViewModel.Z21IpAddress) }), "One edit is one save.");
+            runtimes.Verify(value => value.ReplaceAsync(project.Model, It.IsAny<CancellationToken>()), Times.Once);
+            runtimes.Verify(value => value.UpdateAsync(It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Never);
         }
     }
 
