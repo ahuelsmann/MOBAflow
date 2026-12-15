@@ -280,6 +280,7 @@ internal sealed class Z21AssignmentViewModelTests
         project.Z21IpAddress = address;
 
         Assert.That(project.AccessibleName, Is.EqualTo(expected));
+        Assert.That(project.ToString(), Is.EqualTo(expected), "List items read their text from ToString.");
         if (address.Length > 0)
         {
             Assert.That(changes, Does.Contain(nameof(ProjectViewModel.AccessibleName)));

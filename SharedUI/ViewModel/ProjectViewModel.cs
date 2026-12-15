@@ -140,6 +140,12 @@ public sealed partial class ProjectViewModel : ObservableObject, IViewModelWrapp
         : $"{Name}, {Z21Summary}";
 
     /// <summary>
+    /// Returns <see cref="AccessibleName"/>: WinUI list items read the item's text from it before the template's
+    /// automation name.
+    /// </summary>
+    public override string ToString() => AccessibleName;
+
+    /// <summary>
     /// Removes the Z21 assignment so the Z21 can be assigned to another project.
     /// </summary>
     [RelayCommand(CanExecute = nameof(HasZ21))]
