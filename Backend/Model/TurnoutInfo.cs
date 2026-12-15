@@ -8,7 +8,10 @@ namespace Moba.Backend.Model;
 /// </summary>
 public sealed class TurnoutInfo
 {
-    /// <summary>Gets the Z21 function address (FAdr).</summary>
+    /// <summary>
+    /// Gets the raw zero-based Z21 function address (FAdr = accessory address - 1), exactly as the Z21 reports it.
+    /// The configured accessory address is <c>FunctionAddress + 1</c>.
+    /// </summary>
     public int FunctionAddress { get; init; }
 
     /// <summary>Gets whether the turnout has been switched at least once.</summary>

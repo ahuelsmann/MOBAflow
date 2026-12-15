@@ -326,9 +326,12 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         return Task.CompletedTask;
     }
 
-    private Task ObserveTurnoutAsync(TurnoutInfoChangedEvent observation, CancellationToken cancellationToken)
+    private Task ObserveTurnoutAsync(TurnoutInfoChangedEvent rawObservation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // The Z21 reports the zero-based FAdr; the project configures the one-based accessory address.
+        // Convert once, here, before anything is deferred or compared.
+        var observation = rawObservation with { FunctionAddress = rawObservation.FunctionAddress + 1 };
         lock (_stateSync)
         {
             if (_coordinator == null || observation.CorrelationId == Guid.Empty ||
@@ -343,8 +346,9 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 _coordinator.ObserveFeedback(observation.FunctionAddress, observation.OutputPosition, observation.CorrelationId);
             else
             {
-                _deferredTurnoutObservations?.Clear();
-                _coordinator.MarkDisconnected(observation.CorrelationId);
+                // ZZ=00 says this one decoder was never switched; it says nothing about the others or the connection.
+                _deferredTurnoutObservations?.RemoveAll(item => item.FunctionAddress == observation.FunctionAddress);
+                _coordinator.InvalidateFeedback(observation.FunctionAddress, observation.CorrelationId);
             }
             RefreshState();
         }

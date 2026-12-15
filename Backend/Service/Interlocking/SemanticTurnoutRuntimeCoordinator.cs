@@ -243,6 +243,68 @@ public sealed class SemanticTurnoutRuntimeCoordinator
         }
     }
 
+    /// <summary>
+    /// Handles a decoder that reports it was never switched (ZZ=00): forgets the feedback of this one address.
+    /// A confirmed turnout with a condition on the address becomes unknown; a turnout that is requested or pending
+    /// keeps its command (the confirmation timeout decides); turnouts without a condition on the address are untouched.
+    /// </summary>
+    public IReadOnlyList<TurnoutRuntimeTransition> InvalidateFeedback(int functionAddress, Guid correlationId)
+    {
+        lock (_stateSync)
+        {
+            var relevantTurnoutIds = _confirmations
+                .Where(item => item.Value.Any(mapping =>
+                    mapping.Conditions.Any(condition => condition.FunctionAddress == functionAddress)))
+                .Select(item => item.Key)
+                .ToArray();
+            if (relevantTurnoutIds.Length == 0)
+                return [];
+
+            if (correlationId == Guid.Empty)
+                return relevantTurnoutIds.Select(turnoutId => Transition(
+                    TurnoutRuntimeTransitionStatus.Rejected,
+                    "turnout.correlation.empty",
+                    "A turnout observation requires a non-empty correlation ID.",
+                    correlationId,
+                    _states[turnoutId])).ToArray();
+            if (!_processedCorrelationIds.Add(correlationId))
+                return relevantTurnoutIds.Select(turnoutId => Transition(
+                    TurnoutRuntimeTransitionStatus.IgnoredDuplicate,
+                    "turnout.observation.duplicate",
+                    "The turnout observation correlation was already processed.",
+                    correlationId,
+                    _states[turnoutId])).ToArray();
+
+            _feedback.Remove(functionAddress);
+            var transitions = new List<TurnoutRuntimeTransition>(relevantTurnoutIds.Length);
+            foreach (var turnoutId in relevantTurnoutIds)
+            {
+                var current = _states[turnoutId];
+                if (current.Lifecycle != TurnoutLifecycle.Confirmed)
+                {
+                    transitions.Add(Transition(
+                        TurnoutRuntimeTransitionStatus.Accepted,
+                        "turnout.feedback.withdrawn",
+                        "The decoder reported it was never switched; its feedback was withdrawn and the turnout state is unchanged.",
+                        correlationId,
+                        current));
+                    continue;
+                }
+
+                var unknown = UnknownState(turnoutId);
+                _states[turnoutId] = unknown;
+                transitions.Add(Transition(
+                    TurnoutRuntimeTransitionStatus.Accepted,
+                    "turnout.feedback.invalidated",
+                    "The decoder reported it was never switched, so the confirmed turnout position is unknown.",
+                    correlationId,
+                    unknown));
+            }
+
+            return transitions;
+        }
+    }
+
     public IReadOnlyList<TurnoutRuntimeTransition> ExpirePending(Guid correlationId)
     {
         lock (_stateSync)

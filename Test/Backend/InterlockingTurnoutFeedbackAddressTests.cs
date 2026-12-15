@@ -135,6 +135,8 @@ internal sealed class InterlockingTurnoutFeedbackAddressTests
         var command = rig.StartCommand(1, holdDispatch);
         if (holdDispatch)
             await rig.DispatchStarted;
+        else
+            await command;
         await rig.Runtime.WhenIdleAsync();
 
         await rig.ObserveAsync(5, Zz.NotSwitched);

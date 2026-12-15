@@ -657,7 +657,8 @@ public sealed record FeedbackStateChangedEvent(
     Guid CorrelationId) : EventBase;
 
 /// <summary>
-/// Ordered raw turnout observation received from Z21.
+/// Ordered raw turnout observation received from Z21. <see cref="FunctionAddress"/> is the raw zero-based FAdr
+/// (accessory address - 1), not the one-based address a project configures; consumers convert it once.
 /// </summary>
 public sealed record TurnoutInfoChangedEvent(
     int FunctionAddress,
