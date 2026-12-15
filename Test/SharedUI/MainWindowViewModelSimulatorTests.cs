@@ -236,16 +236,19 @@ internal static class MainWindowViewModelSimulatorTests
     private static Guid SelectedId(SolutionSession session) => session.SelectedProject!.Model.Id;
 
     private static MobaRuntimeSnapshot Snapshot(
-        Guid projectId, bool isConnected, bool fromSimulator = false, string? serialNumber = null) => new()
+        Guid projectId, bool isConnected, bool fromSimulator = false, string? serialNumber = null)
     {
-        ProjectId = projectId,
-        SerialNumber = serialNumber
-            ?? (fromSimulator ? SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture) : "1001"),
-        IsConnected = isConnected,
-        IsZ21Connecting = false,
-        HasSeenSuccessfulConnection = isConnected,
-        StatusText = isConnected ? "Connected" : "Disconnected"
-    };
+        var simulatedSerialNumber = SimulatedZ21Device.SerialNumber.ToString(CultureInfo.InvariantCulture);
+        return new MobaRuntimeSnapshot
+        {
+            ProjectId = projectId,
+            SerialNumber = serialNumber ?? (fromSimulator ? simulatedSerialNumber : "1001"),
+            IsConnected = isConnected,
+            IsZ21Connecting = false,
+            HasSeenSuccessfulConnection = isConnected,
+            StatusText = isConnected ? "Connected" : "Disconnected"
+        };
+    }
 
     private static (MainWindowViewModel ViewModel, EventBus EventBus, SolutionSession Session) Create(
         TestRollingStockPages pages, Z21TransportMode? mode, string firstProjectZ21, string secondProjectZ21 = "")
