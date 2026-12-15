@@ -66,6 +66,10 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A raw Z21 command that is incomplete (for example a single placeholder byte) is no longer
+  sent. Its workflow does not start, the workflow check names the action and its step, and the
+  command editor says the command is incomplete and suggests entering a locomotive address or
+  deleting the action. Complete raw commands are still sent exactly as stored (#582).
 - Train Control and workflow drive commands now encode the speed step the way the Z21
   specification defines it, so a requested step is no longer off by one (#578).
 - Drive actions saved in an older format are blocked until you confirm their

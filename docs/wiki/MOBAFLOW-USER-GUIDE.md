@@ -293,8 +293,10 @@ authoritative; the byte preview below them is read-only. A drive action saved by
 older version has no confirmed direction. It is not sent and blocks its workflow until
 you choose **Confirm Forward** or **Confirm Backward** (undoable). Entering an address
 on a placeholder command starts a fresh drive action. Commands with an unsupported
-format are not sent. Older raw commands that are not drive commands are still sent
-exactly as stored.
+format are not sent. An older raw command that is not a drive command is sent exactly as stored
+only when it is a complete Z21 command. An incomplete one is not sent, its workflow
+does not start, and the editor says so: enter a locomotive address to turn it into a
+drive command, or delete the action.
 
 The matrix action type exists in the data model but does not currently have a
 runtime handler.
