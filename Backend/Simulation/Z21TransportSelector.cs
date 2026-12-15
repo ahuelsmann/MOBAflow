@@ -22,7 +22,14 @@ using System.Net.Sockets;
 /// A refused connect creates no transport and therefore no socket. A failed simulated connect is reported as it is
 /// and never falls back to the real transport. Transports are created on first use and decided on a private copy of
 /// the address, so a caller that changes its instance afterwards cannot redirect the connection.
-/// <see cref="Dispose"/> disposes every created transport even when one fails; it logs each failure and never throws.
+/// <para>
+/// Lifecycle contract: connects and stops run one at a time, in call order. A switch publishes the new transport only
+/// after the old one has stopped, so a later stop always sees the transport it has to stop. <see cref="Dispose"/>
+/// does not wait: a connect it overtakes fails with <see cref="ObjectDisposedException"/> and closes its transport, so
+/// no socket stays open. Dispose disposes every created transport even when one fails; it logs each failure and
+/// never throws. From inside the selector's own <see cref="Received"/> callback a stop only stops the current
+/// transport without waiting for its turn, and a connect fails, because waiting there would wait on the callback.
+/// </para>
 /// </summary>
 public sealed class Z21TransportSelector : IUdpClientWrapper
 {
@@ -33,6 +40,9 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     private static readonly Action<ILogger, Exception?> LogDisposeFailed = LoggerMessage.Define(
         LogLevel.Warning, new EventId(1, nameof(LogDisposeFailed)), "Disposing a Z21 transport failed");
 
+    [ThreadStatic]
+    private static Z21TransportSelector? _deliveringSelector;
+
     private readonly Z21TransportPolicy _policy;
     private readonly Func<IUdpClientWrapper> _createRealTransport;
     private readonly Func<IUdpClientWrapper> _createSimulatedTransport;
@@ -41,6 +51,7 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     private IUdpClientWrapper? _real;
     private IUdpClientWrapper? _simulated;
     private int _activeTransport;
+    private Task _lifecycleTail = Task.CompletedTask;
     private bool _disposed;
 
     /// <summary>
@@ -66,6 +77,11 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// A subscriber may call <see cref="StopAsync"/> or <see cref="Dispose"/> directly. It must not synchronously wait
+    /// for a connect, stop or dispose that runs on another thread, because that call may wait for this callback;
+    /// fire-and-forget work such as <c>Z21.RecoverConnectionAsync</c> started with <c>Task.Run</c> is supported.
+    /// </remarks>
     public event EventHandler<UdpReceivedEventArgs>? Received;
 
     /// <inheritdoc />
@@ -83,34 +99,39 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
         }
     }
 
+    private bool IsDisposed
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _disposed;
+            }
+        }
+    }
+
     /// <inheritdoc />
     public async Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         ArgumentNullException.ThrowIfNull(address);
         var target = Snapshot(address);
         var useSimulator = ChooseSimulator(target);
+        if (IsInsideDelivery())
+        {
+            throw new InvalidOperationException("The Z21 transport cannot connect from inside its own Received callback.");
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
-
-        IUdpClientWrapper transport;
-        IUdpClientWrapper? previous;
-        lock (_gate)
+        var turn = await EnterLifecycleAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            transport = useSimulator
-                ? _simulated ??= Subscribe(_createSimulatedTransport())
-                : _real ??= Subscribe(_createRealTransport());
-            previous = ActiveLocked();
-            _activeTransport = useSimulator ? SimulatedTransport : RealTransport;
+            await ConnectInTurnAsync(useSimulator, target, port, cancellationToken).ConfigureAwait(false);
         }
-
-        // The other transport of a former connection ends before this one starts.
-        if (previous is not null && !ReferenceEquals(previous, transport))
+        finally
         {
-            await previous.StopAsync().ConfigureAwait(false);
+            turn.TrySetResult();
         }
-
-        await transport.ConnectAsync(target, port, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -122,7 +143,32 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
     }
 
     /// <inheritdoc />
-    public Task StopAsync() => Active?.StopAsync() ?? Task.CompletedTask;
+    public async Task StopAsync()
+    {
+        // Inside the callback the transport only closes its session; waiting for the turn could wait on ourselves.
+        if (IsInsideDelivery())
+        {
+            if (Active is { } current)
+            {
+                await current.StopAsync().ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        var turn = await EnterLifecycleAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            if (!IsDisposed && Active is { } active)
+            {
+                await active.StopAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            turn.TrySetResult();
+        }
+    }
 
     /// <inheritdoc />
     /// <remarks>Every created transport is disposed, even when one fails; each failure is logged.</remarks>
@@ -144,16 +190,85 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
         foreach (var transport in transports.OfType<IUdpClientWrapper>())
         {
             transport.Received -= OnTransportReceived;
-            try
+            DisposeQuietly(transport);
+        }
+    }
+
+    private static IPAddress Snapshot(IPAddress address) =>
+        address.AddressFamily == AddressFamily.InterNetworkV6
+            ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
+            : new IPAddress(address.GetAddressBytes());
+
+    private async Task ConnectInTurnAsync(bool useSimulator, IPAddress target, int port, CancellationToken cancellationToken)
+    {
+        var kind = useSimulator ? SimulatedTransport : RealTransport;
+        IUdpClientWrapper? previous;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            previous = _activeTransport == kind ? null : ActiveLocked();
+        }
+
+        // The old transport stops before the new one is published or even created.
+        if (previous is not null)
+        {
+            await previous.StopAsync().ConfigureAwait(false);
+            lock (_gate)
             {
-                transport.Dispose();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Dispose never throws; the next transport is still disposed.
-                LogDisposeFailed(_logger, ex);
+                _activeTransport = NoTransport;
             }
         }
+
+        IUdpClientWrapper transport;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            transport = useSimulator
+                ? _simulated ??= Subscribe(_createSimulatedTransport())
+                : _real ??= Subscribe(_createRealTransport());
+            _activeTransport = kind;
+        }
+
+        await transport.ConnectAsync(target, port, cancellationToken).ConfigureAwait(false);
+
+        // A Dispose that overtook this connect leaves no open socket behind.
+        if (IsDisposed)
+        {
+            await StopQuietlyAsync(transport).ConfigureAwait(false);
+            DisposeQuietly(transport);
+            throw new ObjectDisposedException(nameof(Z21TransportSelector), "The Z21 transport was disposed while it connected.");
+        }
+    }
+
+    /// <summary>
+    /// Waits for the lifecycle turn: connects and stops run one at a time, in call order. The returned turn must be
+    /// completed when the operation ends. A cancelled wait still hands the turn on only after the previous one ended.
+    /// </summary>
+    private async Task<TaskCompletionSource> EnterLifecycleAsync(CancellationToken cancellationToken)
+    {
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task previous;
+        lock (_gate)
+        {
+            previous = _lifecycleTail;
+            _lifecycleTail = turn.Task;
+        }
+
+        try
+        {
+            await previous.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = previous.ContinueWith(
+                _ => turn.TrySetResult(),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
+
+        return turn;
     }
 
     private IUdpClientWrapper? ActiveLocked() => _activeTransport switch
@@ -163,10 +278,7 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
         _ => null
     };
 
-    private static IPAddress Snapshot(IPAddress address) =>
-        address.AddressFamily == AddressFamily.InterNetworkV6
-            ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
-            : new IPAddress(address.GetAddressBytes());
+    private bool IsInsideDelivery() => ReferenceEquals(_deliveringSelector, this);
 
     /// <summary>Returns true for the simulator, false for the real transport, or throws when neither is allowed.</summary>
     private bool ChooseSimulator(IPAddress address)
@@ -196,12 +308,60 @@ public sealed class Z21TransportSelector : IUdpClientWrapper
         return transport;
     }
 
+    private async Task StopQuietlyAsync(IUdpClientWrapper transport)
+    {
+        try
+        {
+            await transport.StopAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ReportDisposeFailure(ex);
+        }
+    }
+
+    private void DisposeQuietly(IUdpClientWrapper transport)
+    {
+        try
+        {
+            transport.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Dispose never throws; the next transport is still disposed.
+            ReportDisposeFailure(ex);
+        }
+    }
+
+    private void ReportDisposeFailure(Exception failure)
+    {
+        try
+        {
+            LogDisposeFailed(_logger, failure);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A failing logger must not stop the cleanup of the remaining transports.
+        }
+    }
+
     private void OnTransportReceived(object? sender, UdpReceivedEventArgs e)
     {
         // Only the transport of the current connection reaches the subscribers.
-        if (ReferenceEquals(sender, Active))
+        if (!ReferenceEquals(sender, Active))
+        {
+            return;
+        }
+
+        var outer = _deliveringSelector;
+        _deliveringSelector = this;
+        try
         {
             Received?.Invoke(this, e);
+        }
+        finally
+        {
+            _deliveringSelector = outer;
         }
     }
 }

@@ -92,8 +92,11 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     /// <remarks>
     /// Subscribers run one after another on the session's pump. A subscriber may call <see cref="StopAsync"/> or
     /// <see cref="Dispose"/> directly; later subscribers of that delivery are then skipped. A subscriber must not
-    /// synchronously wait for a <see cref="StopAsync"/> or <see cref="Dispose"/> running on another thread, because
-    /// that call waits for the subscriber's own delivery to finish.
+    /// synchronously wait for a <see cref="ConnectAsync"/> (reconnect), <see cref="StopAsync"/> or
+    /// <see cref="Dispose"/> running on another thread, for example by joining a <c>Task.Run</c>, because that call
+    /// waits for the subscriber's own delivery to finish. Fire-and-forget work such as
+    /// <c>Z21.RecoverConnectionAsync</c> started with <c>Task.Run</c> is supported: it waits for the delivery and then
+    /// reconnects.
     /// </remarks>
     public event EventHandler<UdpReceivedEventArgs>? Received;
 

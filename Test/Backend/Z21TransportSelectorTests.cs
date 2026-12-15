@@ -225,6 +225,149 @@ internal static partial class Z21TransportSelectorTests
     }
 
     [Test]
+    public static async Task AStopDuringASimulatorToRealSwitch_LeavesNoOpenSocketAfterItReturned()
+    {
+        using var simulated = new FakeTransport { HoldStop = true };
+        UdpWrapper? real = null;
+        var sockets = 0;
+        using var selector = new Z21TransportSelector(
+            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled),
+            () => real = new UdpWrapper(NullLogger<UdpWrapper>.Instance, () =>
+            {
+                Interlocked.Increment(ref sockets);
+                return new UdpClient();
+            }),
+            () => simulated);
+        await selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        // The switch waits for the simulator to stop; a Stop arrives meanwhile.
+        var toReal = selector.ConnectAsync(IPAddress.Parse("198.51.100.7"));
+        await simulated.StopStarted.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        var stop = selector.StopAsync();
+        simulated.ReleaseStop();
+        await stop.WaitAsync(Timeout).ConfigureAwait(false);
+        var stopReturnedWithOpenSocket = real?.IsConnected == true;
+        await toReal.WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(stopReturnedWithOpenSocket, Is.False, "No socket is open once StopAsync returned.");
+            Assert.That(real?.IsConnected ?? false, Is.False, "The earlier reconnect never opens a socket after the Stop.");
+            Assert.That(selector.IsConnected, Is.False);
+            Assert.That(simulated.IsConnected, Is.False);
+        }
+    }
+
+    [Test]
+    public static async Task OverlappingSwitches_EndInTheStateOfTheLastCall_WithoutALeakedConnection()
+    {
+        using var real = new FakeTransport();
+        using var simulated = new FakeTransport();
+        using var selector = new Z21TransportSelector(
+            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), () => real, () => simulated);
+        await selector.ConnectAsync(IPAddress.Parse("198.51.100.7")).ConfigureAwait(false);
+        real.HoldStop = true;
+
+        var toSimulator = selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress);
+        await real.StopStarted.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        var backToReal = selector.ConnectAsync(IPAddress.Parse("198.51.100.7"));
+        real.HoldStop = false;
+        real.ReleaseStop();
+        await Task.WhenAll(toSimulator, backToReal).WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(real.IsConnected, Is.True, "The last call connected the real Z21.");
+            Assert.That(simulated.IsConnected, Is.False, "The simulator of the earlier call is stopped again.");
+            Assert.That(selector.IsConnected, Is.True);
+            Assert.That(real.Connects, Is.EqualTo(2));
+            Assert.That(simulated.Connects, Is.EqualTo(1));
+        }
+    }
+
+    [Test]
+    public static async Task ADisposeThatOvertakesAPendingSwitch_FailsTheSwitch_AndOpensNoSocket()
+    {
+        using var simulated = new FakeTransport { HoldStop = true };
+        var realCreated = 0;
+        using var selector = new Z21TransportSelector(
+            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled),
+            () =>
+            {
+                Interlocked.Increment(ref realCreated);
+                return new FakeTransport();
+            },
+            () => simulated);
+        await selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        var toReal = selector.ConnectAsync(IPAddress.Parse("198.51.100.7"));
+        await simulated.StopStarted.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        selector.Dispose();
+        simulated.ReleaseStop();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => toReal.WaitAsync(Timeout)).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Volatile.Read(ref realCreated), Is.Zero, "The overtaken switch never builds the real transport.");
+            Assert.That(simulated.Disposed, Is.True);
+            Assert.That(selector.IsConnected, Is.False);
+        }
+    }
+
+    [Test]
+    public static async Task AStopFromInsideTheSelectorsOwnCallback_DoesNotWaitForItself()
+    {
+        using var fixture = new Fixture(Z21TransportMode.SimulatorEnabled);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Exception? connectFailure = null;
+        fixture.Selector.Received += (_, _) =>
+        {
+            try
+            {
+                fixture.Selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException ex)
+            {
+                connectFailure = ex;
+            }
+
+            fixture.Selector.StopAsync().GetAwaiter().GetResult();
+            stopped.TrySetResult();
+        };
+        await fixture.Selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        await fixture.Selector.SendAsync(Handshake).ConfigureAwait(false);
+        await stopped.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(connectFailure, Is.InstanceOf<InvalidOperationException>(), "A connect from inside the callback fails instead of deadlocking.");
+            Assert.That(fixture.Selector.IsConnected, Is.False);
+        }
+    }
+
+    [Test]
+    public static async Task Dispose_DisposesEveryTransport_EvenWhenTheLoggerFails()
+    {
+        using var real = new FakeTransport { DisposeFault = new InvalidOperationException("real dispose failed") };
+        using var simulated = new FakeTransport { DisposeFault = new IOException("simulated dispose failed") };
+        var logger = new ThrowingLogger();
+        using var selector = new Z21TransportSelector(
+            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled), () => real, () => simulated, logger);
+        await selector.ConnectAsync(IPAddress.Parse("198.51.100.7")).ConfigureAwait(false);
+        await selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+        Assert.DoesNotThrow(selector.Dispose);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(real.Disposed, Is.True);
+            Assert.That(simulated.Disposed, Is.True, "A failing logger never skips the next transport.");
+            Assert.That(logger.Calls, Is.EqualTo(2), "Each dispose failure was reported.");
+        }
+    }
+
+    [Test]
     public static void Constructor_RefusesMissingDependencies()
     {
         var policy = Z21TransportPolicy.Off;
@@ -278,6 +421,93 @@ internal static partial class Z21TransportSelectorTests
         {
             Interlocked.Increment(ref _sockets);
             return new UdpClient();
+        }
+    }
+
+    /// <summary>A transport that records its state and can hold a stop until the test releases it.</summary>
+    private sealed partial class FakeTransport : IUdpClientWrapper
+    {
+        private TaskCompletionSource _stopGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _connects;
+        private volatile bool _connected;
+
+        public event EventHandler<UdpReceivedEventArgs>? Received;
+
+        public bool HoldStop { get; set; }
+
+        public Exception? DisposeFault { get; init; }
+
+        public TaskCompletionSource StopStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsConnected => _connected;
+
+        public int Connects => Volatile.Read(ref _connects);
+
+        public bool Disposed { get; private set; }
+
+        public Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(Disposed, this);
+            Interlocked.Increment(ref _connects);
+            _connected = true;
+            return Task.CompletedTask;
+        }
+
+        public Task SendAsync(byte[] data, CancellationToken cancellationToken = default, int maxRetries = 3)
+        {
+            Received?.Invoke(this, new UdpReceivedEventArgs(data, new IPEndPoint(IPAddress.Loopback, port: 21105)));
+            return Task.CompletedTask;
+        }
+
+        public async Task StopAsync()
+        {
+            if (HoldStop)
+            {
+                StopStarted.TrySetResult();
+                await _stopGate.Task.ConfigureAwait(false);
+            }
+
+            _connected = false;
+        }
+
+        public void ReleaseStop()
+        {
+            var gate = _stopGate;
+            _stopGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            gate.TrySetResult();
+        }
+
+        public void Dispose()
+        {
+            var first = !Disposed;
+            Disposed = true;
+            _connected = false;
+
+            // Fails only on the first call, like a transport whose cleanup broke once.
+            if (first && DisposeFault is not null)
+            {
+                throw DisposeFault;
+            }
+        }
+    }
+
+    /// <summary>A logger that fails on every entry.</summary>
+    private sealed class ThrowingLogger : ILogger<Z21TransportSelector>
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Interlocked.Increment(ref _calls);
+            throw new InvalidOperationException("logger failed");
         }
     }
 }
