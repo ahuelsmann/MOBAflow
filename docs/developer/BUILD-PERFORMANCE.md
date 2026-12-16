@@ -367,8 +367,9 @@ Stryker's:
 (killed + timeout) / (killed + timeout + survived + no coverage), compared unrounded; exactly the threshold passes.
 One weak part does not fail the lane; the job log and summary list tested mutants and score of each part.
 Stryker omits the mutants of a file that no part selects, so the verdict cannot see such a gap. The guard
-`scripts/Test-MutationLaneCoverage.ps1` prevents it: every production file belongs to exactly one part, and only patterns
-that the guard and Stryker read alike are accepted (case-sensitive relative paths with `*`, `?` and whole `**` segments).
+`scripts/Test-MutationLaneCoverage.ps1` prevents it: every production file belongs to exactly one part, and only three
+case-sensitive pattern forms are accepted, because Stryker reads other wildcards differently: `**/*.cs`, `Folder/**` and
+`Folder/File.cs`, each with an optional leading `!`.
 A lane skipped by the change scope skips the parts and the verdict; a failed scope detection runs both.
 
 <!-- documentation-facts:mutation:start -->

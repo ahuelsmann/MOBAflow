@@ -1,25 +1,8 @@
 # Shared helpers for mutation lanes that are split into parts (#592). Dot-source this file; it runs nothing itself.
-# A part owns the Stryker "mutate" patterns of one slice of the production project. The patterns are relative to the
-# production project directory, use '/' and may exclude with a leading '!'. Stryker gets them unchanged, so only a subset
-# is allowed that this matcher and Stryker read alike: plain case-sensitive paths with '*', '?' and whole '**' segments.
-
-function ConvertTo-MutationGlobRegex([string] $Pattern) {
-    $glob = $Pattern
-    $builder = [Text.StringBuilder]::new('^')
-    for ($index = 0; $index -lt $glob.Length; $index++) {
-        $char = $glob[$index]
-        if ($char -eq '*' -and $index + 1 -lt $glob.Length -and $glob[$index + 1] -eq '*') {
-            $index++
-            $afterSlash = $index + 1 -lt $glob.Length -and $glob[$index + 1] -eq '/'
-            if ($afterSlash) { [void] $builder.Append('(?:.*/)?'); $index++ } else { [void] $builder.Append('.*') }
-        }
-        elseif ($char -eq '*') { [void] $builder.Append('[^/]*') }
-        elseif ($char -eq '?') { [void] $builder.Append('[^/]') }
-        else { [void] $builder.Append([regex]::Escape([string] $char)) }
-    }
-    [void] $builder.Append('\z')
-    return [regex]::new($builder.ToString(), [Text.RegularExpressions.RegexOptions] 'CultureInvariant, Singleline')
-}
+# A part owns the Stryker "mutate" patterns of one slice of the production project. Stryker gets them unchanged and leaves
+# the mutants of unselected files out of its report, so a pattern that Stryker reads differently would hide untested files.
+# Only three forms are therefore allowed, each optionally excluded with one leading '!': every file '**/*.cs', one folder
+# 'Folder/Sub/**' and one file 'Folder/File.cs'. Paths are relative to the production project and case-sensitive.
 
 # Returns the validated parts of a registry lane: objects with Name and Patterns. A lane without parts gives an empty list.
 function Get-MutationLaneParts([object] $Lane) {
@@ -42,16 +25,16 @@ function Get-MutationLaneParts([object] $Lane) {
         $compiled = foreach ($pattern in $patterns) {
             $exclude = $pattern.StartsWith('!')
             $glob = if ($exclude) { $pattern.Substring(1) } else { $pattern }
-            $segments = $glob.Split('/')
-            if ($glob -cnotmatch '\A[A-Za-z0-9_.*?/-]+\z' -or
-                @($segments | Where-Object { $_ -in @('', '.', '..') -or ($_.Contains('**') -and $_ -ne '**') }).Count -gt 0) {
-                throw "Mutation part '$name' of lane '$($Lane.name)' has an unsupported mutate pattern '$pattern'; use a project-relative path with '/', '*', '?' and whole '**' segments."
+            $literal = $glob -creplace '/\*\*\z', ''
+            if ($glob -cne '**/*.cs' -and ($literal -cnotmatch '\A[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\z' -or
+                ($literal -ceq $glob -and -not $glob.EndsWith('.cs', [StringComparison]::Ordinal)))) {
+                throw "Mutation part '$name' of lane '$($Lane.name)' has an unsupported mutate pattern '$pattern'; use '**/*.cs', 'Folder/**' or 'Folder/File.cs'."
             }
             if ($exclude) { $sawExclusion = $true }
             elseif ($sawExclusion) {
                 throw "Mutation part '$name' of lane '$($Lane.name)': exclusions must come after all inclusions, but '$pattern' follows an exclusion."
             }
-            [pscustomobject] @{ Exclude = $exclude; Regex = ConvertTo-MutationGlobRegex $glob }
+            [pscustomobject] @{ Exclude = $exclude; Glob = $glob }
         }
         [pscustomobject] @{ Name = $name; Patterns = $patterns; Compiled = @($compiled) }
     }
@@ -64,7 +47,10 @@ function Get-MutationPartsOfPath([object[]] $Parts, [string] $RelativePath) {
     foreach ($part in $Parts) {
         $owned = $false
         foreach ($pattern in $part.Compiled) {
-            if ($pattern.Regex.IsMatch($path)) { $owned = -not $pattern.Exclude }
+            $selected = if ($pattern.Glob -ceq '**/*.cs') { $path.EndsWith('.cs', [StringComparison]::Ordinal) }
+                elseif ($pattern.Glob.EndsWith('/**')) { $path.StartsWith($pattern.Glob.Substring(0, $pattern.Glob.Length - 2), [StringComparison]::Ordinal) }
+                else { $path -ceq $pattern.Glob }
+            if ($selected) { $owned = -not $pattern.Exclude }
         }
         if ($owned) { $part.Name }
     }
