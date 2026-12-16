@@ -274,6 +274,15 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<SimulatedZ21TurnoutState> GetTurnouts()
+    {
+        lock (_gate)
+        {
+            return _device.Turnouts;
+        }
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// Waits for an in-flight <see cref="Received"/> delivery unless called from inside it; a subscriber must therefore
     /// not synchronously wait for a Dispose running on another thread.

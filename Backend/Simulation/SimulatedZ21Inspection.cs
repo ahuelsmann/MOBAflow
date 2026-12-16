@@ -33,7 +33,13 @@ public sealed record SimulatedZ21State(bool TrackPowerOn, bool EmergencyStop, ui
 /// <param name="Address">The DCC address, 1-9999.</param>
 /// <param name="Forward">The direction bit R.</param>
 /// <param name="RawSpeed">The raw speed value V: 0 stop, 1 emergency stop, 2-127 step V - 1.</param>
-public sealed record SimulatedZ21LocoState(int Address, bool Forward, byte RawSpeed);
+/// <param name="Functions">The function bits: bit n is function Fn (F0-F31).</param>
+public sealed record SimulatedZ21LocoState(int Address, bool Forward, byte RawSpeed, uint Functions = 0);
+
+/// <summary>The stored position of one accessory decoder address in the simulated Z21; never-switched addresses are not listed.</summary>
+/// <param name="DecoderAddress">The one-based accessory decoder address (FAdr + 1).</param>
+/// <param name="Position">The reported position ZZ: 1 for output P = 0, 2 for output P = 1.</param>
+public sealed record SimulatedZ21TurnoutState(int DecoderAddress, int Position);
 
 /// <summary>How the simulated Z21 understood an accepted drive frame; a diagnosis aid, not an oracle.</summary>
 /// <param name="Address">The DCC address, 1-9999.</param>
@@ -107,4 +113,7 @@ public interface ISimulatedZ21Inspector
 
     /// <summary>Returns the locomotives the client subscribed to, oldest subscription first.</summary>
     IReadOnlyList<int> GetSubscribedLocos();
+
+    /// <summary>Returns the stored position of every accessory address that was switched, ordered by address.</summary>
+    IReadOnlyList<SimulatedZ21TurnoutState> GetTurnouts();
 }

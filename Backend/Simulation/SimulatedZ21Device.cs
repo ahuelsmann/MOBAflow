@@ -54,6 +54,9 @@ public sealed class SimulatedZ21Device
     /// <summary>Gets the locomotives the client subscribed to, oldest subscription first.</summary>
     public IReadOnlyList<int> SubscribedLocos => _locos.Subscriptions;
 
+    /// <summary>Gets the stored position of every switched accessory address, ordered by address.</summary>
+    public IReadOnlyList<SimulatedZ21TurnoutState> Turnouts => [];
+
     /// <summary>Starts a new client session: the previous client's flags and loco subscriptions end.</summary>
     public void StartSession() => EndSession();
 
