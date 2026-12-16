@@ -15,7 +15,8 @@ using System.Threading.Channels;
 /// Delivery contract: capturing a datagram, applying it to the device and queueing its replies run in one
 /// serialized section, so the reply order always equals the capture order. <see cref="SendAsync"/> never waits on
 /// the receiver; a full reply queue drops and counts the reply. One pump per session raises <see cref="Received"/>
-/// in order, outside that section.
+/// in order, outside that section. <see cref="SetFeedback"/> runs in the same section, so a feedback report keeps its
+/// place between the replies; it is not a datagram of the app and therefore not captured.
 /// </para>
 /// <para>
 /// Lifecycle contract: connects and stops run one at a time. Stopping or reconnecting closes the session, discards
@@ -28,7 +29,7 @@ using System.Threading.Channels;
 /// <see cref="ConnectAsync"/> fails, because waiting there would wait on the running callback itself.
 /// </para>
 /// </summary>
-public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Inspector
+public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
 {
     /// <summary>The default number of replies a session queues before it drops further replies.</summary>
     public const int DefaultReplyCapacity = 256;
@@ -283,6 +284,55 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     }
 
     /// <inheritdoc />
+    public SimulatedZ21FeedbackOutcome SetFeedback(int inPort, bool occupied)
+    {
+        long droppedSoFar;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (IsCallbackOfAnEndedSession())
+            {
+                throw new UdpNotConnectedException();
+            }
+
+            if (_device.SetFeedback(inPort, occupied) is not { } report)
+            {
+                return SimulatedZ21FeedbackOutcome.Unchanged;
+            }
+
+            if (_session is not { } session)
+            {
+                return SimulatedZ21FeedbackOutcome.NotConnected;
+            }
+
+            if (!_device.ReportsFeedback)
+            {
+                return SimulatedZ21FeedbackOutcome.NotSubscribed;
+            }
+
+            if (session.Replies.Writer.TryWrite(new QueuedReply(session.Epoch, report)))
+            {
+                return SimulatedZ21FeedbackOutcome.Reported;
+            }
+
+            droppedSoFar = Interlocked.Increment(ref _droppedReplies);
+        }
+
+        // Outside the gate, as in Send.
+        LogReplyDropped(_logger, droppedSoFar, null);
+        return SimulatedZ21FeedbackOutcome.Dropped;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<int> GetOccupiedInPorts()
+    {
+        lock (_gate)
+        {
+            return _device.OccupiedInPorts;
+        }
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// Waits for an in-flight <see cref="Received"/> delivery unless called from inside it; a subscriber must therefore
     /// not synchronously wait for a Dispose running on another thread.
@@ -291,17 +341,13 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
     {
         lock (_gate)
         {
-            if (_disposed)
-            {
-                return;
-            }
-
             _disposed = true;
             _session?.Close();
             _session = null;
         }
 
-        // Fence: an in-flight delivery finishes before Dispose returns, and later ones see the closed state.
+        // Fence: an in-flight delivery finishes before any Dispose returns, also a repeated one that runs at the same
+        // time, and later ones see the closed state.
         // The fence is re-entrant, so a Dispose from inside a delivery does not wait on itself.
         lock (_deliveryFence)
         {
@@ -315,8 +361,7 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         lock (_gate)
         {
             // A callback of an ended session never reaches a newer session.
-            if (_disposed || _session is not { } session || CurrentDelivery.Value is { IsActive: true } delivery
-                && ReferenceEquals(delivery.Session.Owner, this) && !ReferenceEquals(delivery.Session, session))
+            if (_disposed || _session is not { } session || IsCallbackOfAnEndedSession())
             {
                 return Task.FromException(new UdpNotConnectedException());
             }
@@ -346,7 +391,11 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
             _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, timestamp, copy));
             var result = _device.Apply(copy);
-            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description) { Drive = result.Drive });
+            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description)
+            {
+                ReceivedAt = timestamp,
+                Drive = result.Drive
+            });
             if (result.EndsSubscription)
             {
                 // LAN_LOGOFF: replies still queued for the client are removed, so they are never delivered and free
@@ -433,6 +482,12 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
         CurrentDelivery.Value is { IsActive: true } delivery
         && ReferenceEquals(delivery.Session.Owner, this)
         && delivery.ThreadId == Environment.CurrentManagedThreadId;
+
+    /// <summary>True while a callback of an earlier session still runs; it never acts on a newer session. Called under the gate.</summary>
+    private bool IsCallbackOfAnEndedSession() =>
+        CurrentDelivery.Value is { IsActive: true } delivery
+        && ReferenceEquals(delivery.Session.Owner, this)
+        && !ReferenceEquals(delivery.Session, _session);
 
     private async Task PumpAsync(Session session)
     {

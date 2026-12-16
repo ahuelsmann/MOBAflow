@@ -327,7 +327,7 @@ internal static class SimulatedZ21TransportTests
     [Test]
     public static async Task Dispose_WaitsForTheInFlightCallback_AndNothingIsDeliveredAfterwards()
     {
-        // The explicit Dispose below is under test; the using only repeats it, which is a no-op.
+        // The explicit Dispose below is under test; the using only repeats it after the delivery ended.
         using var transport = CreateTransport();
         using var handlerEntered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();

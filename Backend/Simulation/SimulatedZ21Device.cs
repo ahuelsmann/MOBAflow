@@ -9,14 +9,14 @@ using System.Globalization;
 /// <summary>
 /// The state machine of the simulated Z21 (Z21 LAN protocol). It answers the queries the app sends on connect,
 /// switches track power and the emergency stop, drives locomotives (128 speed steps, functions F0-F31), switches
-/// accessory decoders (turnouts) and stores the client's broadcast flags and loco subscriptions. Malformed frames are
+/// accessory decoders (turnouts), keeps the R-Bus feedback inputs and stores the client's broadcast flags and loco subscriptions. Malformed frames are
 /// rejected without a reply.
 /// <para>
 /// Reply rules: a command's own notification (for example <c>LAN_X_BC_STOPPED</c>) always goes to the requester, the
 /// only client of the simulator; <c>LAN_SYSTEMSTATE_DATACHANGED</c> is broadcast under flag <c>0x100</c> only when the
 /// central state changed; <c>LAN_X_LOCO_INFO</c> after a drive goes out only when the loco changed and the client has
 /// flag <c>0x01</c> plus a subscription for it, or flag <c>0x00010000</c>. <c>LAN_X_TURNOUT_INFO</c> after an
-/// activation goes out under flag <c>0x01</c>.
+/// activation goes out under flag <c>0x01</c>; <c>LAN_RMBUS_DATACHANGED</c> after a changed input under flag <c>0x02</c>.
 /// </para>
 /// <para>
 /// Simulator policies where the spec is silent: drives during the emergency stop or with track power off are stored as
@@ -49,6 +49,7 @@ public sealed class SimulatedZ21Device
 
     private readonly SimulatedZ21LocoStore _locos = new();
     private readonly SimulatedZ21TurnoutStore _turnouts = new();
+    private readonly SimulatedZ21FeedbackStore _feedback = new();
     private byte _centralState;
     private uint _broadcastFlags;
 
@@ -67,14 +68,29 @@ public sealed class SimulatedZ21Device
     /// <summary>Gets the stored position of every switched accessory address, ordered by address.</summary>
     public IReadOnlyList<SimulatedZ21TurnoutState> Turnouts => _turnouts.Turnouts;
 
+    /// <summary>Gets the occupied R-Bus InPorts in ascending order.</summary>
+    public IReadOnlyList<int> OccupiedInPorts => _feedback.OccupiedInPorts;
+
+    /// <summary>Gets a value indicating whether the client subscribed to R-Bus feedback.</summary>
+    internal bool ReportsFeedback => (_broadcastFlags & Z21Protocol.BroadcastFlags.Rbus) != 0;
+
     /// <summary>Starts a new client session: the previous client's flags and loco subscriptions end.</summary>
     public void StartSession() => EndSession();
 
-    /// <summary>Ends the client session: its flags and loco subscriptions end; the loco state and the turnout positions stay.</summary>
+    /// <summary>Ends the client session: its flags and loco subscriptions end; the loco state, the turnout positions and the feedback inputs stay.</summary>
     public void EndSession()
     {
         _broadcastFlags = 0;
         _locos.ClearSubscriptions();
+    }
+
+    /// <summary>Stores one R-Bus input, InPort 1-160.</summary>
+    /// <returns>The complete status report of its group, or null when the input already had this state.</returns>
+    internal byte[]? SetFeedback(int inPort, bool occupied)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(inPort, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(inPort, SimulatedZ21FeedbackStore.MaxInPort);
+        return _feedback.Set(inPort, occupied) ? FeedbackReport(SimulatedZ21FeedbackStore.GroupOf(inPort)) : null;
     }
 
     /// <summary>Applies one datagram and returns the outcome plus the replies, in order.</summary>
@@ -105,6 +121,7 @@ public sealed class SimulatedZ21Device
             Z21Protocol.Header.LAN_GET_BROADCASTFLAGS => Query(frame, "LAN_GET_BROADCASTFLAGS", SimulatedZ21Replies.BroadcastFlags(_broadcastFlags)),
             Z21Protocol.Header.LAN_SET_BROADCASTFLAGS => SetBroadcastFlags(frame),
             Z21Protocol.Header.LAN_LOGOFF => Logoff(frame),
+            Z21Protocol.Header.LAN_RMBUS_GETDATA => GetFeedback(frame),
             Z21Protocol.Header.LAN_X_HEADER => ApplyLanX(frame),
             _ => Result(SimulatedZ21FrameOutcome.Unhandled, $"Unknown LAN header 0x{frame[2]:X2}")
         };
@@ -416,6 +433,22 @@ public sealed class SimulatedZ21Device
         return Result(SimulatedZ21FrameOutcome.Accepted,
             string.Create(CultureInfo.InvariantCulture, $"LAN_SET_BROADCASTFLAGS 0x{_broadcastFlags:X8}"));
     }
+
+    /// <summary>LAN_RMBUS_GETDATA: answers the poll of one group, whatever the broadcast flags are.</summary>
+    private SimulatedZ21FrameResult GetFeedback(ReadOnlySpan<byte> frame)
+    {
+        if (frame.Length != 5)
+        {
+            return Rejected($"LAN_RMBUS_GETDATA needs 5 bytes, got {frame.Length}");
+        }
+
+        var group = frame[4];
+        return SimulatedZ21FeedbackStore.HasGroup(group)
+            ? Result(SimulatedZ21FrameOutcome.Accepted, $"LAN_RMBUS_GETDATA group {group}", FeedbackReport(group))
+            : Rejected($"LAN_RMBUS_GETDATA group {group} does not exist (0 or 1)");
+    }
+
+    private byte[] FeedbackReport(byte group) => SimulatedZ21Replies.FeedbackChanged(group, _feedback.GetGroup(group));
 
     private SimulatedZ21FrameResult Logoff(ReadOnlySpan<byte> frame)
     {

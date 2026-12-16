@@ -66,6 +66,9 @@ public sealed record SimulatedZ21WireFrame(long Sequence, DateTimeOffset Receive
 /// <param name="Description">What the simulator understood or why it refused the datagram.</param>
 public sealed record SimulatedZ21LogEntry(long Sequence, SimulatedZ21FrameOutcome Outcome, string Description)
 {
+    /// <summary>Gets when the simulator received the datagram.</summary>
+    public DateTimeOffset ReceivedAt { get; init; }
+
     /// <summary>Gets the decoded view of an accepted drive frame; null for every other frame.</summary>
     public SimulatedZ21DecodedDrive? Drive { get; init; }
 }
