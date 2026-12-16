@@ -91,7 +91,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
     private readonly HashSet<int> _reconnectSyncPendingGroups = [];
     private readonly HashSet<int> _reportedFeedbackGroups = [];
-    private bool _hasValidFeedbackBaseline;
+    private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];
 
     internal event Action<int, Guid>? RBusStationaryOccupied;
 
@@ -104,12 +104,12 @@ public partial class Z21 : IZ21, IAsyncDisposable
     {
         lock (_feedbackStateSync)
         {
-            if (!_hasValidFeedbackBaseline)
+            if (_freshFeedbackGroupsOnConnection.Count == 0)
             {
                 return [];
             }
 
-            return _reportedFeedbackGroups
+            return _freshFeedbackGroupsOnConnection
                 .Order()
                 .Select(group => (
                     group,
@@ -124,7 +124,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     {
         lock (_feedbackStateSync)
         {
-            _hasValidFeedbackBaseline = false;
+            _freshFeedbackGroupsOnConnection.Clear();
             _reconnectSyncPendingGroups.UnionWith(_feedbackStatesByGroup.Keys);
         }
     }

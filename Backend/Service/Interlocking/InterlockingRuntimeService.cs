@@ -27,7 +27,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private readonly List<Guid> _subscriptionIds = [];
     private readonly Task _consumerTask;
     private readonly Dictionary<int, bool> _feedbackStates = [];
-    private readonly Dictionary<int, FeedbackSourceType> _feedbackSourceTypes = [];
+    private readonly Dictionary<int, bool> _feedbackZ21Backed = [];
     private readonly HashSet<Guid> _processedObservations = [];
     private readonly HashSet<(int InPort, Guid CorrelationId)> _processedFeedbackObservations = [];
 
@@ -98,7 +98,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 RearmExpiryTimerLocked();
                 _deferredTurnoutObservations = null;
                 _feedbackStates.Clear();
-                _feedbackSourceTypes.Clear();
+                _feedbackZ21Backed.Clear();
                 _processedObservations.Clear();
                 _processedFeedbackObservations.Clear();
                 _isSynchronized = false;
@@ -407,12 +407,12 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             if (observation.IsInvalidated)
             {
                 _feedbackStates.Remove(observation.InPort);
-                _feedbackSourceTypes.Remove(observation.InPort);
+                _feedbackZ21Backed.Remove(observation.InPort);
             }
             else
             {
                 _feedbackStates[observation.InPort] = observation.IsActive;
-                _feedbackSourceTypes[observation.InPort] = observation.SourceType;
+                _feedbackZ21Backed[observation.InPort] = observation.IsZ21Backed;
             }
 
             RefreshState();
@@ -510,10 +510,10 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 return Task.CompletedTask;
             foreach (var inPort in _feedbackStates.Keys.ToArray())
             {
-                if (_feedbackSourceTypes.GetValueOrDefault(inPort, FeedbackSourceType.Occupancy) == FeedbackSourceType.Occupancy)
+                if (_feedbackZ21Backed.GetValueOrDefault(inPort, true))
                 {
                     _feedbackStates.Remove(inPort);
-                    _feedbackSourceTypes.Remove(inPort);
+                    _feedbackZ21Backed.Remove(inPort);
                 }
             }
 

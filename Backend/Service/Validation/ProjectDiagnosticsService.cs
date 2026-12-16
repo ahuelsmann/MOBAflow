@@ -302,7 +302,10 @@ public sealed class ProjectDiagnosticsService(
                 }
                 else
                 {
-                    channelEntries.Add((instanceId, mapping.TechnicalChannel.Trim(), source));
+                    var normalizedChannel = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase)
+                        ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                        : mapping.TechnicalChannel.Trim();
+                    channelEntries.Add((instanceId, normalizedChannel, source));
                 }
 
                 if (mapping.InPort == 0)

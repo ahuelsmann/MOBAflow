@@ -33,7 +33,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         _isDefaultOneToOne = isDefaultOneToOne;
         _channelToInPorts = config.PortMappings
             .Where(mapping => mapping.InPort > 0 && !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
-            .GroupBy(mapping => mapping.TechnicalChannel.Trim(), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(mapping => NormalizeChannelKey(mapping.TechnicalChannel), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 group => group.Key,
                 group => group.Select(mapping => mapping.InPort).Distinct().ToArray(),
@@ -49,7 +49,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                     && parsed > 0)
                 .Select(mapping =>
                 {
-                    var channel = mapping.TechnicalChannel.Trim();
+                    var channel = NormalizeChannelKey(mapping.TechnicalChannel);
                     var rawPort = int.Parse(channel, CultureInfo.InvariantCulture);
                     return (rawPort, channel, mapping.InPort);
                 })
@@ -250,6 +250,14 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 resolvedCorrelation,
                 channel));
         }
+    }
+
+    internal static string NormalizeChannelKey(string? technicalChannel)
+    {
+        var trimmed = technicalChannel?.Trim() ?? string.Empty;
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed.ToString(CultureInfo.InvariantCulture)
+            : trimmed;
     }
 
     private uint[] ResolveMappedPorts(int rawInPort)

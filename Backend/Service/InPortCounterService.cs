@@ -27,6 +27,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly Queue<PendingPublication> _pendingCounts = new();
     private EventHandler<FeedbackCountedObservation>? _journeyFeedbackHandler;
     private long _generation;
+    private long _occupancyEpoch;
     private bool _publishingCounts;
     private bool _disposed;
 
@@ -342,59 +343,69 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
     private void PublishPendingCounts()
     {
-        while (true)
+        try
         {
-            PendingPublication? next;
-            EventHandler<FeedbackCountedObservation>? journeyHandler;
-            bool shouldPublishCounted;
-            bool shouldPublishBusEvent;
+            while (true)
+            {
+                PendingPublication? next;
+                EventHandler<FeedbackCountedObservation>? journeyHandler;
+                bool shouldPublishCounted;
+                bool shouldPublishBusEvent;
+                lock (_sync)
+                {
+                    if (!_pendingCounts.TryDequeue(out next))
+                    {
+                        _publishingCounts = false;
+                        return;
+                    }
+
+                    var guardValid = next.Guard is not { } guard || IsGuardCurrentLocked(guard);
+                    shouldPublishCounted = guardValid && next.Counted is not null;
+                    shouldPublishBusEvent = guardValid && next.BusEvent is not null;
+                    journeyHandler = _journeyFeedbackHandler;
+                }
+
+                if (shouldPublishCounted && next.Counted is { } counted)
+                {
+                    foreach (var subscriber in Delegate.EnumerateInvocationList(Counted))
+                    {
+                        InvokeCountedSubscriber(subscriber, counted);
+                    }
+
+                    if (journeyHandler is not null)
+                        InvokeCountedSubscriber(journeyHandler, counted);
+
+                    PublishSnapshotChanged();
+                }
+
+                if (shouldPublishBusEvent && next.BusEvent is { } busEvent)
+                {
+                    if (next.EnqueueBusDispatch is { } enqueue)
+                    {
+                        var guardToCheck = next.Guard;
+                        var occGuardToCheck = next.OccupancyGuard;
+                        enqueue(() =>
+                        {
+                            var obsOk = guardToCheck is not { } g || IsGuardCurrent(g);
+                            var occOk = occGuardToCheck is not { } og || IsQueuedOccupancyCurrent(og);
+                            if (obsOk && occOk)
+                            {
+                                PublishBusEvent(busEvent);
+                            }
+                        });
+                    }
+                    else
+                    {
+                        PublishBusEvent(busEvent);
+                    }
+                }
+            }
+        }
+        finally
+        {
             lock (_sync)
             {
-                if (!_pendingCounts.TryDequeue(out next))
-                {
-                    _publishingCounts = false;
-                    return;
-                }
-
-                var guardValid = next.Guard is not { } guard || IsGuardCurrentLocked(guard);
-                shouldPublishCounted = guardValid && next.Counted is not null;
-                shouldPublishBusEvent = guardValid && next.BusEvent is not null;
-                journeyHandler = _journeyFeedbackHandler;
-            }
-
-            if (shouldPublishCounted && next.Counted is { } counted)
-            {
-                foreach (var subscriber in Delegate.EnumerateInvocationList(Counted))
-                {
-                    InvokeCountedSubscriber(subscriber, counted);
-                }
-
-                if (journeyHandler is not null)
-                    InvokeCountedSubscriber(journeyHandler, counted);
-
-                PublishSnapshotChanged();
-            }
-
-            if (shouldPublishBusEvent && next.BusEvent is { } busEvent)
-            {
-                if (next.EnqueueBusDispatch is { } enqueue)
-                {
-                    var guardToCheck = next.Guard;
-                    var occGuardToCheck = next.OccupancyGuard;
-                    enqueue(() =>
-                    {
-                        var obsOk = guardToCheck is not { } g || IsGuardCurrent(g);
-                        var occOk = occGuardToCheck is not { } og || IsQueuedOccupancyCurrent(og);
-                        if (obsOk && occOk)
-                        {
-                            PublishBusEvent(busEvent);
-                        }
-                    });
-                }
-                else
-                {
-                    PublishBusEvent(busEvent);
-                }
+                _publishingCounts = false;
             }
         }
     }
@@ -413,6 +424,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         {
             return !_disposed
                 && !_switchingProject
+                && guard.OccupancyEpoch == _occupancyEpoch
                 && guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort);
         }
     }
@@ -497,6 +509,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             }
 
             _disposed = true;
+            _occupancyEpoch++;
             _pendingCounts.Clear();
             _feedbackBeforeLoad.Clear();
             _configuredOccupancyContributorsByPort.Clear();
@@ -525,5 +538,5 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
     private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);
 
-    private readonly record struct OccupancyOrderGuard(uint InPort, long NonQueuedSequence);
+    private readonly record struct OccupancyOrderGuard(uint InPort, long OccupancyEpoch, long NonQueuedSequence);
 }

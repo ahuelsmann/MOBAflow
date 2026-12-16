@@ -264,12 +264,74 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public void RemoteFeedbackSources_AreScopedToSelectedProject_AndClearedOnProjectSwitch()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A" };
+        var projectB = new Moba.Domain.Project { Name = "Layout B" };
+        var solution = new Moba.Domain.Solution { Projects = [projectA, projectB] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var settings = new UiSettings();
+        settings.RestApi.IsConnectionEnabled = true;
+        settings.RestApi.CurrentIpAddress = "192.168.0.50";
+        settings.RestApi.Port = 5001;
+
+        var dependencies = CreateDependencies(settings);
+        dependencies.PhotoUploadMock
+            .Setup(service => service.HealthCheckAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync(true);
+        var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
+        hubClientMock.SetupGet(client => client.IsConnected).Returns(true);
+        hubClientMock.SetupGet(client => client.HasActiveHost).Returns(true);
+        var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+
+        var viewModel = CreateViewModel(
+            dependencies,
+            eventBus,
+            runtimeHubRemoteClient: hubClientMock.Object,
+            coordinator: coordinator,
+            projectContext: projectContext);
+        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.IsRestApiReachable = true;
+        viewModel.SetRuntimeHubConnected(true);
+        viewModel.SetRemoteZ21Connected(true);
+
+        // Stale snapshot for Project B while Project A is selected must be ignored.
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            ProjectId = projectB.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])[new FeedbackSourceStatusSnapshot("cam-b", "Cam B", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)]
+        }));
+        Assert.That(viewModel.FeedbackSources, Is.Empty);
+
+        // Snapshot matching selected Project A updates the mobile health projection.
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])[new FeedbackSourceStatusSnapshot("cam-a", "Cam A", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)]
+        }));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam A (Connected)"));
+
+        // Switching the selected project clears Project A's modules immediately.
+        var projectVmB = projectContext.SolutionViewModel!.Projects.Single(p => p.Model.Id == projectB.Id);
+        projectContext.SelectedProject = projectVmB;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.FeedbackSources, Is.Empty);
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("No feedback modules active"));
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,
         IRuntimeCommandGateway? runtimeCommandGateway = null,
         IRuntimeHubRemoteClient? runtimeHubRemoteClient = null,
-        IMobileRuntimeCoordinator? coordinator = null)
+        IMobileRuntimeCoordinator? coordinator = null,
+        MobileSolutionContext? projectContext = null)
     {
         var endpointLocator = TestEndpointLocators.Create(
             dependencies.Settings,
@@ -277,7 +339,7 @@ internal sealed partial class MauiViewModelInitializationTests
             dependencies.RestDiscoveryMock.Object);
         var hubClient = runtimeHubRemoteClient ?? Mock.Of<IRuntimeHubRemoteClient>();
         coordinator ??= Mock.Of<IMobileRuntimeCoordinator>();
-        var context = new MobileSolutionContext(TestViewModelServices.Default);
+        var context = projectContext ?? new MobileSolutionContext(TestViewModelServices.Default);
         var viewModel = new MauiViewModel(
             dependencies.MobaRuntimeMock.Object,
             dependencies.MobaRuntimeMock.Object,

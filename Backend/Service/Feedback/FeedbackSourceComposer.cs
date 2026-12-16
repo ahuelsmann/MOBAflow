@@ -141,9 +141,25 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 continue;
             }
 
+            var providerKey = definition.ProviderKey?.Trim() ?? string.Empty;
+            var isZ21RBus = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase);
+            var validMappings = definition.PortMappings
+                .Where(mapping => mapping.InPort > 0)
+                .Select(mapping => new FeedbackPortMapping
+                {
+                    TechnicalChannel = isZ21RBus
+                        ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                        : mapping.TechnicalChannel,
+                    InPort = mapping.InPort,
+                    AllowSharedInPort = mapping.AllowSharedInPort
+                })
+                .ToArray();
+
             var duplicateChannel = definition.PortMappings
                 .Where(mapping => !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
-                .Select(mapping => mapping.TechnicalChannel.Trim())
+                .Select(mapping => isZ21RBus
+                    ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                    : mapping.TechnicalChannel.Trim())
                 .GroupBy(channel => channel, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(group => group.Count() > 1)
                 ?.Key;
@@ -156,7 +172,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     definition.SourceType,
                     vehicleBindings,
                     "feedback.duplicate_technical_channel",
-                    $"Technical channel '{duplicateChannel}' is mapped more than once on '{displayName}'."));
+                    $"Technical channel '{duplicateChannel}' is mapped more than once on '{displayName}'.",
+                    validMappings));
                 continue;
             }
 
@@ -176,11 +193,11 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     definition.SourceType,
                     vehicleBindings,
                     "feedback.shared_inport_collision",
-                    $"InPort {portList} is mapped by multiple sources without AllowSharedInPort=true on every mapping."));
+                    $"InPort {portList} is mapped by multiple sources without AllowSharedInPort=true on every mapping.",
+                    validMappings));
                 continue;
             }
 
-            var providerKey = definition.ProviderKey?.Trim() ?? string.Empty;
             if (string.IsNullOrEmpty(providerKey) || !_providers.TryGetValue(providerKey, out var provider))
             {
                 plans.Add(CreateFaultedPlan(
@@ -189,7 +206,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     definition.SourceType,
                     vehicleBindings,
                     "feedback.unknown_provider",
-                    $"Unknown feedback provider '{providerKey}'."));
+                    $"Unknown feedback provider '{providerKey}'.",
+                    validMappings));
                 continue;
             }
 
@@ -201,20 +219,23 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     definition.SourceType,
                     vehicleBindings,
                     "feedback.provider_type_mismatch",
-                    $"Provider '{providerKey}' produces '{provider.SourceType}', not '{definition.SourceType}'."));
+                    $"Provider '{providerKey}' produces '{provider.SourceType}', not '{definition.SourceType}'.",
+                    validMappings));
                 continue;
             }
 
             var coalescing = TimeSpan.FromMilliseconds(Math.Max(0, definition.CoalescingWindowMilliseconds));
-            var fingerprint = ComputeConfigFingerprint(instanceId, displayName, definition, providerKey, coalescing);
             var mappings = definition.PortMappings
                 .Select(mapping => new FeedbackPortMapping
                 {
-                    TechnicalChannel = mapping.TechnicalChannel,
+                    TechnicalChannel = isZ21RBus
+                        ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                        : mapping.TechnicalChannel,
                     InPort = mapping.InPort,
                     AllowSharedInPort = mapping.AllowSharedInPort
                 })
                 .ToArray();
+            var fingerprint = ComputeConfigFingerprint(instanceId, displayName, definition.SourceType, definition.IsEnabled, mappings, providerKey, coalescing);
 
             var config = new FeedbackSourceConfig(
                 instanceId,
@@ -330,7 +351,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         FeedbackSourceType sourceType,
         IReadOnlyList<FeedbackVehicleBinding> vehicleBindings,
         string errorCode,
-        string errorMessage)
+        string errorMessage,
+        IReadOnlyList<FeedbackPortMapping>? portMappings = null)
     {
         var fingerprint = $"fault:{errorCode}:{errorMessage}";
         var health = new FeedbackSourceHealth(displayName, FeedbackSourceConnectionState.Faulted, errorCode, errorMessage);
@@ -340,25 +362,28 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             sourceType,
             fingerprint,
             vehicleBindings,
-            () => new NullFeedbackSource(instanceId, displayName, sourceType, health));
+            () => new NullFeedbackSource(instanceId, displayName, sourceType, health),
+            portMappings);
     }
 
     private static string ComputeConfigFingerprint(
         string instanceId,
         string displayName,
-        FeedbackSourceDefinition definition,
+        FeedbackSourceType sourceType,
+        bool isEnabled,
+        IReadOnlyList<FeedbackPortMapping> portMappings,
         string providerKey,
         TimeSpan coalescing)
     {
         var builder = new StringBuilder()
             .Append(instanceId).Append('|')
             .Append(displayName).Append('|')
-            .Append((int)definition.SourceType).Append('|')
+            .Append((int)sourceType).Append('|')
             .Append(providerKey).Append('|')
-            .Append(definition.IsEnabled ? '1' : '0').Append('|')
+            .Append(isEnabled ? '1' : '0').Append('|')
             .Append(coalescing.Ticks);
 
-        foreach (var mapping in definition.PortMappings
+        foreach (var mapping in portMappings
                      .OrderBy(m => m.InPort)
                      .ThenBy(m => m.TechnicalChannel, StringComparer.Ordinal))
         {

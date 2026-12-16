@@ -16,10 +16,12 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
     private readonly Lock _sync = new();
     private readonly Dictionary<string, uint[]> _channelToInPorts;
     private readonly Dictionary<string, ChannelDeduplicationState> _channelStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<(FeedbackRawObservation? Observation, FeedbackOccupancyChanged? Occupancy)> _pendingNotifications = new();
 
     private FeedbackVehicleBinding[] _vehicleBindings;
     private FeedbackSourceHealth _currentHealth;
     private bool _disposed;
+    private bool _drainingNotifications;
 
     protected SimulatedFeedbackSourceBase(
         FeedbackSourceConfig config,
@@ -120,12 +122,12 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         }
 
         var channelKey = technicalChannel.Trim();
-        uint[]? mappedPorts;
+        var shouldDrain = false;
         lock (_sync)
         {
             if (_disposed
                 || _currentHealth.State != FeedbackSourceConnectionState.Connected
-                || !_channelToInPorts.TryGetValue(channelKey, out mappedPorts))
+                || !_channelToInPorts.TryGetValue(channelKey, out var mappedPorts))
             {
                 return;
             }
@@ -134,20 +136,28 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             {
                 state.StationarySignature = null;
             }
+
+            if (Capabilities.SupportsOccupancyState)
+            {
+                var correlation = NormalizeCorrelation(correlationId);
+                foreach (var inPort in mappedPorts)
+                {
+                    _pendingNotifications.Enqueue((
+                        Observation: null,
+                        Occupancy: new FeedbackOccupancyChanged(
+                            SourceInstanceId,
+                            inPort,
+                            IsOccupied: false,
+                            correlation,
+                            channelKey)));
+                    shouldDrain = true;
+                }
+            }
         }
 
-        if (Capabilities.SupportsOccupancyState && mappedPorts is not null)
+        if (shouldDrain)
         {
-            var correlation = NormalizeCorrelation(correlationId);
-            foreach (var inPort in mappedPorts)
-            {
-                OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                    SourceInstanceId,
-                    inPort,
-                    IsOccupied: false,
-                    correlation,
-                    channelKey));
-            }
+            DrainNotifications();
         }
     }
 
@@ -167,6 +177,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         lock (_sync)
         {
             _disposed = true;
+            _pendingNotifications.Clear();
         }
     }
 
@@ -264,29 +275,81 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 emitOccupancy = Capabilities.SupportsOccupancyState;
                 occupancyValue = true;
             }
+
+            var resolvedCorrelation = NormalizeCorrelation(correlationId);
+            foreach (var inPort in mappedPorts)
+            {
+                var observation = emitObservation
+                    ? new FeedbackRawObservation(
+                        SourceInstanceId,
+                        SourceType,
+                        inPort,
+                        identity,
+                        resolvedCorrelation)
+                    : null;
+                var occupancy = emitOccupancy
+                    ? new FeedbackOccupancyChanged(
+                        SourceInstanceId,
+                        inPort,
+                        occupancyValue,
+                        resolvedCorrelation,
+                        channelKey)
+                    : null;
+                if (observation is not null || occupancy is not null)
+                {
+                    _pendingNotifications.Enqueue((observation, occupancy));
+                }
+            }
         }
 
-        var resolvedCorrelation = NormalizeCorrelation(correlationId);
-        foreach (var inPort in mappedPorts)
+        DrainNotifications();
+    }
+
+    private void DrainNotifications()
+    {
+        lock (_sync)
         {
-            if (emitObservation)
+            if (_drainingNotifications || _pendingNotifications.Count == 0)
             {
-                ObservationProduced?.Invoke(new FeedbackRawObservation(
-                    SourceInstanceId,
-                    SourceType,
-                    inPort,
-                    identity,
-                    resolvedCorrelation));
+                return;
             }
 
-            if (emitOccupancy)
+            _drainingNotifications = true;
+        }
+
+        try
+        {
+            while (true)
             {
-                OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                    SourceInstanceId,
-                    inPort,
-                    occupancyValue,
-                    resolvedCorrelation,
-                    channelKey));
+                FeedbackRawObservation? observation;
+                FeedbackOccupancyChanged? occupancy;
+                lock (_sync)
+                {
+                    if (_disposed || !_pendingNotifications.TryDequeue(out var next))
+                    {
+                        return;
+                    }
+
+                    observation = next.Observation;
+                    occupancy = next.Occupancy;
+                }
+
+                if (observation is not null)
+                {
+                    ObservationProduced?.Invoke(observation);
+                }
+
+                if (occupancy is not null)
+                {
+                    OccupancyChanged?.Invoke(occupancy);
+                }
+            }
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                _drainingNotifications = false;
             }
         }
     }

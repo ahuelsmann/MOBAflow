@@ -198,7 +198,7 @@ public partial class Z21
             bool isReconnectSync;
             lock (_feedbackStateSync)
             {
-                _hasValidFeedbackBaseline = true;
+                _freshFeedbackGroupsOnConnection.Add(groupNumber);
                 isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
                 isReconnectSync = _reconnectSyncPendingGroups.Remove(groupNumber);
                 _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
@@ -212,10 +212,13 @@ public partial class Z21
                         .ToArray();
                 }
 
+                // Dispatch rising edges before falling edges within one report so shared logical
+                // InPorts never dip transiently to Clear when occupancy moves between two channels.
                 changedInPorts = activeInPorts
                     .Union(previousState)
                     .Where(inPort => activeInPorts.Contains(inPort) != previousState.Contains(inPort))
-                    .Order()
+                    .OrderByDescending(activeInPorts.Contains)
+                    .ThenBy(inPort => inPort)
                     .ToArray();
                 _feedbackStatesByGroup[groupNumber] = activeInPorts;
             }

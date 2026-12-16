@@ -183,6 +183,7 @@ public sealed partial class MauiViewModel
             _uiDispatcher.InvokeOnUi(() =>
             {
                 ClearSignalBoxElements();
+                ApplyFeedbackSources([]);
                 PublishFleetUpdate(_runtimeProjection.GetBestAvailableLocomotiveFleet(), publishEmpty: true);
             });
         }
