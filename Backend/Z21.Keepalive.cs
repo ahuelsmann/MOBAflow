@@ -53,24 +53,11 @@ public partial class Z21
     /// Called when Z21 sends any valid response (SystemState, XBusStatus, SerialNumber, etc.)
     /// Starts SystemState polling timer on first successful connection (if enabled).
     /// </summary>
-    private void SetConnectedIfNotAlready(long? expectedSessionGeneration = null)
+    private void SetConnectedIfNotAlready()
     {
-        lock (_xBusStatusLock)
-        {
-            if (_isConnected)
-            {
-                return;
-            }
+        if (_isConnected) return;
 
-            if (expectedSessionGeneration.HasValue
-                && Volatile.Read(ref _receiveSessionGeneration) != expectedSessionGeneration.Value)
-            {
-                return;
-            }
-
-            _isConnected = true;
-        }
-
+        _isConnected = true;
         _logger.LogInformation("Z21 is responding - connection confirmed");
 
         // Start SystemState polling timer ONLY if interval > 0

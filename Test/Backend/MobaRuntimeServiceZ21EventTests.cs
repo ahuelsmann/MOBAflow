@@ -121,6 +121,42 @@ internal sealed partial class MobaRuntimeServiceZ21EventTests : IDisposable
     }
 
     [Test]
+    public void ManualDisconnect_ClearsZ21StatusAndMeasurements()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        z21.Raise(value => value.OnConnectedChanged += null, true);
+        z21.Raise(value => value.OnSystemStateChanged += null, new SystemState
+        {
+            MainCurrent = 1000,
+            ProgCurrent = 20,
+            FilteredMainCurrent = 990,
+            Temperature = 35,
+            SupplyVoltage = 18000,
+            VccVoltage = 17500,
+            CentralState = Z21Protocol.CentralState.EmergencyStop
+                | Z21Protocol.CentralState.ShortCircuit
+                | Z21Protocol.CentralState.ProgrammingModeActive
+        });
+
+        z21.Raise(value => value.OnConnectedChanged += null, false);
+
+        var snapshot = runtime.Current;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(snapshot.IsConnected, Is.False);
+            Assert.That(snapshot.IsTrackPowerOn, Is.False);
+            Assert.That(snapshot.IsEmergencyStopActive, Is.False);
+            Assert.That(snapshot.IsShortCircuitActive, Is.False);
+            Assert.That(snapshot.IsProgrammingModeActive, Is.False);
+            Assert.That(
+                (snapshot.MainCurrent, snapshot.ProgCurrent, snapshot.FilteredMainCurrent, snapshot.Temperature,
+                    snapshot.SupplyVoltage, snapshot.VccVoltage),
+                Is.EqualTo((0, 0, 0, 0, 0, 0)));
+        }
+    }
+
+    [Test]
     public void VersionInfo_ShowsKnownValuesAndADashForUnknownOnes()
     {
         var z21 = CreateZ21Mock();

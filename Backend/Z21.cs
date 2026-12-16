@@ -87,7 +87,6 @@ public partial class Z21 : IZ21, IAsyncDisposable
 
     private bool _disposed;
     private bool _isConnected;
-    private long _receiveSessionGeneration;
     private XBusStatus? _lastKnownXBusStatus;
 
     /// <summary>
@@ -154,10 +153,9 @@ public partial class Z21 : IZ21, IAsyncDisposable
             _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
             // Reset connection state
+            _isConnected = false;
             lock (_xBusStatusLock)
             {
-                Interlocked.Increment(ref _receiveSessionGeneration);
-                _isConnected = false;
                 _lastKnownXBusStatus = null;
             }
 
@@ -231,19 +229,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 }
             }
 
-            // Invalidate receiver callbacks for the ending session BEFORE stopping UDP so an in-flight
-            // callback cannot repopulate _lastKnownXBusStatus or re-confirm _isConnected.
-            lock (_xBusStatusLock)
-            {
-                Interlocked.Increment(ref _receiveSessionGeneration);
-                _lastKnownXBusStatus = null;
-            }
-
-            // Step 4: Stop UDP BEFORE cancelling _cancellationTokenSource so UdpWrapper.StopAsync awaits
-            // WaitForReceiverTaskAsync instead of skipping it when the linked token is already cancelled.
-            await _udp.StopAsync().ConfigureAwait(false);
-
-            // Step 5: Cancel token source (this will cancel any remaining pending async operations)
+            // Step 4: Cancel token source (this will cancel any pending async operations)
             if (_cancellationTokenSource != null)
             {
                 // Cancel and dispose safely
@@ -252,12 +238,11 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _cancellationTokenSource = null;
             }
 
-            // Step 6: Reset connection state and failure counter
-            bool wasConnected;
+            // Step 5: Reset connection state and failure counter
+            var wasConnected = _isConnected;
+            _isConnected = false;
             lock (_xBusStatusLock)
             {
-                wasConnected = _isConnected;
-                _isConnected = false;
                 _lastKnownXBusStatus = null;
             }
             _keepAliveFailures = 0;
@@ -267,6 +252,9 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 OnConnectedChanged?.Invoke(false);
                 QueueEvent(new Z21ConnectionLostEvent());
             }
+
+            // Step 6: Stop UDP (this sets _client = null)
+            await _udp.StopAsync().ConfigureAwait(false);
 
             _logger.LogInformation("Z21 disconnected successfully");
         }

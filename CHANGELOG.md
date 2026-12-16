@@ -71,6 +71,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Z21 track-power, emergency-stop, programming-mode, and short-circuit broadcasts
+  (`0x61` and `0x81 0x00`) now decode per the Z21 LAN protocol, preserve unrelated flags
+  across partial broadcasts, and clear on disconnect; invalid turnout states (`ZZ = 11`)
+  are rejected and `TryParseLocoInfo` documents and decodes 128 speed steps (`KKK = 4`)
+  accurately (#584).
 - Feedback from R-Bus modules 9 and 10 (InPort 65 to 80) now arrives, and modules 11 to 20 use
   InPort 81 to 160. Before, modules 9, 10, 19 and 20 were ignored and module 11 was reported as
   InPort 65. Inputs of modules 1 to 8 (InPort 1 to 64) keep their numbers. If your layout has
