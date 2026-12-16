@@ -5,11 +5,11 @@ using Common.Configuration;
 
 using Domain;
 
+using Feedback;
 using Interface;
-
 using Interlocking;
-
 using Microsoft.Extensions.Logging;
+using Moba.Feedback.Base;
 
 using Simulation;
 
@@ -35,12 +35,17 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
         var z21 = lease.Z21;
         var loggers = shared.LoggerFactory;
 
-        var counters = ProjectRuntimeComposition.CreateCounterService(
+        var sourceComposer = new FeedbackSourceComposer(
             z21,
+            shared.Settings,
+            shared.FeedbackSourceProviders);
+        var counters = ProjectRuntimeComposition.CreateCounterService(
+            sourceComposer,
             shared.Settings,
             shared.TimeProvider,
             loggers,
-            shared.CounterPersistence(project.Id));
+            shared.CounterPersistence(project.Id),
+            bus);
         var interlocking = new InterlockingRuntimeService(
             z21,
             bus,
@@ -135,6 +140,9 @@ public sealed class ProjectRuntimeServices
     /// simulation range is unavailable.
     /// </summary>
     public Z21TransportPolicy? TransportPolicy { get; init; }
+
+    /// <summary>Gets host-registered feedback source providers instantiated per project runtime.</summary>
+    public IEnumerable<IFeedbackSourceProvider> FeedbackSourceProviders { get; init; } = [];
 }
 
 /// <summary>

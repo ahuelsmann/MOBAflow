@@ -24,6 +24,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moba.Backend;
+using Moba.Feedback.Base;
 using Serilog;
 using Service;
 using SharedUI.Configuration;
@@ -207,7 +208,8 @@ public static class MobaWinUiServiceCollectionExtensions
             CounterPersistence = projectId => InPortCounterPersistence.InStore(new FileInPortCounterStore(
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "MOBAflow", "inport-counters", $"{projectId:N}.json"))),
-            TransportPolicy = sp.GetRequiredService<Z21TransportPolicy>()
+            TransportPolicy = sp.GetRequiredService<Z21TransportPolicy>(),
+            FeedbackSourceProviders = sp.GetServices<IFeedbackSourceProvider>()
         });
         services.AddSingleton<ProjectRuntimeFactory>();
         services.AddSingleton<ProjectRuntimeHost>();

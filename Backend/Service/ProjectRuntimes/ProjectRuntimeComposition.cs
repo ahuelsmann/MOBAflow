@@ -7,6 +7,7 @@ using AutomationScheduling;
 using Common.Configuration;
 using Common.Events;
 
+using Feedback;
 using Interface;
 
 using Manager;
@@ -25,24 +26,27 @@ using Speech.Base;
 internal static class ProjectRuntimeComposition
 {
     public static InPortCounterService CreateCounterService(
-        IZ21 z21,
+        IFeedbackSourceComposer sourceComposer,
         AppSettings settings,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory,
-        InPortCounterPersistence persistence)
+        InPortCounterPersistence persistence,
+        IEventBus eventBus)
     {
-        ArgumentNullException.ThrowIfNull(z21);
+        ArgumentNullException.ThrowIfNull(sourceComposer);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(persistence);
+        ArgumentNullException.ThrowIfNull(eventBus);
 
         return new InPortCounterService(
-            z21,
+            sourceComposer,
             settings,
             timeProvider,
             loggerFactory.CreateLogger<InPortCounterService>(),
-            persistence);
+            persistence,
+            eventBus);
     }
 
     public static WorkflowService CreateWorkflowService(

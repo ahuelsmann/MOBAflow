@@ -9,8 +9,10 @@ using Moba.Backend.Interface;
 using Moba.Backend.Manager;
 using Moba.Backend.Network;
 using Moba.Backend.Service;
+using Moba.Backend.Service.Feedback;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
+using Moba.Feedback.Base;
 
 using Moq;
 
@@ -47,7 +49,7 @@ internal sealed partial class TestRuntimes : IDisposable
     public MobaRuntimeService Create(IZ21 z21, TestRuntimeOptions? options = null)
     {
         var settings = options?.Settings ?? new AppSettings();
-        return Create(z21, Own(Counters(z21, settings)), options);
+        return Create(z21, Own(Counters(z21, settings, eventBus: options?.EventBus)), options);
     }
 
     /// <summary>A runtime over <paramref name="z21"/> and the test's own <paramref name="counters"/>.</summary>
@@ -80,15 +82,23 @@ internal sealed partial class TestRuntimes : IDisposable
         AppSettings settings,
         TimeProvider? clock = null,
         IInPortCounterStore? store = null,
-        Func<Guid, IInPortCounterStore>? projectStoreFactory = null)
+        Func<Guid, IInPortCounterStore>? projectStoreFactory = null,
+        IEventBus? eventBus = null,
+        IEnumerable<IFeedbackSourceProvider>? providers = null)
     {
         var persistence = store is not null
             ? InPortCounterPersistence.InStore(store)
             : projectStoreFactory is not null
                 ? InPortCounterPersistence.PerProject(projectStoreFactory)
                 : InPortCounterPersistence.InMemory;
+        var composer = new FeedbackSourceComposer(z21, settings, providers ?? []);
         return new InPortCounterService(
-            z21, settings, clock ?? TimeProvider.System, NullLogger<InPortCounterService>.Instance, persistence);
+            composer,
+            settings,
+            clock ?? TimeProvider.System,
+            NullLogger<InPortCounterService>.Instance,
+            persistence,
+            eventBus ?? new EventBus(NullLogger<EventBus>.Instance));
     }
 
     /// <summary>A Z21 over <paramref name="udp"/> with its own traffic monitor unless the test passes one.</summary>

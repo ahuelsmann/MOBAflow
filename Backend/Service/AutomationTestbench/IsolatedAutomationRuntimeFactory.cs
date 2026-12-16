@@ -4,6 +4,7 @@ namespace Moba.Backend.Service.AutomationTestbench;
 
 using Domain;
 
+using Feedback;
 using Interface;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -50,12 +51,14 @@ internal static class IsolatedAutomationRuntimeFactory
 
         var loggers = NullLoggerFactory.Instance;
         var feedbackSource = new SyntheticFeedbackSource(bus, clock);
+        var sourceComposer = new FeedbackSourceComposer(feedbackSource, captured.IsolatedSettings, []);
         var counters = ProjectRuntimeComposition.CreateCounterService(
-            feedbackSource,
+            sourceComposer,
             captured.IsolatedSettings,
             clock,
             loggers,
-            InPortCounterPersistence.InMemory);
+            InPortCounterPersistence.InMemory,
+            bus);
 
         foreach (var seed in scenario.InitialState.CounterSeeds)
         {

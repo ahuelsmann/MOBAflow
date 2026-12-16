@@ -42,6 +42,11 @@ public partial class Z21 : IZ21, IAsyncDisposable
     public event Feedback? Received;
 
     /// <summary>
+    /// Raised when an R-BUS feedback input transitions from active back to clear.
+    /// </summary>
+    public event Action<int, Guid>? FeedbackReleased;
+
+    /// <summary>
     /// Raised when the Z21 reports a new system state snapshot.
     /// </summary>
     public event SystemStateChanged? OnSystemStateChanged;

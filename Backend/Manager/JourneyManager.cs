@@ -35,6 +35,9 @@ public sealed class JourneyManagerDependencies
     /// <summary>Gets the InPort counter service that reports feedback to the manager.</summary>
     public required InPortCounterService InPortCounterService { get; init; }
 
+    /// <summary>Gets the time provider used for local-time session display conversions.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     internal IAutomationWorkScheduler? WorkScheduler { get; init; }
 }
 
@@ -55,6 +58,7 @@ public partial class JourneyManager : IJourneyManager
     private readonly IJourneyRuntimeStateStore _runtimeStateStore;
     private readonly IEventBus _eventBus;
     private readonly InPortCounterService _inPortCounterService;
+    private readonly TimeProvider _timeProvider;
     private readonly IAutomationWorkScheduler _workScheduler;
     private bool _disposed;
 
@@ -113,7 +117,8 @@ public partial class JourneyManager : IJourneyManager
         _runtimeStateStore = dependencies.RuntimeStateStore;
         _eventBus = dependencies.EventBus;
         _inPortCounterService = dependencies.InPortCounterService;
-        _workScheduler = dependencies.WorkScheduler ?? new ProductionAutomationWorkScheduler(TimeProvider.System);
+        _timeProvider = dependencies.TimeProvider ?? TimeProvider.System;
+        _workScheduler = dependencies.WorkScheduler ?? new ProductionAutomationWorkScheduler(_timeProvider);
         _executionContextFactory = new ActionExecutionContextFactory(executionContext);
         _executionCoordinator = dependencies.ExecutionCoordinator;
 
@@ -217,7 +222,9 @@ public partial class JourneyManager : IJourneyManager
                     var events = journey.EventPlan.Events.Where(item => item.Enabled
                         && item.InPort == args.Snapshot.InPort && item.Count == args.Snapshot.Count).ToArray();
                     if (events.Length == 0) continue;
-                    state.LastFeedbackTime = args.Snapshot.LastFeedbackTime?.LocalDateTime;
+                    state.LastFeedbackTime = args.Snapshot.LastFeedbackTime is { } observedAt
+                        ? TimeZoneInfo.ConvertTime(observedAt, _timeProvider.LocalTimeZone).DateTime
+                        : null;
                     matches.Add((journey, state, events, state.Snapshot(), _project));
                 }
             }

@@ -15,8 +15,10 @@ using Manager;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Moba.Feedback.Base;
 using Network;
 using Service;
+using Service.Feedback;
 using Service.Interlocking;
 using Service.Recording;
 using Service.Validation;
@@ -40,6 +42,7 @@ public static class MobaBackendServiceCollectionExtensions
         services.TryAddSingleton<IMultiplexerProvider, DefaultMultiplexerProvider>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(InPortCounterPersistence.InMemory);
+        services.TryAddSingleton<IFeedbackSourceComposer, FeedbackSourceComposer>();
         services.TryAddSingleton<InPortCounterService>();
         services.TryAddSingleton<IDecoderCvService, DecoderCvService>();
         services.TryAddSingleton<ILocomotiveLibraryService, LocomotiveLibraryService>();

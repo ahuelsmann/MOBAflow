@@ -1,0 +1,291 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+namespace Moba.Backend.Service.Feedback;
+
+using Common.Configuration;
+using Domain;
+using Interface;
+using Moba.Feedback.Base;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
+/// <summary>
+/// Describes a composed project feedback source so the counter service can reconcile instances in place.
+/// </summary>
+public sealed record FeedbackSourceBindingPlan(
+    string SourceInstanceId,
+    string DisplayName,
+    FeedbackSourceType SourceType,
+    string ConfigFingerprint,
+    IReadOnlyList<FeedbackVehicleBinding> VehicleBindings,
+    Func<IFeedbackSource> CreateSource);
+
+/// <summary>
+/// Resolves active <see cref="IFeedbackSource"/> plans for a project from registered providers or the default Z21 fallback.
+/// </summary>
+public interface IFeedbackSourceComposer
+{
+    IReadOnlyList<FeedbackSourceBindingPlan> Compose(Project? project);
+}
+
+/// <summary>
+/// Default <see cref="IFeedbackSourceComposer"/> resolving explicit <see cref="Project.FeedbackSources"/>
+/// or synthesizing the 1:1 <see cref="Z21OccupancyFeedbackSource"/> when none are configured.
+/// </summary>
+public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
+{
+    private readonly IZ21 _z21;
+    private readonly AppSettings _settings;
+    private readonly Dictionary<string, IFeedbackSourceProvider> _providers;
+
+    public FeedbackSourceComposer(
+        IZ21 z21,
+        AppSettings settings,
+        IEnumerable<IFeedbackSourceProvider> providers)
+    {
+        ArgumentNullException.ThrowIfNull(z21);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(providers);
+
+        _z21 = z21;
+        _settings = settings;
+        _providers = new Dictionary<string, IFeedbackSourceProvider>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var provider in providers)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderKey))
+            {
+                continue;
+            }
+
+            _providers[provider.ProviderKey.Trim()] = provider;
+        }
+
+        // Always bind Z21 R-BUS to the runtime's own IZ21 lease rather than a global singleton.
+        _providers[Z21OccupancyFeedbackSource.ProviderKeyName] = new Z21OccupancyFeedbackSourceProvider(_z21);
+    }
+
+    public IReadOnlyList<FeedbackSourceBindingPlan> Compose(Project? project)
+    {
+        if (project is null || project.FeedbackSources.Count == 0)
+        {
+            return [ComposeDefaultZ21Plan(project?.FeedbackVehicleBindings ?? [])];
+        }
+
+        var vehicleBindings = project.FeedbackVehicleBindings.ToArray();
+        var enabledSources = project.FeedbackSources.Where(source => source.IsEnabled).ToArray();
+        var collidedPorts = FindUnapprovedSharedInPorts(enabledSources);
+        var plans = new List<FeedbackSourceBindingPlan>(enabledSources.Length);
+        var seenInstanceIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var definition in enabledSources)
+        {
+            var instanceId = definition.ResolveSourceInstanceId();
+            var displayName = string.IsNullOrWhiteSpace(definition.Name) ? instanceId : definition.Name.Trim();
+
+            if (!seenInstanceIds.Add(instanceId))
+            {
+                plans.Add(CreateFaultedPlan(
+                    $"{instanceId}#duplicate-{plans.Count}",
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.duplicate_source_instance",
+                    $"Duplicate feedback source instance '{instanceId}'."));
+                continue;
+            }
+
+            var collidingForSource = definition.PortMappings
+                .Where(mapping => mapping.InPort > 0 && collidedPorts.Contains(mapping.InPort))
+                .Select(mapping => mapping.InPort)
+                .Distinct()
+                .Order()
+                .ToArray();
+
+            if (collidingForSource.Length > 0)
+            {
+                var portList = string.Join(", ", collidingForSource);
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.shared_inport_collision",
+                    $"InPort {portList} is mapped by multiple sources without AllowSharedInPort=true on every mapping."));
+                continue;
+            }
+
+            var providerKey = definition.ProviderKey?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(providerKey) || !_providers.TryGetValue(providerKey, out var provider))
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.unknown_provider",
+                    $"Unknown feedback provider '{providerKey}'."));
+                continue;
+            }
+
+            if (provider.SourceType != definition.SourceType)
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.provider_type_mismatch",
+                    $"Provider '{providerKey}' produces '{provider.SourceType}', not '{definition.SourceType}'."));
+                continue;
+            }
+
+            var coalescing = TimeSpan.FromMilliseconds(Math.Max(0, definition.CoalescingWindowMilliseconds));
+            var fingerprint = ComputeConfigFingerprint(instanceId, displayName, definition, providerKey, coalescing);
+            var mappings = definition.PortMappings
+                .Select(mapping => new FeedbackPortMapping
+                {
+                    TechnicalChannel = mapping.TechnicalChannel,
+                    InPort = mapping.InPort,
+                    AllowSharedInPort = mapping.AllowSharedInPort
+                })
+                .ToArray();
+
+            var config = new FeedbackSourceConfig(
+                instanceId,
+                displayName,
+                definition.SourceType,
+                providerKey,
+                mappings,
+                vehicleBindings,
+                coalescing,
+                fingerprint);
+
+            plans.Add(new FeedbackSourceBindingPlan(
+                instanceId,
+                displayName,
+                definition.SourceType,
+                fingerprint,
+                vehicleBindings,
+                () => provider.Create(config)));
+        }
+
+        return plans;
+    }
+
+    private FeedbackSourceBindingPlan ComposeDefaultZ21Plan(IReadOnlyList<FeedbackVehicleBinding> vehicleBindings)
+    {
+        var count = Math.Max(0, _settings.Counter.CountOfFeedbackPoints);
+        var mappings = new List<FeedbackPortMapping>(count);
+        for (uint inPort = 1; inPort <= count; inPort++)
+        {
+            mappings.Add(new FeedbackPortMapping
+            {
+                TechnicalChannel = inPort.ToString(CultureInfo.InvariantCulture),
+                InPort = inPort,
+                AllowSharedInPort = false
+            });
+        }
+
+        const string fingerprint = "default-z21-rbus:v1";
+        var config = new FeedbackSourceConfig(
+            Z21OccupancyFeedbackSource.DefaultSourceInstanceId,
+            Z21OccupancyFeedbackSource.DefaultDisplayName,
+            FeedbackSourceType.Occupancy,
+            Z21OccupancyFeedbackSource.ProviderKeyName,
+            mappings,
+            vehicleBindings,
+            TimeSpan.Zero,
+            fingerprint);
+
+        return new FeedbackSourceBindingPlan(
+            Z21OccupancyFeedbackSource.DefaultSourceInstanceId,
+            Z21OccupancyFeedbackSource.DefaultDisplayName,
+            FeedbackSourceType.Occupancy,
+            fingerprint,
+            vehicleBindings,
+            () => _providers[Z21OccupancyFeedbackSource.ProviderKeyName].Create(config));
+    }
+
+    private static HashSet<uint> FindUnapprovedSharedInPorts(FeedbackSourceDefinition[] enabledSources)
+    {
+        var mappingsByPort = new Dictionary<uint, List<FeedbackPortMapping>>();
+        foreach (var source in enabledSources)
+        {
+            foreach (var mapping in source.PortMappings)
+            {
+                if (mapping.InPort == 0)
+                {
+                    continue;
+                }
+
+                if (!mappingsByPort.TryGetValue(mapping.InPort, out var list))
+                {
+                    list = [];
+                    mappingsByPort[mapping.InPort] = list;
+                }
+
+                list.Add(mapping);
+            }
+        }
+
+        var collided = new HashSet<uint>();
+        foreach (var (inPort, mappings) in mappingsByPort)
+        {
+            if (mappings.Count > 1 && mappings.Any(mapping => !mapping.AllowSharedInPort))
+            {
+                collided.Add(inPort);
+            }
+        }
+
+        return collided;
+    }
+
+    private static FeedbackSourceBindingPlan CreateFaultedPlan(
+        string instanceId,
+        string displayName,
+        FeedbackSourceType sourceType,
+        IReadOnlyList<FeedbackVehicleBinding> vehicleBindings,
+        string errorCode,
+        string errorMessage)
+    {
+        var fingerprint = $"fault:{errorCode}:{errorMessage}";
+        var health = new FeedbackSourceHealth(displayName, FeedbackSourceConnectionState.Faulted, errorCode, errorMessage);
+        return new FeedbackSourceBindingPlan(
+            instanceId,
+            displayName,
+            sourceType,
+            fingerprint,
+            vehicleBindings,
+            () => new NullFeedbackSource(instanceId, displayName, sourceType, health));
+    }
+
+    private static string ComputeConfigFingerprint(
+        string instanceId,
+        string displayName,
+        FeedbackSourceDefinition definition,
+        string providerKey,
+        TimeSpan coalescing)
+    {
+        var builder = new StringBuilder()
+            .Append(instanceId).Append('|')
+            .Append(displayName).Append('|')
+            .Append((int)definition.SourceType).Append('|')
+            .Append(providerKey).Append('|')
+            .Append(definition.IsEnabled ? '1' : '0').Append('|')
+            .Append(coalescing.Ticks);
+
+        foreach (var mapping in definition.PortMappings
+                     .OrderBy(m => m.InPort)
+                     .ThenBy(m => m.TechnicalChannel, StringComparer.Ordinal))
+        {
+            builder.Append('|')
+                .Append(mapping.TechnicalChannel.Trim()).Append("->")
+                .Append(mapping.InPort).Append(':')
+                .Append(mapping.AllowSharedInPort ? 'S' : 'E');
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
+        return Convert.ToHexString(hash);
+    }
+}

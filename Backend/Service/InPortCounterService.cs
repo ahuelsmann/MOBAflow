@@ -2,9 +2,11 @@
 namespace Moba.Backend.Service;
 
 using Common.Configuration;
+using Common.Events;
 using Contracts.Runtime;
-using Interface;
+using Feedback;
 using Microsoft.Extensions.Logging;
+using Moba.Feedback.Base;
 
 /// <summary>One accepted activation and its immutable global counter value.</summary>
 public sealed class InPortCountedEventArgs(InPortCounterSnapshot snapshot, Guid correlationId, long generation = 0, long inputRevision = 0) : EventArgs
@@ -29,10 +31,11 @@ public sealed class InPortCountedEventArgs(InPortCounterSnapshot snapshot, Guid 
 public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 {
     private readonly Lock _sync = new();
-    private readonly IZ21 _z21;
+    private readonly IFeedbackSourceComposer _sourceComposer;
     private readonly AppSettings _settings;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<InPortCounterService> _logger;
+    private readonly IEventBus _eventBus;
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
     private readonly Queue<InPortCountedEventArgs> _pendingCounts = new();
@@ -41,23 +44,27 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private bool _publishingCounts;
     private bool _disposed;
 
-    /// <summary>Subscribes once to source activations for this application lifetime.</summary>
+    /// <summary>Subscribes to composed modular feedback sources for this runtime lifetime.</summary>
     public InPortCounterService(
-        IZ21 z21,
+        IFeedbackSourceComposer sourceComposer,
         AppSettings settings,
         TimeProvider timeProvider,
         ILogger<InPortCounterService> logger,
-        InPortCounterPersistence persistence)
+        InPortCounterPersistence persistence,
+        IEventBus eventBus)
     {
-        ArgumentNullException.ThrowIfNull(z21);
+        ArgumentNullException.ThrowIfNull(sourceComposer);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(persistence);
-        _z21 = z21;
+        ArgumentNullException.ThrowIfNull(eventBus);
+
+        _sourceComposer = sourceComposer;
         _settings = settings;
         _timeProvider = timeProvider;
         _logger = logger;
+        _eventBus = eventBus;
         _store = persistence.Store;
         _projectStoreFactory = persistence.ProjectStoreFactory;
         _initialized = _store is null;
@@ -67,13 +74,19 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
 
         _settings.Counter.FeedbackPointsChanged += OnFeedbackPointsChanged;
-        _z21.Received += OnFeedbackReceived;
+        if (_projectStoreFactory is null)
+        {
+            lock (_sync)
+            {
+                (_, _, _) = ReconcileSourcesLocked(null);
+            }
+        }
     }
 
     /// <summary>Raised once for each activation accepted by the configured timer filter.</summary>
     public event EventHandler<InPortCountedEventArgs>? Counted;
 
-    /// <summary>Raised when counts change.</summary>
+    /// <summary>Raised when counts or source health change.</summary>
     public event EventHandler? SnapshotChanged;
 
     /// <summary>Atomically replaces the sole journey evaluator for this application's active project.</summary>
@@ -185,12 +198,14 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         PublishSnapshotChanged();
     }
 
-    private void OnFeedbackReceived(FeedbackResult feedback)
+    private void OnObservationProduced(FeedbackRawObservation observation)
     {
+        ArgumentNullException.ThrowIfNull(observation);
+        var nowUtc = _timeProvider.GetUtcNow();
         bool startPublishing;
         lock (_sync)
         {
-            if (_disposed || feedback.InPort <= 0 || _switchingProject
+            if (_disposed || observation.InPort == 0 || _switchingProject
                 || (_projectStoreFactory is not null && _counterProjectId is null))
             {
                 return;
@@ -200,17 +215,17 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             {
                 // After a failed load, activations cannot be counted against unknown saved values.
                 // The captured revision lets removing the input during loading invalidate the activation.
-                var inPort = checked((uint)feedback.InPort);
+                var inPort = observation.InPort;
                 if (!_loadFailed && _counters.ContainsKey(inPort))
                 {
-                    _feedbackBeforeLoad.Enqueue((feedback, _timeProvider.GetLocalNow(),
+                    _feedbackBeforeLoad.Enqueue((observation, nowUtc,
                         _inputRevisions.GetValueOrDefault(inPort)));
                 }
 
                 return;
             }
 
-            AcceptFeedbackLocked(feedback, _timeProvider.GetLocalNow());
+            AcceptObservationLocked(observation, nowUtc);
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing) _publishingCounts = true;
         }
@@ -221,12 +236,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
     }
 
-    private void AcceptFeedbackLocked(FeedbackResult feedback, DateTimeOffset now)
+    private void AcceptObservationLocked(FeedbackRawObservation observation, DateTimeOffset nowUtc)
     {
-        var inPort = checked((uint)feedback.InPort);
+        var inPort = observation.InPort;
         if (!_counters.TryGetValue(inPort, out var previous)) return;
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
-            ? now - lastFeedbackTime
+            ? nowUtc - lastFeedbackTime
             : (TimeSpan?)null;
         if (_settings.Counter.UseTimerFilter
             && elapsed.HasValue
@@ -238,13 +253,14 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         // Do not wrap a saturated counter back to zero and accidentally match a new event.
         if (previous.Count == ulong.MaxValue)
         {
+            LogCounterSaturated(_logger, inPort);
             return;
         }
 
-        var snapshot = new InPortCounterSnapshot(inPort, previous.Count + 1, now, elapsed);
+        var snapshot = new InPortCounterSnapshot(inPort, previous.Count + 1, nowUtc, elapsed);
         _counters[inPort] = snapshot;
         QueueSaveLocked();
-        _pendingCounts.Enqueue(new InPortCountedEventArgs(snapshot, feedback.CorrelationId, _generation,
+        _pendingCounts.Enqueue(new InPortCountedEventArgs(snapshot, observation.CorrelationId, _generation,
             _inputRevisions.GetValueOrDefault(inPort)));
     }
 
@@ -310,9 +326,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "InPort counter snapshot subscriber failed")]
     private static partial void LogSnapshotSubscriberFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "InPort counter saturated at ulong.MaxValue for input {InPort}")]
+    private static partial void LogCounterSaturated(ILogger logger, uint inPort);
+
     /// <inheritdoc />
     public void Dispose()
     {
+        List<IFeedbackSource> sourcesToDispose;
         lock (_sync)
         {
             if (_disposed)
@@ -324,9 +344,14 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _pendingCounts.Clear();
             _feedbackBeforeLoad.Clear();
             _journeyFeedbackHandler = null;
+            sourcesToDispose = DetachAllSourcesLocked();
         }
 
-        _z21.Received -= OnFeedbackReceived;
+        foreach (var source in sourcesToDispose)
+        {
+            source.Dispose();
+        }
+
         _settings.Counter.FeedbackPointsChanged -= OnFeedbackPointsChanged;
         GC.SuppressFinalize(this);
     }

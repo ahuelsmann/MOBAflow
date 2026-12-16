@@ -13,6 +13,7 @@ using Moba.Common.Events;
 using Moba.Common.Recording;
 using Moba.Domain;
 using Moba.Domain.Enum;
+using Moba.Test.Helpers;
 
 using Moq;
 
@@ -88,13 +89,13 @@ internal static class AutomationScenarioIsolationTests
         liveBus.Subscribe<WorkflowLifecycleEvent>(e => liveBusEvents.Add(e));
 
         var liveZ21 = new Mock<IZ21>(MockBehavior.Strict);
+        liveZ21.SetupGet(z => z.IsConnected).Returns(false);
         var liveCounterStore = new Mock<IInPortCounterStore>(MockBehavior.Strict);
         liveCounterStore.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<uint, ulong>());
         liveCounterStore.Setup(s => s.SaveAsync(It.IsAny<IReadOnlyDictionary<uint, ulong>>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var liveSettings = new AppSettings { Counter = { CountOfFeedbackPoints = 4, UseTimerFilter = false } };
-        var liveCounters = new InPortCounterService(
-            liveZ21.Object, liveSettings, TimeProvider.System, NullLogger<InPortCounterService>.Instance,
-            InPortCounterPersistence.InStore(liveCounterStore.Object));
+        var liveCounters = TestRuntimes.Counters(
+            liveZ21.Object, liveSettings, TimeProvider.System, store: liveCounterStore.Object, eventBus: liveBus);
         var liveRecorder = new RecordingSessionService(TimeProvider.System);
         try
         {

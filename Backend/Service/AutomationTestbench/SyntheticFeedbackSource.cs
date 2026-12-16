@@ -23,6 +23,8 @@ internal sealed class SyntheticFeedbackSource(IEventBus eventBus, VirtualAutomat
 
     public event Feedback? Received;
 
+    event Action<int, Guid>? IZ21Connection.FeedbackReleased { add { } remove { } }
+
     event SystemStateChanged? IZ21Connection.OnSystemStateChanged { add { } remove { } }
 
     event XBusStatusChanged? IZ21Connection.OnXBusStatusChanged { add { } remove { } }

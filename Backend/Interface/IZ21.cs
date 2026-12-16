@@ -41,6 +41,8 @@ public interface IZ21Connection : IDisposable
 {
     event Feedback? Received;
 
+    event Action<int, Guid>? FeedbackReleased;
+
     event SystemStateChanged? OnSystemStateChanged;
 
     event XBusStatusChanged? OnXBusStatusChanged;

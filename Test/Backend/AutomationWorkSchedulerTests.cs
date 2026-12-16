@@ -13,6 +13,7 @@ using Moba.Backend.Service.AutomationTestbench;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
 using Moba.Domain;
+using Moba.Test.Helpers;
 
 using Moq;
 
@@ -379,12 +380,11 @@ internal static class AutomationWorkSchedulerTests
         var z21 = new Mock<IZ21>();
         z21.SetupAdd(x => x.Received += It.IsAny<Feedback>()).Callback<Feedback>(handler => receivedHandler += handler);
         z21.SetupRemove(x => x.Received -= It.IsAny<Feedback>()).Callback<Feedback>(handler => receivedHandler -= handler);
-        using var counters = new InPortCounterService(
+        using var counters = TestRuntimes.Counters(
             z21.Object,
             new AppSettings { Counter = { CountOfFeedbackPoints = 5, UseTimerFilter = false } },
             clock,
-            NullLogger<InPortCounterService>.Instance,
-            InPortCounterPersistence.InMemory);
+            eventBus: bus);
         using var coordinator = new WorkflowExecutionCoordinator(workflowService.Object, clock, scheduler);
         using var journeyManager = new JourneyManager(
             project,

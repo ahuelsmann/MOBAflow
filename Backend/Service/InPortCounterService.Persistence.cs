@@ -4,11 +4,12 @@ namespace Moba.Backend.Service;
 using Contracts.Runtime;
 using Interface;
 using Microsoft.Extensions.Logging;
+using Moba.Feedback.Base;
 
 public sealed partial class InPortCounterService
 {
     private IInPortCounterStore? _store;
-    private readonly Queue<(FeedbackResult Feedback, DateTimeOffset ReceivedAt, long InputRevision)> _feedbackBeforeLoad = new();
+    private readonly Queue<(FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision)> _feedbackBeforeLoad = new();
     private Task<bool>? _loadTask;
     private bool _initialized;
     private bool _loadFailed;
@@ -96,8 +97,8 @@ public sealed partial class InPortCounterService
             while (_feedbackBeforeLoad.TryDequeue(out var pending))
             {
                 // Removing (and re-adding) the input while loading invalidates its buffered activations.
-                if (_inputRevisions.GetValueOrDefault((uint)pending.Feedback.InPort) == pending.InputRevision)
-                    AcceptFeedbackLocked(pending.Feedback, pending.ReceivedAt);
+                if (_inputRevisions.GetValueOrDefault(pending.Observation.InPort) == pending.InputRevision)
+                    AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc);
             }
             QueueSaveLocked();
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;

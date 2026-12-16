@@ -201,6 +201,10 @@ public partial class Z21
                     Received?.Invoke(feedback);
                     QueueEvent(new FeedbackReceivedEvent(inPort, correlationId));
                 }
+                else
+                {
+                    FeedbackReleased?.Invoke(inPort, correlationId);
+                }
 
                 QueueEvent(new FeedbackStateChangedEvent(inPort, isActive, correlationId));
                 _logger.LogDebug(
