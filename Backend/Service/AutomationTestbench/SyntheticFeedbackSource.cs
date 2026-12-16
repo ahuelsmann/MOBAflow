@@ -23,7 +23,7 @@ internal sealed class SyntheticFeedbackSource(IEventBus eventBus, VirtualAutomat
 
     public event Feedback? Received;
 
-    event Action<int, Guid>? IZ21Connection.FeedbackReleased { add { } remove { } }
+    public event Action<int, Guid>? FeedbackReleased;
 
     event SystemStateChanged? IZ21Connection.OnSystemStateChanged { add { } remove { } }
 
@@ -59,12 +59,11 @@ internal sealed class SyntheticFeedbackSource(IEventBus eventBus, VirtualAutomat
             var packet = BuildFeedbackPacket(inPort);
             var feedback = new FeedbackResult(packet, resolvedCorrelationId);
             Received?.Invoke(feedback);
-            _eventBus.Publish(new FeedbackReceivedEvent(inPort, resolvedCorrelationId));
-            _eventBus.Publish(new FeedbackStateChangedEvent(inPort, true, resolvedCorrelationId));
             return;
         }
 
-        _eventBus.Publish(new FeedbackStateChangedEvent(inPort, false, resolvedCorrelationId));
+        FeedbackReleased?.Invoke(inPort, resolvedCorrelationId);
+        _ = _eventBus;
     }
 
     private static byte[] BuildFeedbackPacket(int inPort)

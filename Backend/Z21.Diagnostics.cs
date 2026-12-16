@@ -44,7 +44,6 @@ public partial class Z21
 
         var feedback = new FeedbackResult(simulatedContent);
         Received?.Invoke(feedback);
-        QueueEvent(new FeedbackReceivedEvent(inPort, feedback.CorrelationId));
 
         _logger.LogDebug("SimulateFeedback event invoked for InPort={InPort}", inPort);
     }

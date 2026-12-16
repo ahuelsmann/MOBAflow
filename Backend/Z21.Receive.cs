@@ -197,16 +197,13 @@ public partial class Z21
                 if (isActive)
                 {
                     var feedback = new FeedbackResult(content, inPort);
-                    correlationId = feedback.CorrelationId;
                     Received?.Invoke(feedback);
-                    QueueEvent(new FeedbackReceivedEvent(inPort, correlationId));
                 }
                 else
                 {
                     FeedbackReleased?.Invoke(inPort, correlationId);
                 }
 
-                QueueEvent(new FeedbackStateChangedEvent(inPort, isActive, correlationId));
                 _logger.LogDebug(
                     "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
                     inPort,

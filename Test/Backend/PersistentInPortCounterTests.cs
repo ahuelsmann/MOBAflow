@@ -108,7 +108,7 @@ internal sealed class PersistentInPortCounterTests
         var z21 = new Mock<IZ21>();
         await using var counters = TestRuntimes.Counters(z21.Object, Settings(1), store: store.Object);
         var values = new List<ulong>();
-        counters.Counted += (_, args) => values.Add(args.Snapshot.Count);
+        counters.Counted += (_, args) => values.Add(args.Count);
         var initialization = counters.InitializeAsync();
         InPortCounterServiceTests.Raise(z21, 1);
         InPortCounterServiceTests.Raise(z21, 1);
@@ -129,7 +129,7 @@ internal sealed class PersistentInPortCounterTests
         var z21 = new Mock<IZ21>();
         await using var counters = TestRuntimes.Counters(z21.Object, settings, store: store.Object);
         var activatedInputs = new List<uint>();
-        counters.Counted += (_, args) => activatedInputs.Add(args.Snapshot.InPort);
+        counters.Counted += (_, args) => activatedInputs.Add(args.InPort);
         var initialization = counters.InitializeAsync();
         InPortCounterServiceTests.Raise(z21, 1);
         InPortCounterServiceTests.Raise(z21, 2);

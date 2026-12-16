@@ -54,8 +54,8 @@ internal sealed class Z21ReceiveTests
     ];
 
     private static readonly int[] ExpectedLocoAddresses = [3];
-    private static readonly bool[] FirstFeedbackActive = [true];
-    private static readonly bool[] InactiveThenActive = [false, true];
+    private static readonly byte[] TurnoutInfoPacket = [0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45];
+    private static readonly byte[] TurnoutInfoAlternatePacket = [0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x01, 0x46];
 
     private static readonly byte[] LanXVersionXBus0x40 = [0x09, 0x00, 0x40, 0x00, 0x63, 0x21, 0x40, 0x00, 0x12];
 
@@ -259,7 +259,7 @@ internal sealed class Z21ReceiveTests
 
         harness.Udp.RaiseReceived(Z21Packets.XBusStatusChangedAllFlags);
         harness.Udp.RaiseReceived(LocoInfoAddress3);
-        harness.Udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+        harness.Udp.RaiseReceived(TurnoutInfoPacket);
         harness.Udp.RaiseReceived(SystemStatePacket);
         harness.Udp.RaiseReceived(SerialNumber0x12345678);
         await harness.Z21.DisposeAsync().ConfigureAwait(false);
@@ -269,8 +269,7 @@ internal sealed class Z21ReceiveTests
             typeof(Z21ConnectionEstablishedEvent),
             typeof(XBusStatusChangedEvent),
             typeof(LocomotiveInfoChangedEvent),
-            typeof(FeedbackReceivedEvent),
-            typeof(FeedbackStateChangedEvent),
+            typeof(TurnoutInfoChangedEvent),
             typeof(SystemStateChangedEvent),
             typeof(VersionInfoChangedEvent)
         }));
@@ -281,23 +280,24 @@ internal sealed class Z21ReceiveTests
     {
         using var releaseSubscriber = new ManualResetEventSlim();
         var subscriberEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var harness = new Harness(blockFirstFeedback: () =>
+        var harness = new Harness(blockFirstTurnout: () =>
         {
             subscriberEntered.TrySetResult();
             releaseSubscriber.Wait(TimeSpan.FromSeconds(10));
         });
 
-        // InPort 1 active: FeedbackReceived blocks the consumer, FeedbackStateChanged(true) waits in the queue.
-        harness.Udp.RaiseReceived(RBusGroup0(0x01));
+        // First TurnoutInfo establishes the connection (+1) and blocks the consumer (+1);
+        // subsequent events fill the bounded pipeline queue (DefaultCapacity).
+        harness.Udp.RaiseReceived(TurnoutInfoPacket);
         await subscriberEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-        // Each inactive/active pair queues three events: StateChanged(false), Received, StateChanged(true).
+        // Each pair queues two TurnoutInfoChangedEvents: true then false.
         await Task.Run(() =>
         {
             for (var pair = 0; pair < 600; pair++)
             {
-                harness.Udp.RaiseReceived(RBusGroup0(0x00));
-                harness.Udp.RaiseReceived(RBusGroup0(0x01));
+                harness.Udp.RaiseReceived(TurnoutInfoAlternatePacket);
+                harness.Udp.RaiseReceived(TurnoutInfoPacket);
             }
         }).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
@@ -305,50 +305,43 @@ internal sealed class Z21ReceiveTests
         releaseSubscriber.Set();
         await harness.Z21.DisposeAsync().ConfigureAwait(false);
 
-        var acceptedPairs = (Z21EventPipeline.DefaultCapacity - 1) / 3;
-        var expectedStates = FirstFeedbackActive
-            .Concat(Enumerable.Repeat(InactiveThenActive, acceptedPairs).SelectMany(states => states));
+        var acceptedPairs = Z21EventPipeline.DefaultCapacity / 2;
+        var expectedOutputs = new[] { true }
+            .Concat(Enumerable.Repeat(new[] { false, true }, acceptedPairs).SelectMany(outputs => outputs));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(duringOverload.QueueDepth, Is.EqualTo(Z21EventPipeline.DefaultCapacity));
             Assert.That(duringOverload.PeakQueueDepth, Is.EqualTo(Z21EventPipeline.DefaultCapacity));
-            Assert.That(duringOverload.EnqueuedEvents, Is.EqualTo(Z21EventPipeline.DefaultCapacity + 1));
-            Assert.That(duringOverload.RejectedEvents, Is.EqualTo((600 * 3) - (Z21EventPipeline.DefaultCapacity - 1)));
-            Assert.That(harness.Z21.EventPipelineSnapshot.PublishedEvents, Is.EqualTo(Z21EventPipeline.DefaultCapacity + 1));
+            Assert.That(duringOverload.EnqueuedEvents, Is.EqualTo(Z21EventPipeline.DefaultCapacity + 2));
+            Assert.That(duringOverload.RejectedEvents, Is.EqualTo((600 * 2) - Z21EventPipeline.DefaultCapacity));
+            Assert.That(harness.Z21.EventPipelineSnapshot.PublishedEvents, Is.EqualTo(Z21EventPipeline.DefaultCapacity + 2));
             Assert.That(
-                harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => @event.IsActive),
-                Is.EqualTo(expectedStates));
+                harness.Events.OfType<TurnoutInfoChangedEvent>().Select(@event => @event.OutputPosition),
+                Is.EqualTo(expectedOutputs));
         }
     }
-
-    private static byte[] RBusGroup0(byte firstStateByte) =>
-    [
-        0x0F, 0x00, 0x80, 0x00, 0x00,
-        firstStateByte, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00
-    ];
 
     private sealed class Harness
     {
         private readonly Lock _lock = new();
         private readonly List<IEvent> _events = [];
 
-        public Harness(Z21Monitor? monitor = null, Action? blockFirstFeedback = null)
+        public Harness(Z21Monitor? monitor = null, Action? blockFirstTurnout = null)
         {
             var eventBus = new EventBus(NullLogger<EventBus>.Instance);
             Subscribe<Z21ConnectionEstablishedEvent>(eventBus);
             Subscribe<XBusStatusChangedEvent>(eventBus);
             Subscribe<LocomotiveInfoChangedEvent>(eventBus);
             Subscribe<FeedbackStateChangedEvent>(eventBus);
+            Subscribe<FeedbackReceivedEvent>(eventBus);
             Subscribe<SystemStateChangedEvent>(eventBus);
             Subscribe<VersionInfoChangedEvent>(eventBus);
-            Subscribe<TurnoutInfoChangedEvent>(eventBus);
-            var feedbackCount = 0;
-            eventBus.Subscribe<FeedbackReceivedEvent>(@event =>
+            var turnoutCount = 0;
+            eventBus.Subscribe<TurnoutInfoChangedEvent>(@event =>
             {
-                if (Interlocked.Increment(ref feedbackCount) == 1)
+                if (Interlocked.Increment(ref turnoutCount) == 1)
                 {
-                    blockFirstFeedback?.Invoke();
+                    blockFirstTurnout?.Invoke();
                 }
 
                 Record(@event);

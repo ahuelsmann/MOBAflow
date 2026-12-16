@@ -487,7 +487,7 @@ public sealed partial class MobaRuntimeService
 
         try
         {
-            _z21.SimulateFeedback(inPort);
+            _inPortCounters.SimulateFeedback(inPort);
             _statusText = $"Simulated feedback for InPort {inPort}";
         }
         catch (Exception ex)

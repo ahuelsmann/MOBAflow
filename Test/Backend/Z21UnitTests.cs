@@ -41,13 +41,15 @@ internal class Z21UnitTests
     }
 
     [Test]
-    public async Task SimulateFeedback_PublishesApplicationEventsInFifoOrder()
+    public async Task SimulateFeedback_RaisesReceivedInFifoOrderWithoutBypassingFeedbackPipeline()
     {
         var fakeUdp = new FakeUdpClientWrapper();
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         var z21 = TestRuntimes.CreateZ21(fakeUdp, eventBus);
-        var receivedInPorts = new List<int>();
-        eventBus.Subscribe<FeedbackReceivedEvent>(@event => receivedInPorts.Add(@event.InPort));
+        var directReceived = new List<int>();
+        var busEvents = new List<FeedbackReceivedEvent>();
+        z21.Received += feedback => directReceived.Add(feedback.InPort);
+        eventBus.Subscribe<FeedbackReceivedEvent>(busEvents.Add);
 
         for (var inPort = 1; inPort <= 500; inPort++)
         {
@@ -58,28 +60,32 @@ internal class Z21UnitTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(receivedInPorts, Is.EqualTo(Enumerable.Range(1, 500)));
-            Assert.That(z21.EventPipelineSnapshot.EnqueuedEvents, Is.EqualTo(500));
-            Assert.That(z21.EventPipelineSnapshot.PublishedEvents, Is.EqualTo(500));
-            Assert.That(z21.EventPipelineSnapshot.RejectedEvents, Is.Zero);
+            Assert.That(directReceived, Is.EqualTo(Enumerable.Range(1, 500)));
+            Assert.That(busEvents, Is.Empty, "Z21 diagnostics must not bypass Feedback.Base/InPortCounterService.");
         });
     }
 
     [Test]
-    public async Task RBusChanges_PublishActiveAndInactiveDeltasInFifoOrder()
+    public async Task RBusChanges_RaiseReceivedAndReleasedDeltasInFifoOrderWithoutBypassingFeedbackPipeline()
     {
         var fakeUdp = new FakeUdpClientWrapper();
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         var z21 = TestRuntimes.CreateZ21(fakeUdp, eventBus);
         var observations = new List<(int InPort, bool IsActive)>();
-        eventBus.Subscribe<FeedbackStateChangedEvent>(@event =>
-            observations.Add((@event.InPort, @event.IsActive)));
+        var busStateEvents = new List<FeedbackStateChangedEvent>();
+        z21.Received += feedback => observations.Add((feedback.InPort, true));
+        z21.FeedbackReleased += (inPort, _) => observations.Add((inPort, false));
+        eventBus.Subscribe<FeedbackStateChangedEvent>(busStateEvents.Add);
 
         fakeUdp.RaiseReceived(CreateRBusPacket(0x01));
         fakeUdp.RaiseReceived(CreateRBusPacket(0x00));
         await z21.DisposeAsync();
 
-        Assert.That(observations, Is.EqualTo(new[] { (1, true), (1, false) }));
+        Assert.Multiple(() =>
+        {
+            Assert.That(observations, Is.EqualTo(new[] { (1, true), (1, false) }));
+            Assert.That(busStateEvents, Is.Empty, "Raw Z21 R-BUS packets must route through InPortCounterService.");
+        });
     }
 
     [Test]

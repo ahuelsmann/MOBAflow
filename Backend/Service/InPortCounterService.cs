@@ -4,25 +4,10 @@ namespace Moba.Backend.Service;
 using Common.Configuration;
 using Common.Events;
 using Contracts.Runtime;
+using Domain;
 using Feedback;
 using Microsoft.Extensions.Logging;
 using Moba.Feedback.Base;
-
-/// <summary>One accepted activation and its immutable global counter value.</summary>
-public sealed class InPortCountedEventArgs(InPortCounterSnapshot snapshot, Guid correlationId, long generation = 0, long inputRevision = 0) : EventArgs
-{
-    /// <summary>Counter value after accepting this activation.</summary>
-    public InPortCounterSnapshot Snapshot { get; } = snapshot;
-
-    /// <summary>Source activation identity propagated to workflow execution.</summary>
-    public Guid CorrelationId { get; } = correlationId;
-
-    /// <summary>Counter generation, changed by an explicit reset.</summary>
-    public long Generation { get; } = generation;
-
-    /// <summary>Input revision, changed by a correction or removal of this input.</summary>
-    public long InputRevision { get; } = inputRevision;
-}
 
 /// <summary>
 /// Owns input counts independently of journeys and UI pages. Mobile hosts can select a separate persisted
@@ -38,8 +23,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly IEventBus _eventBus;
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
-    private readonly Queue<InPortCountedEventArgs> _pendingCounts = new();
-    private EventHandler<InPortCountedEventArgs>? _journeyFeedbackHandler;
+    private readonly Queue<(FeedbackCountedObservation? Counted, IEvent? BusEvent)> _pendingCounts = new();
+    private EventHandler<FeedbackCountedObservation>? _journeyFeedbackHandler;
     private long _generation;
     private bool _publishingCounts;
     private bool _disposed;
@@ -84,13 +69,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Raised once for each activation accepted by the configured timer filter.</summary>
-    public event EventHandler<InPortCountedEventArgs>? Counted;
+    public event EventHandler<FeedbackCountedObservation>? Counted;
 
     /// <summary>Raised when counts or source health change.</summary>
     public event EventHandler? SnapshotChanged;
 
     /// <summary>Atomically replaces the sole journey evaluator for this application's active project.</summary>
-    internal void SetJourneyFeedbackHandler(EventHandler<InPortCountedEventArgs> handler)
+    internal void SetJourneyFeedbackHandler(EventHandler<FeedbackCountedObservation> handler)
     {
         lock (_sync)
         {
@@ -99,7 +84,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Releases an evaluator without removing a replacement installed by a newer project.</summary>
-    internal void RemoveJourneyFeedbackHandler(EventHandler<InPortCountedEventArgs> handler)
+    internal void RemoveJourneyFeedbackHandler(EventHandler<FeedbackCountedObservation> handler)
     {
         lock (_sync)
         {
@@ -130,7 +115,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Queues work for a current activation atomically with respect to counter resets.</summary>
-    internal void QueueIfCurrent(InPortCountedEventArgs activation, System.Action enqueue)
+    internal void QueueIfCurrent(FeedbackCountedObservation activation, System.Action enqueue)
     {
         lock (_sync)
         {
@@ -142,13 +127,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Checks whether an activation still belongs to the current input value.</summary>
-    internal bool IsCurrent(InPortCountedEventArgs activation)
+    internal bool IsCurrent(FeedbackCountedObservation activation)
     {
         lock (_sync)
         {
             return !_disposed && activation.Generation == _generation
-                && _counters.ContainsKey(activation.Snapshot.InPort)
-                && activation.InputRevision == _inputRevisions.GetValueOrDefault(activation.Snapshot.InPort);
+                && _counters.ContainsKey(activation.InPort)
+                && activation.InputRevision == _inputRevisions.GetValueOrDefault(activation.InPort);
         }
     }
 
@@ -198,6 +183,29 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         PublishSnapshotChanged();
     }
 
+    /// <summary>
+    /// Injects a normalized simulated occupancy observation directly into the unified feedback pipeline
+    /// without going through Z21 hardware diagnostics.
+    /// </summary>
+    public void SimulateFeedback(int inPort)
+    {
+        if (inPort < 1 || inPort > 512)
+        {
+            throw new ArgumentOutOfRangeException(nameof(inPort), "InPort must be between 1 and 512.");
+        }
+
+        var correlationId = Guid.NewGuid();
+        var observation = new FeedbackRawObservation(
+            "__simulated__",
+            FeedbackSourceType.Occupancy,
+            checked((uint)inPort),
+            FeedbackVehicleIdentity.None,
+            correlationId);
+
+        OnObservationProduced(observation);
+        OnSourceOccupancyChanged(new FeedbackOccupancyChanged("__simulated__", observation.InPort, true, correlationId));
+    }
+
     private void OnObservationProduced(FeedbackRawObservation observation)
     {
         ArgumentNullException.ThrowIfNull(observation);
@@ -240,6 +248,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     {
         var inPort = observation.InPort;
         if (!_counters.TryGetValue(inPort, out var previous)) return;
+
+        var receivedEvent = new FeedbackReceivedEvent(
+            checked((int)inPort),
+            observation.CorrelationId,
+            observation.SourceType,
+            observation.VehicleIdentity.LocomotiveId);
+
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
             ? nowUtc - lastFeedbackTime
             : (TimeSpan?)null;
@@ -247,6 +262,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             && elapsed.HasValue
             && elapsed.Value.TotalSeconds < _settings.Counter.TimerIntervalSeconds)
         {
+            _pendingCounts.Enqueue((null, receivedEvent));
             return;
         }
 
@@ -254,25 +270,36 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         if (previous.Count == ulong.MaxValue)
         {
             LogCounterSaturated(_logger, inPort);
+            _pendingCounts.Enqueue((null, receivedEvent));
             return;
         }
 
         var snapshot = new InPortCounterSnapshot(inPort, previous.Count + 1, nowUtc, elapsed);
         _counters[inPort] = snapshot;
         QueueSaveLocked();
-        _pendingCounts.Enqueue(new InPortCountedEventArgs(snapshot, observation.CorrelationId, _generation,
-            _inputRevisions.GetValueOrDefault(inPort)));
+        var counted = new FeedbackCountedObservation(
+            inPort,
+            snapshot.Count,
+            nowUtc,
+            elapsed,
+            observation.SourceType,
+            observation.SourceInstanceId,
+            observation.CorrelationId,
+            observation.VehicleIdentity,
+            _generation,
+            _inputRevisions.GetValueOrDefault(inPort));
+        _pendingCounts.Enqueue((counted, receivedEvent));
     }
 
     private void PublishPendingCounts()
     {
         while (true)
         {
-            InPortCountedEventArgs next;
-            EventHandler<InPortCountedEventArgs>? journeyHandler;
+            (FeedbackCountedObservation? Counted, IEvent? BusEvent) next;
+            EventHandler<FeedbackCountedObservation>? journeyHandler;
             lock (_sync)
             {
-                if (!_pendingCounts.TryDequeue(out next!))
+                if (!_pendingCounts.TryDequeue(out next))
                 {
                     _publishingCounts = false;
                     return;
@@ -281,19 +308,48 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 journeyHandler = _journeyFeedbackHandler;
             }
 
-            foreach (var subscriber in Delegate.EnumerateInvocationList(Counted))
+            if (next.Counted is { } counted)
             {
-                InvokeCountedSubscriber(subscriber, next);
+                foreach (var subscriber in Delegate.EnumerateInvocationList(Counted))
+                {
+                    InvokeCountedSubscriber(subscriber, counted);
+                }
+
+                if (journeyHandler is not null)
+                    InvokeCountedSubscriber(journeyHandler, counted);
+
+                PublishSnapshotChanged();
             }
 
-            if (journeyHandler is not null)
-                InvokeCountedSubscriber(journeyHandler, next);
-
-            PublishSnapshotChanged();
+            if (next.BusEvent is { } busEvent)
+            {
+                PublishBusEvent(busEvent);
+            }
         }
     }
 
-    private void InvokeCountedSubscriber(EventHandler<InPortCountedEventArgs> subscriber, InPortCountedEventArgs next)
+    private void PublishBusEvent(IEvent busEvent)
+    {
+        try
+        {
+            // EventBus dispatches by compile-time generic type TEvent, so pattern-match concrete types.
+            switch (busEvent)
+            {
+                case FeedbackReceivedEvent received:
+                    _eventBus.Publish(received);
+                    break;
+                case FeedbackStateChangedEvent stateChanged:
+                    _eventBus.Publish(stateChanged);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogBusEventFailed(_logger, ex, busEvent.GetType().Name);
+        }
+    }
+
+    private void InvokeCountedSubscriber(EventHandler<FeedbackCountedObservation> subscriber, FeedbackCountedObservation next)
     {
         try
         {
@@ -301,7 +357,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            LogCountedSubscriberFailed(_logger, ex, next.Snapshot.InPort);
+            LogCountedSubscriberFailed(_logger, ex, next.InPort);
         }
     }
 
@@ -328,6 +384,9 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "InPort counter saturated at ulong.MaxValue for input {InPort}")]
     private static partial void LogCounterSaturated(ILogger logger, uint inPort);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Feedback event bus publication failed for {EventType}")]
+    private static partial void LogBusEventFailed(ILogger logger, Exception exception, string eventType);
 
     /// <inheritdoc />
     public void Dispose()

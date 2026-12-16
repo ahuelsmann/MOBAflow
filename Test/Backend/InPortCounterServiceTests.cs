@@ -121,7 +121,7 @@ public sealed class InPortCounterServiceTests
         var delivered = new ConcurrentQueue<ulong>();
         counters.Counted += (_, args) =>
         {
-            if (args.Snapshot.Count == 1)
+            if (args.Count == 1)
             {
                 firstEntered.TrySetResult();
                 if (!releaseFirst.Wait(TimeSpan.FromSeconds(5)))
@@ -130,7 +130,7 @@ public sealed class InPortCounterServiceTests
                 }
             }
 
-            delivered.Enqueue(args.Snapshot.Count);
+            delivered.Enqueue(args.Count);
         };
 
         var firstActivation = Task.Run(() => Raise(z21, 1));
@@ -212,7 +212,7 @@ public sealed class InPortCounterServiceTests
         using var counters = CreateCounters(z21);
         var delivered = new List<ulong>();
         counters.Counted += (_, _) => throw new InvalidOperationException("Subscriber failed.");
-        counters.Counted += (_, args) => delivered.Add(args.Snapshot.Count);
+        counters.Counted += (_, args) => delivered.Add(args.Count);
         Raise(z21, 1);
         Raise(z21, 1);
         Assert.That(delivered, Is.EqualTo(new[] { 1UL, 2UL }));

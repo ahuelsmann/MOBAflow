@@ -2,6 +2,7 @@
 
 namespace Moba.Backend.Manager;
 
+using Common.Events;
 using Common.Extension;
 
 using Domain;
@@ -15,31 +16,32 @@ using Service;
 public sealed class PlatformManager : IPlatformManager
 {
     private readonly SemaphoreSlim _processingLock = new(1, 1);
-    private readonly IZ21 _z21;
+    private readonly IEventBus _eventBus;
     private readonly Station _station;
     private readonly Project _project;
     private readonly IWorkflowService _workflowService;
     private readonly ActionExecutionContextFactory _executionContextFactory;
     private readonly ILogger<PlatformManager> _logger;
     private readonly Dictionary<Guid, PlatformSessionState> _states = [];
+    private readonly Guid _subscriptionId;
     private bool _disposed;
 
     public PlatformManager(
-        IZ21 z21,
+        IEventBus eventBus,
         Project project,
         Station station,
         IWorkflowService workflowService,
         ActionExecutionContext executionContext,
         ILogger<PlatformManager> logger)
     {
-        ArgumentNullException.ThrowIfNull(z21);
+        ArgumentNullException.ThrowIfNull(eventBus);
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(station);
         ArgumentNullException.ThrowIfNull(workflowService);
         ArgumentNullException.ThrowIfNull(executionContext);
         ArgumentNullException.ThrowIfNull(logger);
 
-        _z21 = z21;
+        _eventBus = eventBus;
         _project = project;
         _station = station;
         _workflowService = workflowService;
@@ -55,7 +57,7 @@ public sealed class PlatformManager : IPlatformManager
             };
         }
 
-        _z21.Received += OnFeedbackReceived;
+        _subscriptionId = _eventBus.Subscribe<FeedbackReceivedEvent>(OnFeedbackReceived);
     }
 
     public event EventHandler<PlatformChangedEventArgs>? PlatformChanged;
@@ -74,14 +76,15 @@ public sealed class PlatformManager : IPlatformManager
         }
     }
 
-    private void OnFeedbackReceived(FeedbackResult feedback)
+    private void OnFeedbackReceived(FeedbackReceivedEvent feedback)
     {
         ProcessFeedbackAsync(feedback)
             .Observe(ex => _logger.LogWarning(ex, "Platform feedback processing failed for InPort {InPort}", feedback.InPort));
     }
 
-    public async Task ProcessFeedbackAsync(FeedbackResult feedback)
+    public async Task ProcessFeedbackAsync(FeedbackReceivedEvent feedback)
     {
+        ArgumentNullException.ThrowIfNull(feedback);
         if (_disposed)
         {
             return;
@@ -97,7 +100,7 @@ public sealed class PlatformManager : IPlatformManager
                     continue;
                 }
 
-                await HandlePlatformFeedbackAsync(platform).ConfigureAwait(false);
+                await HandlePlatformFeedbackAsync(platform, feedback).ConfigureAwait(false);
             }
         }
         finally
@@ -106,7 +109,7 @@ public sealed class PlatformManager : IPlatformManager
         }
     }
 
-    private async Task HandlePlatformFeedbackAsync(Platform platform)
+    private async Task HandlePlatformFeedbackAsync(Platform platform, FeedbackReceivedEvent feedback)
     {
         if (!_states.TryGetValue(platform.Id, out var state))
         {
@@ -129,10 +132,10 @@ public sealed class PlatformManager : IPlatformManager
             SessionState = state
         });
 
-        await ExecuteWorkflowAsync(platform).ConfigureAwait(false);
+        await ExecuteWorkflowAsync(platform, feedback).ConfigureAwait(false);
     }
 
-    private async Task ExecuteWorkflowAsync(Platform platform)
+    private async Task ExecuteWorkflowAsync(Platform platform, FeedbackReceivedEvent feedback)
     {
         if (!platform.WorkflowId.HasValue)
         {
@@ -150,7 +153,9 @@ public sealed class PlatformManager : IPlatformManager
         {
             CurrentProject = _project,
             CurrentStation = _station,
-            CurrentPlatform = platform
+            CurrentPlatform = platform,
+            FeedbackInPort = (uint)feedback.InPort,
+            SourceEvent = feedback
         });
 
         await _workflowService.ExecuteAsync(workflow, executionContext).ConfigureAwait(false);
@@ -163,7 +168,7 @@ public sealed class PlatformManager : IPlatformManager
             return;
         }
 
-        _z21.Received -= OnFeedbackReceived;
+        _eventBus.Unsubscribe(_subscriptionId);
         _processingLock.Dispose();
         _disposed = true;
     }

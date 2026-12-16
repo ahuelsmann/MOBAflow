@@ -224,7 +224,6 @@ internal sealed partial class MobaRuntimeServiceCommandTests : IDisposable
     public async Task SimulateFeedbackAsync_ReportsARejectedInPortInTheStatus()
     {
         var z21 = CreateZ21Mock();
-        z21.Setup(value => value.SimulateFeedback(999)).Throws(new ArgumentOutOfRangeException("inPort", "InPort out of range"));
         using var runtime = CreateRuntime(z21.Object);
         await runtime.ActivateProjectAsync(new Project()).ConfigureAwait(false);
 
@@ -235,7 +234,8 @@ internal sealed partial class MobaRuntimeServiceCommandTests : IDisposable
         using (Assert.EnterMultipleScope())
         {
             Assert.That(afterValidPort, Is.EqualTo("Simulated feedback for InPort 4"));
-            Assert.That(runtime.Current.StatusText, Does.StartWith("Error: InPort out of range"));
+            Assert.That(runtime.Current.StatusText, Does.StartWith("Error: InPort must be between 1 and 512"));
+            z21.Verify(value => value.SimulateFeedback(It.IsAny<int>()), Times.Never);
         }
     }
 

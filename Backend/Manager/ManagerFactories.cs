@@ -88,12 +88,14 @@ public sealed class JourneyManagerFactory(
 /// Creates the platform manager of a station; each manager logs under the <see cref="PlatformManager"/> category.
 /// </summary>
 public sealed class PlatformManagerFactory(
-    IZ21 z21,
+    IEventBus eventBus,
     IWorkflowService workflowService,
     ILoggerFactory loggerFactory)
 {
+    private readonly IEventBus _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
+    private readonly IWorkflowService _workflowService = workflowService ?? throw new ArgumentNullException(nameof(workflowService));
     private readonly ILoggerFactory _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
 
     public IPlatformManager Create(Project project, Station station, ActionExecutionContext executionContext) =>
-        new PlatformManager(z21, project, station, workflowService, executionContext, _loggerFactory.CreateLogger<PlatformManager>());
+        new PlatformManager(_eventBus, project, station, _workflowService, executionContext, _loggerFactory.CreateLogger<PlatformManager>());
 }

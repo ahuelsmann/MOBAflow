@@ -62,7 +62,7 @@ internal sealed partial class MobaRuntimeEventPlanTests : IDisposable
             if (replaceDuringNotification)
                 counters.Counted += (_, args) =>
                 {
-                    if (args.Snapshot.Count == 1)
+                    if (args.Count == 1)
                     {
                         newManager = TestRuntimes.JourneyManager(z21.Object, newProject, Dependencies());
                         if (disposeDuringNotification)

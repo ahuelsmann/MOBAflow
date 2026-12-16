@@ -55,10 +55,13 @@ internal sealed class RuntimeConstructionTests
             new NullJourneyRuntimeStateStore(), Bus, null!, NullLoggerFactory.Instance));
         yield return Case("factory logger", _ => new JourneyManagerFactory(Workflows, new JourneyStopTransitionService(),
             new NullJourneyRuntimeStateStore(), Bus, TimeProvider.System, null!));
-        yield return Case("platform context", _ => new PlatformManager(Z21, new Project(), new Station(), Workflows,
+        yield return Case("platform event bus", _ => new PlatformManager(null!, new Project(), new Station(), Workflows,
+            Context(), NullLogger<PlatformManager>.Instance));
+        yield return Case("platform context", _ => new PlatformManager(Bus, new Project(), new Station(), Workflows,
             null!, NullLogger<PlatformManager>.Instance));
-        yield return Case("platform logger", _ => new PlatformManager(Z21, new Project(), new Station(), Workflows, Context(), null!));
-        yield return Case("platform factory logger", _ => new PlatformManagerFactory(Z21, Workflows, null!));
+        yield return Case("platform logger", _ => new PlatformManager(Bus, new Project(), new Station(), Workflows, Context(), null!));
+        yield return Case("platform factory event bus", _ => new PlatformManagerFactory(null!, Workflows, NullLoggerFactory.Instance));
+        yield return Case("platform factory logger", _ => new PlatformManagerFactory(Bus, Workflows, null!));
     }
 
     [TestCaseSource(nameof(MissingDependencies))]
@@ -77,7 +80,7 @@ internal sealed class RuntimeConstructionTests
         using var counters = TestRuntimes.Counters(Z21, new AppSettings());
         var journeys = new JourneyManagerFactory(Workflows, new JourneyStopTransitionService(),
             new NullJourneyRuntimeStateStore(), Bus, TimeProvider.System, loggers.Object);
-        var platforms = new PlatformManagerFactory(Z21, Workflows, loggers.Object);
+        var platforms = new PlatformManagerFactory(Bus, Workflows, loggers.Object);
 
         using (journeys.Create(new Project(), Context(), counters))
         using (platforms.Create(new Project(), new Station(), Context()))

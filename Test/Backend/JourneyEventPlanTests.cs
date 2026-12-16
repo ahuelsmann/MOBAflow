@@ -9,6 +9,7 @@ using Moba.Backend.Service;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
 using Moba.Domain;
+using Moba.Feedback.Base;
 using Moba.Domain.Enum;
 using Moq;
 using System.Collections.Concurrent;
@@ -745,7 +746,7 @@ public sealed class JourneyEventPlanTests
     {
         public Task LastProcessing { get; private set; } = Task.CompletedTask;
 
-        protected override Task ProcessCountedFeedbackAsync(InPortCountedEventArgs args)
+        protected override Task ProcessCountedFeedbackAsync(FeedbackCountedObservation args)
         {
             LastProcessing = base.ProcessCountedFeedbackAsync(args);
             return LastProcessing;

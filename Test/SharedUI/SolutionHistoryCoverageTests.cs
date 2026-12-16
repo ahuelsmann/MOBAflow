@@ -310,6 +310,25 @@ internal static class SolutionHistoryCoverageTests
         ["OperationalBinding.OperationalId"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
         ["OperationalBinding.TrackSegmentIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
         ["OperationalBinding.SignalBoxElementIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+
+        // Modular feedback configuration (#142): no UI editor exists in MOBAflow yet; future editors will record via ISolutionHistoryService.
+        ["Project.FeedbackSources"] = "No modular feedback source editor exists in MOBAflow UI yet; any future editor must record via ISolutionHistoryService and move these members to Covered.",
+        ["Project.FeedbackVehicleBindings"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet; any future editor must record via ISolutionHistoryService and move these members to Covered.",
+        ["FeedbackSourceDefinition.Id"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.SourceInstanceId"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.Name"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.SourceType"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.ProviderKey"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.IsEnabled"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.CoalescingWindowMilliseconds"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackSourceDefinition.PortMappings"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackPortMapping.TechnicalChannel"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackPortMapping.InPort"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackPortMapping.AllowSharedInPort"] = "No modular feedback source editor exists in MOBAflow UI yet.",
+        ["FeedbackVehicleBinding.Id"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
+        ["FeedbackVehicleBinding.RawIdentifier"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
+        ["FeedbackVehicleBinding.LocomotiveId"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
+        ["FeedbackVehicleBinding.SourceType"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
     };
 
     [Test]

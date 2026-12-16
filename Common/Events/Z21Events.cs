@@ -2,6 +2,8 @@
 //
 namespace Moba.Common.Events;
 
+using Domain;
+
 /// <summary>
 /// Z21 connection events - fired when the Z21 device connects.
 /// </summary>
@@ -442,7 +444,7 @@ public sealed record LocomotiveEmergencyStopEvent : EventBase
 }
 
 /// <summary>
-/// Z21 R-Bus feedback received (LAN_RMBUS_DATACHANGED). InPort is 1-based.
+/// Normalized feedback activation published by the unified feedback pipeline. InPort is 1-based.
 /// </summary>
 public sealed record FeedbackReceivedEvent : EventBase
 {
@@ -453,6 +455,12 @@ public sealed record FeedbackReceivedEvent : EventBase
 
     /// <summary>Gets the correlation identifier shared with downstream workflow execution.</summary>
     public Guid CorrelationId { get; init; }
+
+    /// <summary>Gets the recognition technology of the feedback source.</summary>
+    public FeedbackSourceType SourceType { get; init; } = FeedbackSourceType.Occupancy;
+
+    /// <summary>Gets the resolved locomotive identifier when available from RFID or camera sources.</summary>
+    public Guid? LocomotiveId { get; init; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FeedbackReceivedEvent"/> record.
@@ -470,6 +478,14 @@ public sealed record FeedbackReceivedEvent : EventBase
     {
         InPort = inPort;
         CorrelationId = correlationId == Guid.Empty ? Guid.NewGuid() : correlationId;
+    }
+
+    /// <summary>Initializes a correlated feedback event enriched with source type and vehicle identity.</summary>
+    public FeedbackReceivedEvent(int inPort, Guid correlationId, FeedbackSourceType sourceType, Guid? locomotiveId = null)
+        : this(inPort, correlationId)
+    {
+        SourceType = sourceType;
+        LocomotiveId = locomotiveId;
     }
 }
 

@@ -7,6 +7,7 @@ using Common.Events;
 using Domain;
 
 using Manager;
+using Moba.Feedback.Base;
 
 /// <summary>
 /// Owns the isolated runtime graph for a single testbench execution and seals trace capture on joined disposal.
@@ -332,7 +333,7 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
         }
     }
 
-    private void OnCounterIncremented(object? sender, InPortCountedEventArgs args)
+    private void OnCounterIncremented(object? sender, FeedbackCountedObservation args)
     {
         Guid? inputId = null;
         lock (_faultSync)
@@ -353,8 +354,8 @@ internal sealed class IsolatedAutomationRuntime : IAsyncDisposable
                 CorrelationId = corr,
                 Kind = AutomationTraceEntryKind.CounterChanged,
                 InputId = inputId,
-                InPort = args.Snapshot.InPort,
-                CounterValue = args.Snapshot.Count
+                InPort = args.InPort,
+                CounterValue = args.Count
             });
     }
 

@@ -37,7 +37,7 @@ internal sealed class LocomotiveWhistleAutomationServiceTests
             using var counters = TestRuntimes.Counters(z21, new AppSettings
             {
                 Counter = { CountOfFeedbackPoints = 5, UseTimerFilter = true, TimerIntervalSeconds = 3600 }
-            }, clock);
+            }, clock, eventBus: bus);
             var counted = 0;
             counters.Counted += (_, _) => Interlocked.Increment(ref counted);
             var gateway = new RecordingGateway();

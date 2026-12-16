@@ -10,6 +10,7 @@ using Domain;
 using Interface;
 
 using Microsoft.Extensions.Logging;
+using Moba.Feedback.Base;
 
 using Service;
 using Service.AutomationScheduling;
@@ -186,22 +187,22 @@ public partial class JourneyManager : IJourneyManager
         };
     }
 
-    private void OnInPortCounted(object? sender, InPortCountedEventArgs args)
+    private void OnInPortCounted(object? sender, FeedbackCountedObservation args)
     {
         var handle = _workScheduler.StartOwned(
-            $"journey:feedback:{args.Snapshot.InPort}:{args.Snapshot.Count}:{args.CorrelationId:N}",
+            $"journey:feedback:{args.InPort}:{args.Count}:{args.CorrelationId:N}",
             _project.Id,
             (_, _) => ProcessCountedFeedbackAsync(args),
             CancellationToken.None);
         if (_workScheduler is ProductionAutomationWorkScheduler)
         {
             handle.Completion.Observe(ex =>
-                LogEventProcessingFailed(_logger, ex, args.Snapshot.InPort));
+                LogEventProcessingFailed(_logger, ex, args.InPort));
         }
     }
 
     /// <summary>Starts the workflows of all enabled events of active journeys that match this InPort count.</summary>
-    protected virtual async Task ProcessCountedFeedbackAsync(InPortCountedEventArgs args)
+    protected virtual async Task ProcessCountedFeedbackAsync(FeedbackCountedObservation args)
     {
         ArgumentNullException.ThrowIfNull(args);
         var queuedExecutions = new List<Task<WorkflowExecutionResult>>();
@@ -220,11 +221,9 @@ public partial class JourneyManager : IJourneyManager
                 if (_states.TryGetValue(journey.Id, out var state) && state.IsActive)
                 {
                     var events = journey.EventPlan.Events.Where(item => item.Enabled
-                        && item.InPort == args.Snapshot.InPort && item.Count == args.Snapshot.Count).ToArray();
+                        && item.InPort == args.InPort && item.Count == args.Count).ToArray();
                     if (events.Length == 0) continue;
-                    state.LastFeedbackTime = args.Snapshot.LastFeedbackTime is { } observedAt
-                        ? TimeZoneInfo.ConvertTime(observedAt, _timeProvider.LocalTimeZone).DateTime
-                        : null;
+                    state.LastFeedbackTime = TimeZoneInfo.ConvertTime(args.ObservedAtUtc, _timeProvider.LocalTimeZone).DateTime;
                     matches.Add((journey, state, events, state.Snapshot(), _project));
                 }
             }
@@ -232,7 +231,7 @@ public partial class JourneyManager : IJourneyManager
 
         foreach (var match in matches)
         {
-            PublishTransition(match.Journey, match.Snapshot, JourneyRuntimeTransitionKind.FeedbackAccepted, (int)args.Snapshot.InPort);
+            PublishTransition(match.Journey, match.Snapshot, JourneyRuntimeTransitionKind.FeedbackAccepted, (int)args.InPort);
             OnFeedbackReceived(new JourneyFeedbackEventArgs
             {
                 JourneyId = match.Journey.Id,
@@ -262,7 +261,7 @@ public partial class JourneyManager : IJourneyManager
         JourneySessionState state,
         JourneyEvent[] events,
         Project executionProject,
-        InPortCountedEventArgs args,
+        FeedbackCountedObservation args,
         List<Task<WorkflowExecutionResult>> queuedExecutions,
         List<AutomationWorkHandle> queuedHandles)
     {
@@ -296,7 +295,7 @@ public partial class JourneyManager : IJourneyManager
                     {
                         Project = executionProject,
                         Workflow = workflow,
-                        Context = CreateWorkflowContext(executionProject, journey, state, inPort, resetVersion, journeyEvent.Id, args.CorrelationId),
+                        Context = CreateWorkflowContext(executionProject, journey, state, inPort, resetVersion, journeyEvent.Id, args),
                         Mode = WorkflowRunMode.Live,
                         SourceCorrelationId = args.CorrelationId
                     }
@@ -313,7 +312,14 @@ public partial class JourneyManager : IJourneyManager
         }
     }
 
-    private ActionExecutionContext CreateWorkflowContext(Project executionProject, Journey journey, JourneySessionState state, uint inPort, long resetVersion, Guid eventId, Guid correlationId)
+    private ActionExecutionContext CreateWorkflowContext(
+        Project executionProject,
+        Journey journey,
+        JourneySessionState state,
+        uint inPort,
+        long resetVersion,
+        Guid eventId,
+        FeedbackCountedObservation observation)
     {
         lock (_stateSync)
         {
@@ -329,7 +335,7 @@ public partial class JourneyManager : IJourneyManager
                 JourneyTemplateText = journey.Text,
                 CurrentStationIndex = currentStation is null ? 1 : journey.Stations.IndexOf(currentStation) + 1,
                 FeedbackInPort = inPort,
-                SourceEvent = new FeedbackReceivedEvent((int)inPort, correlationId),
+                SourceEvent = new FeedbackReceivedEvent((int)inPort, observation.CorrelationId, observation.SourceType, observation.VehicleIdentity.LocomotiveId),
                 SourceEventDefinitionId = eventId,
                 ApplyJourneyStopTransition = transition => ApplyStopTransition(journey, state, transition, resetVersion)
             });

@@ -78,6 +78,10 @@ internal class Z21WrapperTests
         var fake = new FakeUdpClientWrapper();
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         var z21 = TestRuntimes.CreateZ21(fake, eventBus);
+        using var counters = TestRuntimes.Counters(
+            z21,
+            new Moba.Common.Configuration.AppSettings { Counter = { CountOfFeedbackPoints = 8, UseTimerFilter = false } },
+            eventBus: eventBus);
         var activations = new List<int>();
         var publishedActivations = new List<int>();
         var sourceCorrelations = new List<Guid>();

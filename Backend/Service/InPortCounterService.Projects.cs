@@ -226,15 +226,34 @@ public sealed partial class InPortCounterService
             return;
         }
 
+        bool startPublishing;
+        var stateEvent = new FeedbackStateChangedEvent(
+            checked((int)occupancy.InPort),
+            occupancy.IsOccupied,
+            occupancy.CorrelationId == Guid.Empty ? Guid.NewGuid() : occupancy.CorrelationId);
+
         lock (_sync)
         {
             if (_disposed || _switchingProject || (_projectStoreFactory is not null && _counterProjectId is null))
             {
                 return;
             }
+
+            if (_publishingCounts)
+            {
+                _pendingCounts.Enqueue((null, stateEvent));
+                return;
+            }
+
+            _pendingCounts.Enqueue((null, stateEvent));
+            _publishingCounts = true;
+            startPublishing = true;
         }
 
-        _ = _eventBus;
+        if (startPublishing)
+        {
+            PublishPendingCounts();
+        }
     }
 
     private void OnSourceHealthChanged(FeedbackSourceHealth _)
