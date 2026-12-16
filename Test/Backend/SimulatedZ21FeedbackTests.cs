@@ -17,7 +17,7 @@ using System.Net;
 /// 1.13, sections 7.1 and 7.2).
 /// </summary>
 [TestFixture]
-internal static class SimulatedZ21FeedbackTests
+internal static partial class SimulatedZ21FeedbackTests
 {
     private const string Subscribe = "08 00 50 00 02 00 00 00";
     private const string SubscribeCombined = "08 00 50 00 03 01 00 00";
@@ -54,7 +54,9 @@ internal static class SimulatedZ21FeedbackTests
         {
             Assert.That(set, Is.EqualTo(SimulatedZ21FeedbackOutcome.Reported));
             Assert.That(cleared, Is.EqualTo(SimulatedZ21FeedbackOutcome.Reported));
-            Assert.That(rig.Feedback, Is.EqualTo(new[] { occupied, inPort <= 80 ? EmptyGroup0 : EmptyGroup1 }));
+            rig.AssertReported(
+                occupied,
+                inPort <= 80 ? EmptyGroup0 : EmptyGroup1);
             Assert.That(rig.Transport.GetOccupiedInPorts(), Is.Empty);
         }
     }
@@ -74,15 +76,13 @@ internal static class SimulatedZ21FeedbackTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(rig.Feedback, Is.EqualTo(new[]
-            {
+            rig.AssertReported(
                 "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00",
                 "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 80",
                 "0F 00 80 00 00 03 00 00 00 00 00 00 00 00 80",
                 "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 80",
                 "0F 00 80 00 01 01 00 00 00 00 00 00 00 00 00",
-                EmptyGroup1
-            }));
+                EmptyGroup1);
             Assert.That(rig.Transport.GetOccupiedInPorts(), Is.EqualTo(Ports1And80));
         }
     }
@@ -161,10 +161,9 @@ internal static class SimulatedZ21FeedbackTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(outcome, Is.EqualTo(SimulatedZ21FeedbackOutcome.NotSubscribed));
-            Assert.That(rig.Feedback, Is.EqualTo(new[]
-            {
-                "0F 00 80 00 00 00 00 00 00 00 00 00 00 00 01", "0F 00 80 00 01 00 00 01 00 00 00 00 00 00 00"
-            }), "Only the polls were answered.");
+            rig.AssertReported(
+                "0F 00 80 00 00 00 00 00 00 00 00 00 00 00 01",
+                "0F 00 80 00 01 00 00 01 00 00 00 00 00 00 00"); // Only the polls were answered.
         }
     }
 
@@ -202,7 +201,8 @@ internal static class SimulatedZ21FeedbackTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(offline, Is.EqualTo(SimulatedZ21FeedbackOutcome.NotConnected));
-            Assert.That(rig.Feedback, Is.EqualTo(new[] { "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00" }));
+            rig.AssertReported(
+                "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00");
         }
     }
 
@@ -242,9 +242,27 @@ internal static class SimulatedZ21FeedbackTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(rig.Feedback, Is.EqualTo(new[] { "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00" }), "Only the in-flight report arrived.");
+            rig.AssertReported(
+                "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00"); // Only the in-flight report arrived.
             Assert.That(afterLogoff, Is.EqualTo(SimulatedZ21FeedbackOutcome.NotSubscribed));
             Assert.That(rig.Transport.GetOccupiedInPorts(), Is.EqualTo(Port2));
+        }
+    }
+
+    [Test]
+    public static async Task SubscribingAgainAfterALogoff_DeliversFeedbackInTheSameSession()
+    {
+        using var rig = await Rig.StartAsync(Subscribe).ConfigureAwait(false);
+        await rig.SendAsync(Logoff).ConfigureAwait(false);
+        await rig.SendAsync(Subscribe).ConfigureAwait(false);
+
+        var outcome = rig.Transport.SetFeedback(1, occupied: true);
+        await rig.FlushAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(outcome, Is.EqualTo(SimulatedZ21FeedbackOutcome.Reported));
+            rig.AssertReported("0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00");
         }
     }
 
@@ -259,21 +277,19 @@ internal static class SimulatedZ21FeedbackTests
         var queued = rig.Transport.SetFeedback(2, occupied: true);
         var dropped = rig.Transport.SetFeedback(3, occupied: true);
         hold.Release.Set();
-        await rig.WaitUntilAsync(() => rig.Feedback.Length == 2).ConfigureAwait(false);
+        await Rig.WaitUntilAsync(() => rig.Feedback.Length == 2).ConfigureAwait(false);
         await rig.SendAsync(PollGroup0).ConfigureAwait(false);
-        await rig.WaitUntilAsync(() => rig.Feedback.Length == 3).ConfigureAwait(false);
+        await Rig.WaitUntilAsync(() => rig.Feedback.Length == 3).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(queued, Is.EqualTo(SimulatedZ21FeedbackOutcome.Reported));
             Assert.That(dropped, Is.EqualTo(SimulatedZ21FeedbackOutcome.Dropped));
             Assert.That(rig.Transport.DroppedReplyCount, Is.EqualTo(1));
-            Assert.That(rig.Feedback, Is.EqualTo(new[]
-            {
+            rig.AssertReported(
                 "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00",
                 "0F 00 80 00 00 03 00 00 00 00 00 00 00 00 00",
-                "0F 00 80 00 00 07 00 00 00 00 00 00 00 00 00"
-            }));
+                "0F 00 80 00 00 07 00 00 00 00 00 00 00 00 00");
         }
     }
 
@@ -291,15 +307,14 @@ internal static class SimulatedZ21FeedbackTests
         };
 
         rig.Transport.SetFeedback(1, occupied: true);
-        await rig.WaitUntilAsync(() => rig.Feedback.Length == 2).ConfigureAwait(false);
+        await Rig.WaitUntilAsync(() => rig.Feedback.Length == 2).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(outcomes, Is.EqualTo(new[] { SimulatedZ21FeedbackOutcome.Reported }));
-            Assert.That(rig.Feedback, Is.EqualTo(new[]
-            {
-                "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00", "0F 00 80 00 00 01 01 00 00 00 00 00 00 00 00"
-            }));
+            rig.AssertReported(
+                "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00",
+                "0F 00 80 00 00 01 01 00 00 00 00 00 00 00 00");
         }
     }
 
@@ -356,7 +371,7 @@ internal static class SimulatedZ21FeedbackTests
         var transition = Task.Run(() => reconnect
             ? rig.Transport.ConnectAsync(SimulatedZ21Address.SimulatorAddress)
             : rig.Transport.StopAsync());
-        await rig.WaitUntilAsync(() => !rig.Transport.IsConnected).ConfigureAwait(false);
+        await Rig.WaitUntilAsync(() => !rig.Transport.IsConnected).ConfigureAwait(false);
         var outcome = rig.Transport.SetFeedback(80, occupied: true);
         var endedBeforeTheDelivery = transition.IsCompleted;
         hold.Release.Set();
@@ -369,10 +384,9 @@ internal static class SimulatedZ21FeedbackTests
         {
             Assert.That(endedBeforeTheDelivery, Is.False, "The injection ran inside the transition.");
             Assert.That(outcome, Is.EqualTo(SimulatedZ21FeedbackOutcome.NotConnected));
-            Assert.That(rig.Feedback, Is.EqualTo(new[]
-            {
-                "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00", "0F 00 80 00 00 03 00 00 00 00 00 00 00 00 80"
-            }), "The in-flight report, then only the poll reply of the new session.");
+            rig.AssertReported(
+                "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00",
+                "0F 00 80 00 00 03 00 00 00 00 00 00 00 00 80"); // The in-flight report, then only the poll reply of the new session.
         }
     }
 
@@ -385,7 +399,7 @@ internal static class SimulatedZ21FeedbackTests
         Assert.That(hold.Entered.Wait(Timeout), Is.True);
 
         var first = Task.Run(rig.Transport.Dispose);
-        await rig.WaitUntilAsync(() => !rig.Transport.IsConnected).ConfigureAwait(false);
+        await Rig.WaitUntilAsync(() => !rig.Transport.IsConnected).ConfigureAwait(false);
         var second = Task.Run(rig.Transport.Dispose);
         Assert.Throws<ObjectDisposedException>(() => rig.Transport.SetFeedback(2, occupied: true));
         var returnedEarly = await Task.WhenAny(first, second, Task.Delay(200)).ConfigureAwait(false);
@@ -415,14 +429,12 @@ internal static class SimulatedZ21FeedbackTests
         hold.Release.Set();
         await rig.FlushAsync().ConfigureAwait(false);
 
-        Assert.That(rig.Feedback, Is.EqualTo(new[]
-        {
+        rig.AssertReported(
             "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00",
             EmptyGroup1,
             "0F 00 80 00 01 01 00 00 00 00 00 00 00 00 00",
             "0F 00 80 00 00 01 00 00 00 00 00 00 00 00 00",
-            EmptyGroup0
-        }));
+            EmptyGroup0);
     }
 
     [Test]
@@ -462,10 +474,9 @@ internal static class SimulatedZ21FeedbackTests
         selector.Received += (_, _) => Interlocked.Increment(ref received);
         await selector.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
         await selector.SendAsync(FrameTestData.Hex(Subscribe)).ConfigureAwait(false);
-        ISimulatedZ21Feedback retained = simulated;
 
         await selector.ConnectAsync(IPAddress.Parse("192.168.0.111")).ConfigureAwait(false);
-        var outcome = retained.SetFeedback(1, occupied: true);
+        var outcome = simulated.SetFeedback(1, occupied: true);
 
         using (Assert.EnterMultipleScope())
         {
@@ -476,7 +487,7 @@ internal static class SimulatedZ21FeedbackTests
         }
     }
 
-    private sealed class Hold : IDisposable
+    private sealed partial class Hold : IDisposable
     {
         public ManualResetEventSlim Entered { get; } = new();
 
@@ -489,7 +500,7 @@ internal static class SimulatedZ21FeedbackTests
         }
     }
 
-    private sealed class Rig : IDisposable
+    private sealed partial class Rig : IDisposable
     {
         private readonly ConcurrentQueue<byte[]> _received = new();
         private Hold? _hold;
@@ -535,7 +546,7 @@ internal static class SimulatedZ21FeedbackTests
             await WaitUntilAsync(() => _received.Count(frame => frame[2] == 0x10) > before).ConfigureAwait(false);
         }
 
-        public async Task WaitUntilAsync(Func<bool> condition)
+        public static async Task WaitUntilAsync(Func<bool> condition)
         {
             var deadline = DateTime.UtcNow + Timeout;
             while (!condition())
@@ -545,7 +556,13 @@ internal static class SimulatedZ21FeedbackTests
             }
         }
 
-        public void Dispose() => Transport.Dispose();
+        public void AssertReported(params string[] expected) => Assert.That(Feedback, Is.EqualTo(expected));
+
+        public void Dispose()
+        {
+            _hold?.Dispose();
+            Transport.Dispose();
+        }
 
         private void OnReceived(object? sender, UdpReceivedEventArgs e)
         {

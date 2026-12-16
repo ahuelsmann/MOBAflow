@@ -4,7 +4,6 @@ namespace Moba.Test.Backend;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Moba.Backend.Interface;
-using Moba.Backend.Service;
 using Moba.Backend.Simulation;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
