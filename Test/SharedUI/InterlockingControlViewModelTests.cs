@@ -240,21 +240,22 @@ internal static partial class InterlockingControlViewModelTests
         fixture.Runtime.Verify(runtime => runtime.DisposeAsync(), Times.Never);
     }
 
+    private const string TimeoutText =
+        "The turnout did not confirm the command within 5 seconds. Check the turnout, then try again.";
+
     [Test]
-    public static void TurnoutCommandTimeout_EnablesTheTurnoutButtonsAgain()
+    public static async Task TurnoutCommandTimeout_ShowsTheTimeoutAndLetsTheOperatorCommandAgain()
     {
         // Arrange
         var fixture = CreateFixture();
-        var viewModel = fixture.CreateViewModel();
-        viewModel.StartObserving();
-        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
-        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
-            TurnoutSnapshot(fixture, 1, TurnoutLifecycle.Pending), true, Guid.NewGuid(), "turnout.command.pending"));
+        var viewModel = await StartWithPendingCommandAsync(fixture).ConfigureAwait(false);
         var whilePending = viewModel.CanOperateTurnout;
 
         // Act
         fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
-            TurnoutSnapshot(fixture, 2, TurnoutLifecycle.Failed), true, Guid.NewGuid(), "turnout.confirmation.timeout"));
+            TurnoutSnapshot(fixture, 3, TurnoutLifecycle.Failed), false, Guid.NewGuid(), "turnout.confirmation.timeout"));
+        var canExecute = viewModel.SetTurnoutStraightCommand.CanExecute(null);
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
 
         // Assert
         using (Assert.EnterMultipleScope())
@@ -262,7 +263,71 @@ internal static partial class InterlockingControlViewModelTests
             Assert.That(whilePending, Is.False);
             Assert.That(viewModel.Turnouts.Single().State, Is.EqualTo("Failed"));
             Assert.That(viewModel.CanOperateTurnout, Is.True);
+            Assert.That(canExecute, Is.True);
+            fixture.Runtime.Verify(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
+    }
+
+    [Test]
+    public static async Task TurnoutCommandTimeout_ReplacesThePendingMessageOfTheShownCommand()
+    {
+        var fixture = CreateFixture();
+        var viewModel = await StartWithPendingCommandAsync(fixture).ConfigureAwait(false);
+
+        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
+            TurnoutSnapshot(fixture, 3, TurnoutLifecycle.Failed), false, Guid.NewGuid(), "turnout.confirmation.timeout"));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(viewModel.StatusCode, Is.EqualTo("turnout.confirmation.timeout"));
+        Assert.That(viewModel.StatusText, Is.EqualTo(TimeoutText));
+    }
+
+    [Test]
+    public static void TurnoutCommandTimeout_DoesNotOverwriteAnUnrelatedMessage()
+    {
+        var fixture = CreateFixture();
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+        var before = viewModel.StatusText;
+
+        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
+            TurnoutSnapshot(fixture, 3, TurnoutLifecycle.Failed), false, Guid.NewGuid(), "turnout.confirmation.timeout"));
+
+        Assert.That(viewModel.StatusText, Is.EqualTo(before));
+    }
+
+    [TestCase("turnout.confirmed", TestName = "{m}(turnout.confirmed)")]
+    [TestCase("turnout.observed", TestName = "{m}(turnout.observed)")]
+    public static async Task TurnoutConfirmation_ReplacesThePendingMessageOfTheShownCommand(string code)
+    {
+        var fixture = CreateFixture();
+        var viewModel = await StartWithPendingCommandAsync(fixture).ConfigureAwait(false);
+
+        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
+            TurnoutSnapshot(fixture, 3, TurnoutLifecycle.Confirmed), true, Guid.NewGuid(), code));
+
+        Assert.That(viewModel.StatusText, Is.EqualTo("The turnout confirmed the command."));
+    }
+
+    private static async Task<InterlockingControlViewModel> StartWithPendingCommandAsync(Fixture fixture)
+    {
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TurnoutCoordinatorResult(
+                TurnoutCoordinatorStatus.Pending,
+                "turnout.command.pending",
+                "The semantic turnout command was dispatched and is awaiting confirmation.",
+                Guid.NewGuid(),
+                TurnoutSnapshot(fixture, 1, TurnoutLifecycle.Pending)));
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
+            TurnoutSnapshot(fixture, 2, TurnoutLifecycle.Pending), false, Guid.NewGuid(), "turnout.command.requested"));
+        return viewModel;
     }
 
     private static InterlockingRuntimeState TurnoutSnapshot(Fixture fixture, int revision, TurnoutLifecycle lifecycle) =>
