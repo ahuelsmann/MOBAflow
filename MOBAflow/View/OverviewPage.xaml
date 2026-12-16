@@ -200,6 +200,23 @@
                                 <Run Text="{x:Bind SystemStatus.RemoteSnapshotStatusText, Mode=OneWay}" />
                             </TextBlock>
                         </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Ellipse
+                                Width="12"
+                                Height="12"
+                                Margin="2,0"
+                                VerticalAlignment="Center"
+                                Fill="{x:Bind SystemStatus.FeedbackSourcesIsHealthy, Mode=OneWay, Converter={StaticResource BoolToAccentBrushConverter}, ConverterParameter={Binding ElementName=PageRoot}}" />
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                AutomationProperties.LiveSetting="Polite"
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                TextWrapping="Wrap"
+                                ToolTipService.ToolTip="{x:Bind SystemStatus.FeedbackSourcesStatusText, Mode=OneWay}">
+                                <Run Text="Feedback modules: " />
+                                <Run Text="{x:Bind SystemStatus.FeedbackSourcesStatusText, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel Spacing="8">
                         <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="Connected clients" />

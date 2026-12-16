@@ -327,7 +327,11 @@ internal sealed class Z21ReceiveTests
     [Test]
     public static async Task RBusFeedback_OfModules9And10_ReportsEachChangeOnce_AndLeavesOtherModulesAlone()
     {
-        using var harness = new Harness(attachCounters: true);
+        var harness = new Harness();
+        using var counters = TestRuntimes.Counters(
+            harness.Z21,
+            new Moba.Common.Configuration.AppSettings { Counter = { CountOfFeedbackPoints = 160, UseTimerFilter = false } },
+            eventBus: harness.EventBus);
         byte[] module1And9 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0];
         byte[] module1And9And10 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x80];
         byte[] module1And10 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0x80];
@@ -360,7 +364,11 @@ internal sealed class Z21ReceiveTests
     [Test]
     public static async Task RBusFeedback_Malformed_IsIgnored_AndKeepsTheLastState()
     {
-        using var harness = new Harness(attachCounters: true);
+        var harness = new Harness();
+        using var counters = TestRuntimes.Counters(
+            harness.Z21,
+            new Moba.Common.Configuration.AppSettings { Counter = { CountOfFeedbackPoints = 160, UseTimerFilter = false } },
+            eventBus: harness.EventBus);
         harness.Udp.RaiseReceived(RBusGroup0(0x01));
         harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00]);
         harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -381,15 +389,15 @@ internal sealed class Z21ReceiveTests
         0x00, 0x00, 0x00, 0x00, 0x00
     ];
 
-    private sealed class Harness : IDisposable
+    private sealed class Harness
     {
         private readonly Lock _lock = new();
         private readonly List<IEvent> _events = [];
-        private readonly InPortCounterService? _counters;
 
-        public Harness(Z21Monitor? monitor = null, Action? blockFirstTurnout = null, bool attachCounters = false)
+        public Harness(Z21Monitor? monitor = null, Action? blockFirstTurnout = null)
         {
             var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+            EventBus = eventBus;
             Subscribe<Z21ConnectionEstablishedEvent>(eventBus);
             Subscribe<XBusStatusChangedEvent>(eventBus);
             Subscribe<LocomotiveInfoChangedEvent>(eventBus);
@@ -408,16 +416,9 @@ internal sealed class Z21ReceiveTests
                 Record(@event);
             });
             Z21 = TestRuntimes.CreateZ21(Udp, eventBus, trafficMonitor: monitor);
-            if (attachCounters)
-            {
-                _counters = TestRuntimes.Counters(
-                    Z21,
-                    new Moba.Common.Configuration.AppSettings { Counter = { CountOfFeedbackPoints = 160, UseTimerFilter = false } },
-                    eventBus: eventBus);
-            }
         }
 
-        public void Dispose() => _counters?.Dispose();
+        public EventBus EventBus { get; }
 
         public FakeUdpClientWrapper Udp { get; } = new();
 

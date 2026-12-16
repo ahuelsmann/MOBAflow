@@ -25,6 +25,7 @@ internal sealed class UnifiedFeedbackConsumersTests
     public async Task NonZ21Project_IgnoresUnconfiguredRBusTraffic_WhileModularSourceDrivesAllConsumers()
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var receivedEvents = new List<FeedbackReceivedEvent>();
         using var udp = new FakeUdpClientWrapper();
         var z21 = TestRuntimes.CreateZ21(udp, eventBus);
         try
@@ -129,7 +130,6 @@ internal sealed class UnifiedFeedbackConsumersTests
             await using var interlockingLifetime = interlocking.ConfigureAwait(false);
             await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
 
-            var receivedEvents = new List<FeedbackReceivedEvent>();
             var stateEvents = new List<FeedbackStateChangedEvent>();
             var countedObservations = new List<FeedbackCountedObservation>();
             eventBus.Subscribe<FeedbackReceivedEvent>(receivedEvents.Add);
@@ -178,6 +178,8 @@ internal sealed class UnifiedFeedbackConsumersTests
         {
             await z21.DisposeAsync().ConfigureAwait(false);
         }
+
+        Assert.That(receivedEvents, Has.Count.EqualTo(1), "Draining Z21 pipeline must not surface ignored R-BUS InPort 5 traffic.");
     }
 
     [Test]
@@ -224,9 +226,7 @@ internal sealed class UnifiedFeedbackConsumersTests
             Assert.That(counted[0].SourceType, Is.EqualTo(FeedbackSourceType.Occupancy));
             Assert.That(received, Has.Count.EqualTo(1));
             Assert.That(received[0].InPort, Is.EqualTo(3));
-            Assert.That(states, Has.Count.EqualTo(1));
-            Assert.That(states[0].InPort, Is.EqualTo(3));
-            Assert.That(states[0].IsActive, Is.True);
+            Assert.That(states, Is.Empty, "Simulated counter pulse must not mutate live interlocking occupancy.");
         }
     }
 

@@ -198,7 +198,11 @@ public sealed class ProjectDiagnosticsService(
         Project project,
         List<ProjectDiagnostic> diagnostics)
     {
-        foreach (var duplicateSourceGroup in project.FeedbackSources
+        var nonNullSources = (project.FeedbackSources ?? [])
+            .Where(source => source is not null)
+            .ToArray();
+
+        foreach (var duplicateSourceGroup in nonNullSources
                      .GroupBy(source => source.ResolveSourceInstanceId(), StringComparer.Ordinal)
                      .Where(group => group.Count() > 1)
                      .OrderBy(group => group.Key, StringComparer.Ordinal))
@@ -218,7 +222,7 @@ public sealed class ProjectDiagnosticsService(
         var channelEntries = new List<(string InstanceId, string Channel, FeedbackSourceDefinition Source)>();
         var configuredLimit = Math.Max(0, _settings.Counter.CountOfFeedbackPoints);
 
-        foreach (var source in project.FeedbackSources)
+        foreach (var source in nonNullSources)
         {
             var instanceId = source.ResolveSourceInstanceId();
             var displayName = string.IsNullOrWhiteSpace(source.Name) ? instanceId : source.Name.Trim();
@@ -249,9 +253,27 @@ public sealed class ProjectDiagnosticsService(
                 });
             }
 
+            if (source.PortMappings is null)
+            {
+                continue;
+            }
+
             for (var index = 0; index < source.PortMappings.Count; index++)
             {
                 var mapping = source.PortMappings[index];
+                if (mapping is null)
+                {
+                    diagnostics.Add(new ProjectDiagnostic(
+                        $"feedback:port:null:{source.Id:N}:{index}",
+                        ProjectDiagnosticSeverity.Error,
+                        "Feedback",
+                        $"Feedback source '{displayName}' contains an empty port mapping entry.",
+                        [source.Id])
+                    {
+                        RuleCode = "FB001"
+                    });
+                    continue;
+                }
                 if (string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
                 {
                     diagnostics.Add(new ProjectDiagnostic(
@@ -315,10 +337,10 @@ public sealed class ProjectDiagnosticsService(
             });
         }
 
-        foreach (var group in project.FeedbackSources
-                     .Where(source => source.IsEnabled)
+        foreach (var group in nonNullSources
+                     .Where(source => source.IsEnabled && source.PortMappings is not null)
                      .SelectMany(source => source.PortMappings
-                         .Where(mapping => mapping.InPort > 0)
+                         .Where(mapping => mapping is not null && mapping.InPort > 0)
                          .Select(mapping => (Source: source, Mapping: mapping)))
                      .GroupBy(item => item.Mapping.InPort)
                      .Where(group => group.Count() > 1 && group.Any(item => !item.Mapping.AllowSharedInPort))
@@ -344,7 +366,7 @@ public sealed class ProjectDiagnosticsService(
         }
 
         var knownLocomotives = project.Locomotives.Select(locomotive => locomotive.Id).ToHashSet();
-        foreach (var binding in project.FeedbackVehicleBindings)
+        foreach (var binding in (project.FeedbackVehicleBindings ?? []).Where(binding => binding is not null))
         {
             if (binding.LocomotiveId != Guid.Empty && knownLocomotives.Contains(binding.LocomotiveId))
             {

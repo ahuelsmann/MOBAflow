@@ -97,10 +97,6 @@ public sealed partial class MobaRuntimeService
             _lastLocomotiveFunctionCommandAt.Clear();
         }
 
-        // Once SelectProjectAsync has committed the store swap, finish configuring the project's
-        // feedback sources so the activated project and its counter sources stay consistent.
-        await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, CancellationToken.None).ConfigureAwait(false);
-
         // Runtime executes against an isolated deep copy of the editor project. This keeps editor
         // and execution state fully separated: edits made in the UI after activation do not leak
         // into the running session, and runtime mutations never touch the live editor model.
@@ -112,6 +108,10 @@ public sealed partial class MobaRuntimeService
 
         var nextContext = new ActiveProjectContext(activeProject, journeyManager);
         ReplaceActiveProjectContext(nextContext);
+
+        // Once SelectProjectAsync has committed the store swap and the new context holds the target
+        // ProjectId, finish configuring feedback sources without emitting an early intermediate snapshot.
+        await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, publishSnapshot: false, CancellationToken.None).ConfigureAwait(false);
 
         await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, cancellationToken).ConfigureAwait(false);
         if (_z21.IsConnected)

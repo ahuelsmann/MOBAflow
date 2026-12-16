@@ -22,14 +22,14 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
     private FeedbackSourceHealth _currentHealth;
     private bool _disposed;
 
-    public Z21OccupancyFeedbackSource(IZ21 z21, FeedbackSourceConfig config)
+    public Z21OccupancyFeedbackSource(IZ21 z21, FeedbackSourceConfig config, bool isDefaultOneToOne = false)
     {
         ArgumentNullException.ThrowIfNull(z21);
         ArgumentNullException.ThrowIfNull(config);
 
         _z21 = z21;
         SourceInstanceId = config.SourceInstanceId;
-        _isDefaultOneToOne = string.Equals(config.SourceInstanceId, DefaultSourceInstanceId, StringComparison.Ordinal);
+        _isDefaultOneToOne = isDefaultOneToOne;
         _channelToInPorts = config.PortMappings
             .Where(mapping => mapping.InPort > 0 && !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
             .GroupBy(mapping => mapping.TechnicalChannel.Trim(), StringComparer.OrdinalIgnoreCase)
@@ -105,6 +105,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        var channel = feedback.InPort.ToString(CultureInfo.InvariantCulture);
         foreach (var mappedInPort in ResolveMappedPorts(feedback.InPort))
         {
             ObservationProduced?.Invoke(new FeedbackRawObservation(
@@ -118,7 +119,8 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 SourceInstanceId,
                 mappedInPort,
                 IsOccupied: true,
-                feedback.CorrelationId));
+                feedback.CorrelationId,
+                channel));
         }
     }
 
@@ -129,6 +131,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
         var resolvedCorrelation = correlationId == Guid.Empty ? Guid.NewGuid() : correlationId;
         foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
         {
@@ -136,7 +139,8 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 SourceInstanceId,
                 mappedInPort,
                 IsOccupied: false,
-                resolvedCorrelation));
+                resolvedCorrelation,
+                channel));
         }
     }
 

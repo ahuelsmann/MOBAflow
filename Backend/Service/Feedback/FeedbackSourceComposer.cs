@@ -67,13 +67,18 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
 
     public IReadOnlyList<FeedbackSourceBindingPlan> Compose(Project? project)
     {
+        var vehicleBindings = (project?.FeedbackVehicleBindings ?? [])
+            .Where(binding => binding is not null)
+            .ToArray();
+
         if (project is null || project.FeedbackSources.Count == 0)
         {
-            return [ComposeDefaultZ21Plan(project?.FeedbackVehicleBindings ?? [])];
+            return [ComposeDefaultZ21Plan(vehicleBindings)];
         }
 
-        var vehicleBindings = project.FeedbackVehicleBindings.ToArray();
-        var enabledSources = project.FeedbackSources.Where(source => source.IsEnabled).ToArray();
+        var enabledSources = project.FeedbackSources
+            .Where(source => source is not null && source.IsEnabled)
+            .ToArray();
         var collidedPorts = FindUnapprovedSharedInPorts(enabledSources);
         var plans = new List<FeedbackSourceBindingPlan>(enabledSources.Length);
         var seenInstanceIds = new HashSet<string>(StringComparer.Ordinal);
@@ -82,6 +87,19 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         {
             var instanceId = definition.ResolveSourceInstanceId();
             var displayName = string.IsNullOrWhiteSpace(definition.Name) ? instanceId : definition.Name.Trim();
+
+            if (string.Equals(instanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal) ||
+                string.Equals(instanceId, "__simulated__", StringComparison.Ordinal))
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.reserved_source_instance_id",
+                    $"Feedback source instance ID '{instanceId}' is reserved for internal runtime use."));
+                continue;
+            }
 
             if (!seenInstanceIds.Add(instanceId))
             {
@@ -92,6 +110,37 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     vehicleBindings,
                     "feedback.duplicate_source_instance",
                     $"Duplicate feedback source instance '{instanceId}'."));
+                continue;
+            }
+
+            if (definition.PortMappings is null || definition.PortMappings.Any(mapping => mapping is null))
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.invalid_port_mapping",
+                    $"Feedback source '{displayName}' contains an invalid null port mapping."));
+                continue;
+            }
+
+            var duplicateChannel = definition.PortMappings
+                .Where(mapping => !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
+                .Select(mapping => mapping.TechnicalChannel.Trim())
+                .GroupBy(channel => channel, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(group => group.Count() > 1)
+                ?.Key;
+
+            if (duplicateChannel is not null)
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.duplicate_technical_channel",
+                    $"Technical channel '{duplicateChannel}' is mapped more than once on '{displayName}'."));
                 continue;
             }
 
@@ -204,7 +253,7 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             FeedbackSourceType.Occupancy,
             fingerprint,
             vehicleBindings,
-            () => _providers[Z21OccupancyFeedbackSource.ProviderKeyName].Create(config));
+            () => new Z21OccupancyFeedbackSource(_z21, config, isDefaultOneToOne: true));
     }
 
     private static HashSet<uint> FindUnapprovedSharedInPorts(FeedbackSourceDefinition[] enabledSources)
@@ -212,9 +261,14 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         var mappingsByPort = new Dictionary<uint, List<FeedbackPortMapping>>();
         foreach (var source in enabledSources)
         {
+            if (source.PortMappings is null)
+            {
+                continue;
+            }
+
             foreach (var mapping in source.PortMappings)
             {
-                if (mapping.InPort == 0)
+                if (mapping is null || mapping.InPort == 0)
                 {
                     continue;
                 }
@@ -280,7 +334,7 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                      .ThenBy(m => m.TechnicalChannel, StringComparer.Ordinal))
         {
             builder.Append('|')
-                .Append(mapping.TechnicalChannel.Trim()).Append("->")
+                .Append(mapping.TechnicalChannel?.Trim() ?? string.Empty).Append("->")
                 .Append(mapping.InPort).Append(':')
                 .Append(mapping.AllowSharedInPort ? 'S' : 'E');
         }

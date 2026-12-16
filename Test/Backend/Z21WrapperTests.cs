@@ -125,7 +125,7 @@ internal class Z21WrapperTests
         packet[5] = 0b0011_0000;
 
         fake.RaiseReceived(packet);
-        await z21.DisposeAsync();
+        await z21.DisposeAsync().ConfigureAwait(false);
 
         Assert.That(activations, Is.EqualTo(new[] { 5, 6 }));
     }

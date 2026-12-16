@@ -31,6 +31,11 @@ public sealed partial class MauiViewModel
 
     public string TrackPowerStatusResourceKey => IsTrackPowerOn ? "RailwayWarning" : "RailwayDanger";
 
+    public string FeedbackSourcesIndicatorResourceKey =>
+        FeedbackSources.Any(source => source.State == Domain.FeedbackSourceConnectionState.Faulted) ? "RailwayDanger"
+        : FeedbackSources.Count > 0 && FeedbackSources.All(source => source.State == Domain.FeedbackSourceConnectionState.Connected) ? "RailwayAccent"
+        : "RailwayWarning";
+
     partial void OnIsConnectedChanged(bool value)
     {
         if (value)

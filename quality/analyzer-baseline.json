@@ -5935,7 +5935,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2000",
       "path": "Test/Backend/Z21WrapperTests.cs",
-      "count": 9
+      "count": 8
     },
     {
       "project": "Test",

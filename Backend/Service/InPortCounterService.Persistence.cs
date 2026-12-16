@@ -136,6 +136,8 @@ public sealed partial class InPortCounterService
         foreach (var inPort in _counters.Keys.Where(inPort => inPort > count).ToArray())
         {
             _counters.Remove(inPort);
+            _occupiedMappingsByPort.Remove(inPort);
+            _clearMappingsByPort.Remove(inPort);
             // Keep the revision after removal so re-adding cannot revive an old activation.
             _inputRevisions[inPort] = _inputRevisions.GetValueOrDefault(inPort) + 1;
         }

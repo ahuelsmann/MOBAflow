@@ -8,4 +8,5 @@ public sealed record FeedbackOccupancyChanged(
     string SourceInstanceId,
     uint InPort,
     bool IsOccupied,
-    Guid CorrelationId);
+    Guid CorrelationId,
+    string? TechnicalChannel = null);

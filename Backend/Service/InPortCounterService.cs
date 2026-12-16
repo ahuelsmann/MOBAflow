@@ -23,7 +23,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly IEventBus _eventBus;
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
-    private readonly Queue<(FeedbackCountedObservation? Counted, IEvent? BusEvent)> _pendingCounts = new();
+    private readonly Queue<PendingPublication> _pendingCounts = new();
     private EventHandler<FeedbackCountedObservation>? _journeyFeedbackHandler;
     private long _generation;
     private bool _publishingCounts;
@@ -185,7 +185,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Injects a normalized simulated occupancy observation directly into the unified feedback pipeline
-    /// without going through Z21 hardware diagnostics.
+    /// without mutating live interlocking occupancy state or calling Z21 hardware diagnostics.
     /// </summary>
     public void SimulateFeedback(int inPort)
     {
@@ -202,18 +202,20 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             FeedbackVehicleIdentity.None,
             correlationId);
 
-        OnObservationProduced(observation);
-        OnSourceOccupancyChanged(new FeedbackOccupancyChanged("__simulated__", observation.InPort, true, correlationId));
+        OnObservationProducedCore(registration: null, observation);
     }
 
-    private void OnObservationProduced(FeedbackRawObservation observation)
+    private void OnObservationProducedCore(ActiveSourceRegistration? registration, FeedbackRawObservation observation)
     {
         ArgumentNullException.ThrowIfNull(observation);
         var nowUtc = _timeProvider.GetUtcNow();
         bool startPublishing;
         lock (_sync)
         {
-            if (_disposed || observation.InPort == 0 || _switchingProject
+            if (_disposed
+                || observation.InPort == 0
+                || _switchingProject
+                || (registration is not null && registration.IsDetached)
                 || (_projectStoreFactory is not null && _counterProjectId is null))
             {
                 return;
@@ -255,6 +257,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             observation.SourceType,
             observation.VehicleIdentity.LocomotiveId);
 
+        var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
             ? nowUtc - lastFeedbackTime
             : (TimeSpan?)null;
@@ -262,7 +265,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             && elapsed.HasValue
             && elapsed.Value.TotalSeconds < _settings.Counter.TimerIntervalSeconds)
         {
-            _pendingCounts.Enqueue((null, receivedEvent));
+            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard));
             return;
         }
 
@@ -270,7 +273,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         if (previous.Count == ulong.MaxValue)
         {
             LogCounterSaturated(_logger, inPort);
-            _pendingCounts.Enqueue((null, receivedEvent));
+            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard));
             return;
         }
 
@@ -292,17 +295,19 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             observation.SourceInstanceId,
             observation.CorrelationId,
             observation.VehicleIdentity,
-            _generation,
-            _inputRevisions.GetValueOrDefault(inPort));
-        _pendingCounts.Enqueue((counted, receivedEvent));
+            guard.Generation,
+            guard.InputRevision);
+        _pendingCounts.Enqueue(new PendingPublication(counted, receivedEvent, guard));
     }
 
     private void PublishPendingCounts()
     {
         while (true)
         {
-            (FeedbackCountedObservation? Counted, IEvent? BusEvent) next;
+            PendingPublication? next;
             EventHandler<FeedbackCountedObservation>? journeyHandler;
+            bool shouldPublishCounted;
+            bool shouldPublishBusEvent;
             lock (_sync)
             {
                 if (!_pendingCounts.TryDequeue(out next))
@@ -311,10 +316,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                     return;
                 }
 
+                var guardValid = next.Guard is not { } guard || IsGuardCurrentLocked(guard);
+                shouldPublishCounted = guardValid && next.Counted is not null;
+                shouldPublishBusEvent = guardValid && next.BusEvent is not null;
                 journeyHandler = _journeyFeedbackHandler;
             }
 
-            if (next.Counted is { } counted)
+            if (shouldPublishCounted && next.Counted is { } counted)
             {
                 foreach (var subscriber in Delegate.EnumerateInvocationList(Counted))
                 {
@@ -327,12 +335,20 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 PublishSnapshotChanged();
             }
 
-            if (next.BusEvent is { } busEvent)
+            if (shouldPublishBusEvent && next.BusEvent is { } busEvent)
             {
                 PublishBusEvent(busEvent);
             }
         }
     }
+
+    private bool IsGuardCurrentLocked(ObservationGuard guard) =>
+        !_disposed
+        && !_switchingProject
+        && (_projectStoreFactory is null || _counterProjectId is not null)
+        && guard.Generation == _generation
+        && _counters.ContainsKey(guard.InPort)
+        && guard.InputRevision == _inputRevisions.GetValueOrDefault(guard.InPort);
 
     private void PublishBusEvent(IEvent busEvent)
     {
@@ -408,6 +424,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _disposed = true;
             _pendingCounts.Clear();
             _feedbackBeforeLoad.Clear();
+            _occupiedMappingsByPort.Clear();
+            _clearMappingsByPort.Clear();
             _journeyFeedbackHandler = null;
             sourcesToDispose = DetachAllSourcesLocked();
         }
@@ -420,4 +438,11 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         _settings.Counter.FeedbackPointsChanged -= OnFeedbackPointsChanged;
         GC.SuppressFinalize(this);
     }
+
+    private sealed record PendingPublication(
+        FeedbackCountedObservation? Counted,
+        IEvent? BusEvent,
+        ObservationGuard? Guard = null);
+
+    private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);
 }

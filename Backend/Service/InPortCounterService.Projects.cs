@@ -4,13 +4,17 @@ namespace Moba.Backend.Service;
 using Common.Events;
 using Contracts.Runtime;
 using Domain;
+using Feedback;
 using Interface;
+using Microsoft.Extensions.Logging;
 using Moba.Feedback.Base;
 
 public sealed partial class InPortCounterService
 {
     private readonly Func<Guid, IInPortCounterStore>? _projectStoreFactory;
     private readonly List<ActiveSourceRegistration> _activeSources = [];
+    private readonly Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> _occupiedMappingsByPort = [];
+    private readonly Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> _clearMappingsByPort = [];
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
     private bool _switchingProject;
@@ -25,21 +29,14 @@ public sealed partial class InPortCounterService
         if (_projectStoreFactory is null || _counterProjectId == projectId) return;
         cancellationToken.ThrowIfCancellationRequested();
         Task<bool>? previousLoad;
-        List<IFeedbackSource> sourcesToDispose;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _switchingProject = true;
             previousLoad = _loadTask;
-            sourcesToDispose = DetachAllSourcesLocked();
-            _configuredProjectId = null;
         }
 
-        foreach (var source in sourcesToDispose)
-        {
-            source.Dispose();
-        }
-
+        List<IFeedbackSource> sourcesToDispose = [];
         try
         {
             if (previousLoad is not null)
@@ -55,6 +52,10 @@ public sealed partial class InPortCounterService
             var store = _projectStoreFactory(projectId);
             lock (_sync)
             {
+                sourcesToDispose = DetachAllSourcesLocked();
+                _configuredProjectId = null;
+                _occupiedMappingsByPort.Clear();
+                _clearMappingsByPort.Clear();
                 _store = store;
                 _counterProjectId = projectId;
                 _initialized = false;
@@ -72,6 +73,11 @@ public sealed partial class InPortCounterService
                 _switchingProject = false;
             }
 
+            foreach (var source in sourcesToDispose)
+            {
+                source.Dispose();
+            }
+
             // The store swap is committed. Finish its load so the runtime can activate the same project,
             // even if this caller cancels; cancellation remains honored before the swap.
             await TryInitializeAsync(CancellationToken.None).ConfigureAwait(false);
@@ -86,7 +92,10 @@ public sealed partial class InPortCounterService
     /// Reconciles active feedback sources for <paramref name="project"/> in place by
     /// <c>(SourceInstanceId, ConfigFingerprint)</c>, retaining unchanged sources across routine edits.
     /// </summary>
-    public Task ConfigureProjectSourcesAsync(Project project, CancellationToken cancellationToken = default)
+    public Task ConfigureProjectSourcesAsync(Project project, CancellationToken cancellationToken = default) =>
+        ConfigureProjectSourcesAsync(project, publishSnapshot: true, cancellationToken);
+
+    internal Task ConfigureProjectSourcesAsync(Project project, bool publishSnapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
         cancellationToken.ThrowIfCancellationRequested();
@@ -94,10 +103,16 @@ public sealed partial class InPortCounterService
         List<IFeedbackSource> toDispose;
         List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> toUpdateBindings;
         bool changed;
+        bool startPublishing;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             (toDispose, toUpdateBindings, changed) = ReconcileSourcesLocked(project);
+            startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
+            if (startPublishing)
+            {
+                _publishingCounts = true;
+            }
         }
 
         foreach (var source in toDispose)
@@ -110,7 +125,12 @@ public sealed partial class InPortCounterService
             source.UpdateVehicleBindings(bindings);
         }
 
-        if (changed)
+        if (startPublishing)
+        {
+            PublishPendingCounts();
+        }
+
+        if (publishSnapshot && changed)
         {
             PublishSnapshotChanged();
         }
@@ -157,6 +177,8 @@ public sealed partial class InPortCounterService
         if (isProjectSwitch)
         {
             toDispose.AddRange(DetachAllSourcesLocked());
+            _occupiedMappingsByPort.Clear();
+            _clearMappingsByPort.Clear();
         }
 
         var existingByKey = _activeSources.ToDictionary(
@@ -176,7 +198,7 @@ public sealed partial class InPortCounterService
                 continue;
             }
 
-            var source = plan.CreateSource();
+            var source = CreateSourceIsolated(plan);
             var entry = AttachSourceLocked(source, plan.SourceInstanceId, plan.ConfigFingerprint);
             nextEntries.Add(entry);
             changed = true;
@@ -187,8 +209,10 @@ public sealed partial class InPortCounterService
             var key = (existing.SourceInstanceId, existing.ConfigFingerprint);
             if (!retainedKeys.Contains(key))
             {
+                existing.IsDetached = true;
                 UnsubscribeSource(existing);
                 toDispose.Add(existing.Source);
+                InvalidateSourceOccupancyLocked(existing.SourceInstanceId);
                 changed = true;
             }
         }
@@ -199,26 +223,47 @@ public sealed partial class InPortCounterService
         return (toDispose, toUpdateBindings, changed);
     }
 
+    private IFeedbackSource CreateSourceIsolated(FeedbackSourceBindingPlan plan)
+    {
+        try
+        {
+            return plan.CreateSource();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogFeedbackProviderCreateFailed(_logger, ex, plan.SourceInstanceId);
+            var health = new FeedbackSourceHealth(
+                plan.DisplayName,
+                FeedbackSourceConnectionState.Faulted,
+                "feedback.provider_create_failed",
+                ex.Message);
+            return new NullFeedbackSource(plan.SourceInstanceId, plan.DisplayName, plan.SourceType, health);
+        }
+    }
+
     private ActiveSourceRegistration AttachSourceLocked(
         IFeedbackSource source,
         string sourceInstanceId,
         string configFingerprint)
     {
-        Action<FeedbackRawObservation> onObservation = OnObservationProduced;
-        Action<FeedbackOccupancyChanged> onOccupancy = OnSourceOccupancyChanged;
-        Action<FeedbackSourceHealth> onHealth = OnSourceHealthChanged;
+        ActiveSourceRegistration? registration = null;
+        void OnObservation(FeedbackRawObservation observation) => OnObservationProducedCore(registration!, observation);
+        void OnOccupancy(FeedbackOccupancyChanged occupancy) => OnSourceOccupancyChangedCore(registration!, occupancy);
+        void OnHealth(FeedbackSourceHealth health) => OnSourceHealthChanged(registration!, health);
 
-        source.ObservationProduced += onObservation;
-        source.OccupancyChanged += onOccupancy;
-        source.HealthChanged += onHealth;
-
-        return new ActiveSourceRegistration(
+        registration = new ActiveSourceRegistration(
             sourceInstanceId,
             configFingerprint,
             source,
-            onObservation,
-            onOccupancy,
-            onHealth);
+            OnObservation,
+            OnOccupancy,
+            OnHealth);
+
+        source.ObservationProduced += OnObservation;
+        source.OccupancyChanged += OnOccupancy;
+        source.HealthChanged += OnHealth;
+
+        return registration;
     }
 
     private List<IFeedbackSource> DetachAllSourcesLocked()
@@ -226,6 +271,7 @@ public sealed partial class InPortCounterService
         var disposedSources = new List<IFeedbackSource>(_activeSources.Count);
         foreach (var entry in _activeSources)
         {
+            entry.IsDetached = true;
             UnsubscribeSource(entry);
             disposedSources.Add(entry.Source);
         }
@@ -241,35 +287,54 @@ public sealed partial class InPortCounterService
         entry.Source.HealthChanged -= entry.OnHealth;
     }
 
-    private void OnSourceOccupancyChanged(FeedbackOccupancyChanged occupancy)
+    private void OnSourceOccupancyChangedCore(ActiveSourceRegistration registration, FeedbackOccupancyChanged occupancy)
     {
-        if (occupancy.InPort == 0)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(occupancy);
 
         bool startPublishing;
-        var stateEvent = new FeedbackStateChangedEvent(
-            checked((int)occupancy.InPort),
-            occupancy.IsOccupied,
-            occupancy.CorrelationId == Guid.Empty ? Guid.NewGuid() : occupancy.CorrelationId);
-
         lock (_sync)
         {
-            if (_disposed || _switchingProject || (_projectStoreFactory is not null && _counterProjectId is null))
+            if (_disposed
+                || _switchingProject
+                || registration.IsDetached
+                || (_projectStoreFactory is not null && _counterProjectId is null)
+                || occupancy.InPort == 0
+                || !_counters.ContainsKey(occupancy.InPort))
             {
                 return;
             }
 
-            if (_publishingCounts)
+            var inPort = occupancy.InPort;
+            var contributor = (occupancy.SourceInstanceId, occupancy.TechnicalChannel?.Trim() ?? string.Empty);
+            var correlationId = occupancy.CorrelationId == Guid.Empty ? Guid.NewGuid() : occupancy.CorrelationId;
+
+            if (occupancy.IsOccupied)
             {
-                _pendingCounts.Enqueue((null, stateEvent));
-                return;
+                RemoveContributor(_clearMappingsByPort, inPort, contributor);
+                AddContributor(_occupiedMappingsByPort, inPort, contributor);
+                _pendingCounts.Enqueue(new PendingPublication(
+                    null,
+                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: true, correlationId)));
+            }
+            else
+            {
+                RemoveContributor(_occupiedMappingsByPort, inPort, contributor);
+                AddContributor(_clearMappingsByPort, inPort, contributor);
+                if (_occupiedMappingsByPort.TryGetValue(inPort, out var activeContributors) && activeContributors.Count > 0)
+                {
+                    return;
+                }
+
+                _pendingCounts.Enqueue(new PendingPublication(
+                    null,
+                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, correlationId)));
             }
 
-            _pendingCounts.Enqueue((null, stateEvent));
-            _publishingCounts = true;
-            startPublishing = true;
+            startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
+            if (startPublishing)
+            {
+                _publishingCounts = true;
+            }
         }
 
         if (startPublishing)
@@ -278,24 +343,149 @@ public sealed partial class InPortCounterService
         }
     }
 
-    private void OnSourceHealthChanged(FeedbackSourceHealth _)
+    private void OnSourceHealthChanged(ActiveSourceRegistration registration, FeedbackSourceHealth health)
     {
+        bool startPublishing;
         lock (_sync)
         {
-            if (_disposed)
+            if (_disposed || registration.IsDetached)
             {
                 return;
             }
+
+            if (health.State is FeedbackSourceConnectionState.Disconnected or FeedbackSourceConnectionState.Faulted)
+            {
+                InvalidateSourceOccupancyLocked(registration.SourceInstanceId);
+            }
+
+            startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
+            if (startPublishing)
+            {
+                _publishingCounts = true;
+            }
+        }
+
+        if (startPublishing)
+        {
+            PublishPendingCounts();
         }
 
         PublishSnapshotChanged();
     }
 
-    private sealed record ActiveSourceRegistration(
-        string SourceInstanceId,
-        string ConfigFingerprint,
-        IFeedbackSource Source,
-        Action<FeedbackRawObservation> OnObservation,
-        Action<FeedbackOccupancyChanged> OnOccupancy,
-        Action<FeedbackSourceHealth> OnHealth);
+    private void InvalidateSourceOccupancyLocked(string sourceInstanceId)
+    {
+        var affectedPorts = new HashSet<uint>();
+        foreach (var (inPort, contributors) in _occupiedMappingsByPort)
+        {
+            if (contributors.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal)))
+            {
+                affectedPorts.Add(inPort);
+            }
+        }
+
+        foreach (var (inPort, contributors) in _clearMappingsByPort)
+        {
+            if (contributors.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal)))
+            {
+                affectedPorts.Add(inPort);
+            }
+        }
+
+        foreach (var inPort in affectedPorts.Order())
+        {
+            RemoveSourceContributors(_occupiedMappingsByPort, inPort, sourceInstanceId);
+            RemoveSourceContributors(_clearMappingsByPort, inPort, sourceInstanceId);
+
+            if (!_counters.ContainsKey(inPort))
+            {
+                continue;
+            }
+
+            if (_occupiedMappingsByPort.TryGetValue(inPort, out var remainingOccupied) && remainingOccupied.Count > 0)
+            {
+                continue;
+            }
+
+            if (_clearMappingsByPort.TryGetValue(inPort, out var remainingClear) && remainingClear.Count > 0)
+            {
+                _pendingCounts.Enqueue(new PendingPublication(
+                    null,
+                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid())));
+                continue;
+            }
+
+            _pendingCounts.Enqueue(new PendingPublication(
+                null,
+                new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true)));
+        }
+    }
+
+    private static void AddContributor(
+        Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> map,
+        uint inPort,
+        (string SourceInstanceId, string TechnicalChannel) contributor)
+    {
+        if (!map.TryGetValue(inPort, out var set))
+        {
+            set = [];
+            map[inPort] = set;
+        }
+
+        set.Add(contributor);
+    }
+
+    private static void RemoveContributor(
+        Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> map,
+        uint inPort,
+        (string SourceInstanceId, string TechnicalChannel) contributor)
+    {
+        if (!map.TryGetValue(inPort, out var set))
+        {
+            return;
+        }
+
+        set.Remove(contributor);
+        if (set.Count == 0)
+        {
+            map.Remove(inPort);
+        }
+    }
+
+    private static void RemoveSourceContributors(
+        Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> map,
+        uint inPort,
+        string sourceInstanceId)
+    {
+        if (!map.TryGetValue(inPort, out var set))
+        {
+            return;
+        }
+
+        set.RemoveWhere(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal));
+        if (set.Count == 0)
+        {
+            map.Remove(inPort);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to initialize feedback source '{SourceInstanceId}'")]
+    private static partial void LogFeedbackProviderCreateFailed(ILogger logger, Exception exception, string sourceInstanceId);
+
+    private sealed class ActiveSourceRegistration(
+        string sourceInstanceId,
+        string configFingerprint,
+        IFeedbackSource source,
+        Action<FeedbackRawObservation> onObservation,
+        Action<FeedbackOccupancyChanged> onOccupancy,
+        Action<FeedbackSourceHealth> onHealth)
+    {
+        public string SourceInstanceId { get; } = sourceInstanceId;
+        public string ConfigFingerprint { get; } = configFingerprint;
+        public IFeedbackSource Source { get; } = source;
+        public Action<FeedbackRawObservation> OnObservation { get; } = onObservation;
+        public Action<FeedbackOccupancyChanged> OnOccupancy { get; } = onOccupancy;
+        public Action<FeedbackSourceHealth> OnHealth { get; } = onHealth;
+        public bool IsDetached { get; set; }
+    }
 }

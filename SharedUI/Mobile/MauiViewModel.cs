@@ -1120,6 +1120,7 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
     {
         FeedbackSources = new ObservableCollection<FeedbackSourceStatusSnapshot>(feedbackSources);
         FeedbackSourcesStatusText = FeedbackSourceStatusFormatter.FormatSummary(feedbackSources);
+        OnPropertyChanged(nameof(FeedbackSourcesIndicatorResourceKey));
     }
 
     private void ApplyLocalCounters()

@@ -53,6 +53,16 @@ internal sealed class RuntimeSnapshotRemoteFilterTests
                     Name = "BR 110",
                     DigitalAddress = 3
                 }
+            ],
+            FeedbackSources =
+            (FeedbackSourceStatusSnapshot[])[
+                new FeedbackSourceStatusSnapshot(
+                    "rfid-main",
+                    "Main RFID",
+                    FeedbackSourceType.Rfid,
+                    FeedbackSourceConnectionState.Faulted,
+                    "feedback.port_offline",
+                    "COM3 disconnected")
             ]
         };
 
@@ -65,6 +75,9 @@ internal sealed class RuntimeSnapshotRemoteFilterTests
             Assert.That(slim.SignalBoxElements[0].SignalAspect, Is.EqualTo(SignalAspect.Hp0));
             Assert.That(slim.JourneyStates, Has.Count.EqualTo(1));
             Assert.That(slim.LocomotiveFleet, Has.Count.EqualTo(1));
+            Assert.That(slim.FeedbackSources, Has.Count.EqualTo(1));
+            Assert.That(slim.FeedbackSources[0].State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
+            Assert.That(slim.FeedbackSources[0].ErrorMessage, Is.EqualTo("COM3 disconnected"));
             Assert.That(slim.IsConnected, Is.True);
         });
     }

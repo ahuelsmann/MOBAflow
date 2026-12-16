@@ -41,6 +41,7 @@ public static class RuntimeSnapshotRemoteFilter
             IsOperatorAckRequired = snapshot.IsOperatorAckRequired,
             JourneyStates = snapshot.JourneyStates,
             InPortCounters = snapshot.InPortCounters,
+            FeedbackSources = snapshot.FeedbackSources,
             LocomotiveStates = new Dictionary<int, LocomotiveRuntimeSnapshot>(),
             LocomotiveFleet = snapshot.LocomotiveFleet,
             SignalBoxElements = snapshot.SignalBoxElements,

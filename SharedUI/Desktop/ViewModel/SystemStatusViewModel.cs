@@ -4,6 +4,7 @@ namespace Moba.SharedUI.Desktop.ViewModel;
 using Common.Events;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Contracts.Runtime;
+using Domain;
 using Interface;
 using Moba.SharedUI.Service;
 using System.Collections.ObjectModel;
@@ -78,6 +79,10 @@ public sealed partial class SystemStatusViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     public partial string FeedbackSourcesStatusText { get; private set; } = "No feedback modules active";
 
+    /// <summary>True when at least one feedback module is active and connected without faults.</summary>
+    [ObservableProperty]
+    public partial bool FeedbackSourcesIsHealthy { get; private set; }
+
     /// <summary>Updates the modular feedback source statuses from the active runtime snapshot.</summary>
     public void UpdateFeedbackSources(IReadOnlyList<FeedbackSourceStatusSnapshot> feedbackSources)
     {
@@ -85,6 +90,8 @@ public sealed partial class SystemStatusViewModel : ObservableObject, IDisposabl
 
         FeedbackSources = new ObservableCollection<FeedbackSourceStatusSnapshot>(feedbackSources);
         FeedbackSourcesStatusText = FeedbackSourceStatusFormatter.FormatSummary(feedbackSources);
+        FeedbackSourcesIsHealthy = feedbackSources.Count > 0
+            && feedbackSources.All(source => source.State == FeedbackSourceConnectionState.Connected);
     }
 
     #region Speech health

@@ -143,7 +143,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                     SourceInstanceId,
                     inPort,
                     IsOccupied: false,
-                    correlation));
+                    correlation,
+                    channelKey));
             }
         }
     }
@@ -273,7 +274,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                     SourceInstanceId,
                     inPort,
                     occupancyValue,
-                    resolvedCorrelation));
+                    resolvedCorrelation,
+                    channelKey));
             }
         }
     }

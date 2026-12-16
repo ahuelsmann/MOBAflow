@@ -399,7 +399,15 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             if (_definition == null || observation.CorrelationId == Guid.Empty ||
                 !_processedObservations.Add(observation.CorrelationId))
                 return Task.CompletedTask;
-            _feedbackStates[observation.InPort] = observation.IsActive;
+            if (observation.IsInvalidated)
+            {
+                _feedbackStates.Remove(observation.InPort);
+            }
+            else
+            {
+                _feedbackStates[observation.InPort] = observation.IsActive;
+            }
+
             RefreshState();
         }
         PublishSnapshot(observation.CorrelationId, "block.observed");
