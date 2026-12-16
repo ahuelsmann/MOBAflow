@@ -54,8 +54,8 @@ $scoredStatuses = @('Killed', 'Survived', 'Timeout', 'NoCoverage')
 $mutateFilterReason = 'Removed by mutate filter'
 $seen = @{}          # id -> source description, to detect parts built from different sources
 $scoredIn = @{}      # id -> part that scored it
-$judgedAnywhere = [Collections.Generic.HashSet[string]]::new()
-$filteredAnywhere = [Collections.Generic.HashSet[string]]::new()
+$pathOf = @{}        # id -> source file, to find the part that owns it
+$reportedBy = @{}    # part -> ids it reported itself, not as removed by the mutate filter
 $testNames = $null
 $sourceFiles = $null
 $rows = [Collections.Generic.List[object]]::new()
@@ -69,10 +69,12 @@ foreach ($part in $parts) {
 
     $names = @($report.testFiles.PSObject.Properties | ForEach-Object { @($_.Value.tests) } | ForEach-Object { [string] $_.name } | Sort-Object -CaseSensitive) -join "`n"
     if ($null -eq $testNames) { $testNames = $names }
-    elseif ($names -ne $testNames) { throw "Mutation parts ran different tests (part '$($part.Name)' differs)." }
+    elseif ($names -cne $testNames) { throw "Mutation parts ran different tests (part '$($part.Name)' differs)." }
 
     $counts = @{ Killed = 0; Survived = 0; Timeout = 0; NoCoverage = 0 }
     $files = [Collections.Generic.List[string]]::new()
+    $idsInReport = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $reportedBy[$part.Name] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($fileProperty in $report.files.PSObject.Properties) {
         $relative = [IO.Path]::GetRelativePath($root, [IO.Path]::GetFullPath($fileProperty.Name)).Replace('\', '/')
         $files.Add($relative)
@@ -84,11 +86,13 @@ foreach ($part in $parts) {
                 throw "Mutation parts were built from different sources: mutant $id is '$($seen[$id])' in one part and '$source' in part '$($part.Name)'."
             }
             $seen[$id] = $source
+            $pathOf[$id] = $relative
+            if (-not $idsInReport.Add($id)) { throw "Mutant $id ($source) is listed more than once in part '$($part.Name)'." }
             $status = [string] $mutant.status
             $reasonProperty = $mutant.PSObject.Properties['statusReason']
             $reason = if ($null -eq $reasonProperty) { '' } else { [string] $reasonProperty.Value }
-            if ($status -eq 'Ignored' -and $reason -eq $mutateFilterReason) { [void] $filteredAnywhere.Add($id); continue }
-            [void] $judgedAnywhere.Add($id)
+            if ($status -eq 'Ignored' -and $reason -eq $mutateFilterReason) { continue }
+            [void] $reportedBy[$part.Name].Add($id)
             if ($status -notin $scoredStatuses) { continue }
             if ($scoredIn.ContainsKey($id) -and $scoredIn[$id] -ne $part.Name) {
                 throw "Mutant $id ($source) was judged in more than one part: '$($scoredIn[$id])' and '$($part.Name)'."
@@ -109,8 +113,13 @@ foreach ($part in $parts) {
     $rows.Add([pscustomobject] @{ Name = $part.Name; Seconds = [int] $entry.Result.durationSeconds; Counts = $counts; Tested = $tested })
 }
 if ($outside.Count -gt 0) { throw $outside[0] }
-foreach ($id in $filteredAnywhere) {
-    if (-not $judgedAnywhere.Contains($id)) { throw "Mutant $id ($($seen[$id])) was judged in no part." }
+# The part that owns a file must report each of its mutants itself; a status in a foreign part does not replace that.
+$ownerOfPath = @{}
+foreach ($id in $seen.Keys) {
+    $path = $pathOf[$id]
+    if (-not $ownerOfPath.ContainsKey($path)) { $ownerOfPath[$path] = @(Get-MutationPartsOfPath $parts $path) }
+    $owners = $ownerOfPath[$path]
+    if ($owners.Count -ne 1 -or -not $reportedBy[$owners[0]].Contains($id)) { throw "Mutant $id ($($seen[$id])) was judged in no part that owns its file." }
 }
 
 function Get-Score($Counts) {

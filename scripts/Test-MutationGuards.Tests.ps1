@@ -373,6 +373,23 @@ try {
     $script:mutantId = 0
     Write-Part 'sub' (New-Part 'Sub/B.cs' @{ Killed = 5; Survived = 3 }) @{ Tests = @('Moba.Tests.A', 'Moba.Tests.Other') }
     Assert-Fails $verdictScript @{ RepositoryRoot = $verdictRoot; LaneName = 'common'; PartsDirectory = $verdictParts; PartsJobResult = 'success'; ExpectedCommit = $commit } 'parts ran different tests' 'different tests'
+    Write-Part 'rest' (New-Part 'A.cs' @{ Killed = 6; Survived = 2 }) @{ Tests = @('Moba.Tests.A', 'Moba.Tests.Reset') }
+    Write-Part 'sub' (New-Part 'Sub/B.cs' @{ Killed = 5; Survived = 3 }) @{ Tests = @('Moba.Tests.A', 'Moba.Tests.reset') }
+    Assert-Fails $verdictScript @{ RepositoryRoot = $verdictRoot; LaneName = 'common'; PartsDirectory = $verdictParts; PartsJobResult = 'success'; ExpectedCommit = $commit } 'test names that differ only by case' 'different tests'
+    Reset-Parts
+
+    # The part that owns the file must report the mutant itself; a status in a foreign part does not replace it.
+    $foreign = @(New-Part 'Sub/B.cs' @{ CompileError = 1 })
+    Write-Part 'rest' (@(New-Part 'A.cs' @{ Killed = 6; Survived = 2 }) + $foreign)
+    Write-Part 'sub' (New-Part 'Sub/B.cs' @{ Killed = 5; Survived = 3 })
+    Assert-Fails $verdictScript @{ RepositoryRoot = $verdictRoot; LaneName = 'common'; PartsDirectory = $verdictParts; PartsJobResult = 'success'; ExpectedCommit = $commit } 'mutant reported only by a part that does not own its file' 'judged in no part'
+
+    # A mutant listed twice in one report must not count twice: 46 of 100 would become 48 of 102 and pass.
+    $weak = New-Part 'A.cs' @{ Killed = 41; Survived = 51 }
+    Write-Part 'rest' (@($weak) + @($weak | Where-Object { $_.Mutant.status -eq 'Killed' } | Select-Object -First 2))
+    Write-Part 'sub' (New-Part 'Sub/B.cs' @{ Killed = 5; Survived = 3 })
+    Assert-Fails $verdictScript @{ RepositoryRoot = $verdictRoot; LaneName = 'common'; PartsDirectory = $verdictParts; PartsJobResult = 'success'; ExpectedCommit = $commit } 'mutant listed twice in one report' 'listed more than once in part'
+    Reset-Parts
     Write-Part 'sub' (New-Part 'Sub/B.cs' @{ Killed = 5; Survived = 3 }) @{ Commit = ('b' * 40) }
     Assert-Fails $verdictScript @{ RepositoryRoot = $verdictRoot; LaneName = 'common'; PartsDirectory = $verdictParts; PartsJobResult = 'success'; ExpectedCommit = $commit } 'parts from different commits' 'different commits'
     Reset-Parts

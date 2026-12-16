@@ -509,7 +509,8 @@ jobs:
         with:
           name: backend-mutation-${{ matrix.part }}-${{ github.run_number }}
           path: artifacts/mutation/backend-${{ matrix.part }}/**
-          if-no-files-found: warn
+          # error, not warn: a re-run without a report must not leave the report of an earlier attempt in place.
+          if-no-files-found: error
           retention-days: 90
           # A re-run of one failed part replaces its report of the earlier attempt.
           overwrite: true
