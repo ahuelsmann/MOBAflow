@@ -21,7 +21,12 @@
       "test-files": [
         "Test/Integration/WorkflowExecutionEndToEndTests.cs"
       ],
-      "production-projects": ["Backend/Backend.csproj"]
+      "production-projects": ["Backend/Backend.csproj"],
+      "parts": [
+        { "name": "recording", "mutate": ["Service/AutomationTestbench/**", "Service/Recording/**"] },
+        { "name": "service", "mutate": ["Service/**", "!Service/AutomationTestbench/**", "!Service/Recording/**"] },
+        { "name": "core", "mutate": ["**/*.cs", "!Service/**"] }
+      ]
     },
     {
       "name": "common",

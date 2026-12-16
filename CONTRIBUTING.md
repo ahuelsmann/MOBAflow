@@ -108,7 +108,9 @@ The Backend group mutates the `Backend` assembly with all tests under `Test/Back
 end-to-end fixture; new tests under `Test/Backend/` are
 included automatically. Methods that Stryker puts into Safe Mode are excluded from the score; see
 [Safe Mode and methods outside the gate](docs/developer/BUILD-PERFORMANCE.md#safe-mode-and-methods-outside-the-gate).
-It runs on Linux and takes about 35 minutes.
+It runs on Linux in three parallel parts (`recording`, `service` and `core`, defined in the registry) with one
+combined verdict; see [Split lanes](docs/developer/BUILD-PERFORMANCE.md#split-lanes-parts). A full local run takes
+about 35 minutes.
 The portable Speech.Base group runs `AudioCacheTests.cs`, `CachedSpeechOutputTests.cs`,
 `SpeechOutputTests.cs` and `WaveAudioTests.cs` against the entire `Speech.Base` assembly.
 It runs on Linux in every code-relevant PR, using fake providers and players rather than
@@ -138,6 +140,8 @@ if ($LASTEXITCODE -ne 0) { throw "Tool restore failed." }
 ./scripts/Invoke-MutationLane.ps1 -LaneName contracts -OutputPath artifacts/mutation/contracts-local
 ./scripts/Invoke-MutationLane.ps1 -LaneName speech-base -OutputPath artifacts/mutation/speech-base-local
 ./scripts/Invoke-MutationLane.ps1 -LaneName backend -OutputPath artifacts/mutation/backend-local
+# One part of a split lane only (no break threshold; the verdict job judges the whole lane):
+./scripts/Invoke-MutationLane.ps1 -LaneName backend -PartName recording -OutputPath artifacts/mutation/backend-recording-local
 ./scripts/Invoke-MutationLane.ps1 -LaneName api -OutputPath artifacts/mutation/api-local
 ./scripts/Invoke-MutationLane.ps1 -LaneName shared-ui -OutputPath artifacts/mutation/shared-ui-local
 ./scripts/Invoke-MutationLane.ps1 -LaneName track-plan-renderer -OutputPath artifacts/mutation/track-plan-renderer-local

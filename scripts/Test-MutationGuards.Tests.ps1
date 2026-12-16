@@ -277,7 +277,7 @@ try {
         $directory = Join-Path $verdictParts $Name
         if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
         $root = Join-Path $verdictRoot 'Common'
-        $tests = if ($Overrides.Tests) { $Overrides.Tests } else { @('Moba.Tests.A', 'Moba.Tests.B') }
+        $tests = if ($Overrides.ContainsKey('Tests')) { $Overrides['Tests'] } else { @('Moba.Tests.A', 'Moba.Tests.B') }
         $byFile = @{}
         foreach ($mutant in $Mutants) {
             $file = Join-Path $root $(if ($mutant.File) { $mutant.File } else { 'A.cs' })
@@ -289,7 +289,7 @@ try {
         foreach ($file in $byFile.Keys) { $files[$file] = @{ mutants = @($byFile[$file]) } }
         $report = @{ projectRoot = $root; testFiles = @{ 'Test/T.cs' = @{ tests = @($tests | ForEach-Object { @{ id = "id-$_"; name = $_ } }) } }; files = $files }
         [void] (Write-Fixture "verdict/parts/$Name/reports/mutation-report.json" ($report | ConvertTo-Json -Depth 12))
-        $result = @{ lane = 'common'; part = $Name; commit = $(if ($Overrides.Commit) { $Overrides.Commit } else { $commit })
+        $result = @{ lane = 'common'; part = $Name; commit = $(if ($Overrides.ContainsKey('Commit')) { $Overrides['Commit'] } else { $commit })
             startedUtc = '2026-12-16T08:00:00Z'; finishedUtc = '2026-12-16T09:30:00Z'; durationSeconds = 5400
             reportPath = 'reports/mutation-report.json'; mutate = @('x') }
         [void] (Write-Fixture "verdict/parts/$Name/part-result.json" ($result | ConvertTo-Json -Depth 4))
@@ -339,9 +339,9 @@ try {
     $script:mutantId = 0
     $restMutants = New-Part 'A.cs' @{ Killed = 6; Survived = 2; NoCoverage = 2 }
     $subMutants = @(Select-InPart 'Sub/B.cs' @(New-Mutants 'Sub/B.cs' @{ Killed = 5; Survived = 3; Timeout = 1; NoCoverage = 1 }))
-    $twice = [pscustomobject] @{ File = 'A.cs'; Mutant = $subMutants[0].Mutant }
-    Write-Part 'rest' $restMutants
-    Write-Part 'sub' (@($subMutants) + $twice)
+    $twice = [pscustomobject] @{ File = 'Sub/B.cs'; Mutant = $subMutants[0].Mutant }
+    Write-Part 'rest' (@($restMutants) + $twice)
+    Write-Part 'sub' $subMutants
     Assert-Fails $verdictScript @{ RepositoryRoot = $verdictRoot; LaneName = 'common'; PartsDirectory = $verdictParts; PartsJobResult = 'success'; ExpectedCommit = $commit } 'mutant judged in two parts' 'judged in more than one part'
     $filtered = $subMutants[0].Mutant.PSObject.Copy()
     $filtered.status = 'Ignored'; $filtered | Add-Member -NotePropertyName statusReason -NotePropertyValue 'Removed by mutate filter'
