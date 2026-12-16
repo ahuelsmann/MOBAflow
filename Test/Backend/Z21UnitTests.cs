@@ -46,14 +46,19 @@ internal class Z21UnitTests
     [TestCase(512, 512)]
     public void SimulateFeedback_ReportsTheInPortDecodedFromThePacket(int inPort, int expectedInPort)
     {
-        using var z21 = TestRuntimes.CreateZ21(new FakeUdpClientWrapper(), new EventBus(NullLogger<EventBus>.Instance));
+        using var udp = new FakeUdpClientWrapper();
+        using var z21 = TestRuntimes.CreateZ21(udp, new EventBus(NullLogger<EventBus>.Instance));
         var received = new List<FeedbackResult>();
         z21.Received += received.Add;
 
         z21.SimulateFeedback(inPort);
 
-        Assert.That(received.Select(feedback => feedback.InPort), Is.EqualTo(new[] { expectedInPort }));
-        Assert.That(received[0].ActiveInPorts, Is.EqualTo(new[] { expectedInPort }));
+        Assert.That(received, Has.Count.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(received[0].InPort, Is.EqualTo(expectedInPort));
+            Assert.That(received[0].ActiveInPorts, Is.EqualTo(new[] { expectedInPort }));
+        }
     }
 
     [Test]

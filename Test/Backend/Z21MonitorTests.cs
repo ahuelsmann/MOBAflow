@@ -13,6 +13,8 @@ using Moba.Backend.Service;
 [TestFixture]
 internal sealed class Z21MonitorTests
 {
+    private static readonly int[] InPorts81And160 = [81, 160];
+
     private Z21Monitor _monitor = null!;
 
     [SetUp]
@@ -98,7 +100,7 @@ internal sealed class Z21MonitorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(packet.InPort, Is.EqualTo(81));
-            Assert.That(packet.AllInPorts, Is.EqualTo(new[] { 81, 160 }));
+            Assert.That(packet.AllInPorts, Is.EqualTo(InPorts81And160));
         }
     }
 

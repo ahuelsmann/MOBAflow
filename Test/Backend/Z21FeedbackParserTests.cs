@@ -9,6 +9,9 @@ using Moba.Backend.Protocol;
 [TestFixture]
 internal class Z21FeedbackParserTests
 {
+    private static readonly int[] SpecificationExampleInPorts = [81, 97, 99, 103, 104];
+    private static readonly int[] InPort80 = [80];
+
     /// <summary>
     /// Builds a minimal LAN_RMBUS_DATACHANGED packet: DataLen(2) + Header(2) + Group(1) + Data(10) = 15 bytes; it has no XOR byte.
     /// </summary>
@@ -84,7 +87,7 @@ internal class Z21FeedbackParserTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True);
-            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { 81, 97, 99, 103, 104 }));
+            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(SpecificationExampleInPorts));
             Assert.That(Z21FeedbackParser.ExtractFirstInPort(packet), Is.EqualTo(81));
         }
     }
@@ -117,7 +120,7 @@ internal class Z21FeedbackParserTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True);
-            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { 80 }));
+            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(InPort80));
             Assert.That(Z21FeedbackParser.GetFeedbackState(packet), Has.Length.EqualTo(10));
         }
     }
@@ -129,8 +132,11 @@ internal class Z21FeedbackParserTests
         {
             var packet = Z21FeedbackParser.BuildDataChanged(inPort);
 
-            Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True, $"InPort {inPort}");
-            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { inPort }));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True, $"InPort {inPort}");
+                Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { inPort }));
+            }
         }
     }
 

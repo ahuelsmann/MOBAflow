@@ -16,6 +16,9 @@ using Service;
 
 public partial class Z21
 {
+    private static readonly Action<ILogger, int, Exception?> LogMalformedFeedback = LoggerMessage.Define<int>(
+        LogLevel.Warning, new EventId(1, nameof(LogMalformedFeedback)), "Ignored a malformed R-Bus feedback packet of {Length} bytes");
+
     #region Message Receiving & Parsing
     /// <summary>
     /// Queues an event without blocking the UDP receiver.
@@ -183,7 +186,7 @@ public partial class Z21
         {
             if (!Z21FeedbackParser.IsValidDataChanged(content))
             {
-                _logger.LogWarning("Ignored a malformed R-Bus feedback packet of {Length} bytes", content.Length);
+                LogMalformedFeedback(_logger, content.Length, null);
                 return;
             }
 

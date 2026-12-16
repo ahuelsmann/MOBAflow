@@ -20,6 +20,7 @@ using Mocks;
 [TestFixture]
 internal sealed class Z21ReceiveTests
 {
+    private static readonly int[] ActivatedInPorts = [1, 65, 80, 81];
     private static readonly byte[] LocoInfoAddress3 =
     [
         0x0B, 0x00, 0x40, 0x00, 0xEF,
@@ -337,18 +338,21 @@ internal sealed class Z21ReceiveTests
 
         await harness.Z21.DisposeAsync().ConfigureAwait(false);
 
-        Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
-            Is.EqualTo(new[] { (1, true), (65, true), (80, true), (65, false), (81, true) }));
-        Assert.That(harness.Events.OfType<FeedbackReceivedEvent>().Select(@event => @event.InPort), Is.EqualTo(new[] { 1, 65, 80, 81 }));
-        Assert.That(harness.Events.Where(@event => @event is FeedbackReceivedEvent or FeedbackStateChangedEvent).Select(@event => @event.GetType()),
-            Is.EqualTo(new[]
-            {
-                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
-                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
-                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
-                typeof(FeedbackStateChangedEvent),
-                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent)
-            }), "an activation is reported before its state change; a release has only the state change");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
+                Is.EqualTo(new[] { (1, true), (65, true), (80, true), (65, false), (81, true) }));
+            Assert.That(harness.Events.OfType<FeedbackReceivedEvent>().Select(@event => @event.InPort), Is.EqualTo(ActivatedInPorts));
+            Assert.That(harness.Events.Where(@event => @event is FeedbackReceivedEvent or FeedbackStateChangedEvent).Select(@event => @event.GetType()),
+                Is.EqualTo(new[]
+                {
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent)
+                }), "an activation is reported before its state change; a release has only the state change");
+        }
     }
 
     [Test]
