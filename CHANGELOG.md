@@ -66,6 +66,10 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A turnout command in the interlocking whose confirmation never arrives now ends as failed
+  after 5 seconds, and the turnout can be commanded again. Before, it stayed pending and its
+  buttons stayed disabled until the connection dropped or the project was switched. Nothing is
+  sent again on its own; a matching report that arrives later still confirms the turnout (#590).
 - A raw Z21 command that is incomplete (for example a single placeholder byte) is no longer
   sent. Its workflow does not start and the workflow check names the action and its step. When
   the stored bytes can be read but are not a complete command, the command editor also says so

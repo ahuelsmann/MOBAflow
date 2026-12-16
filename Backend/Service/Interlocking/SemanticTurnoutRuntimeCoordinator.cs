@@ -90,6 +90,29 @@ public sealed class SemanticTurnoutRuntimeCoordinator
         }
     }
 
+    /// <summary>
+    /// Gets the earliest confirmation deadline of a pending turnout, or <see langword="null"/> when none is pending.
+    /// The owner of the clock arms its timer from this value; the coordinator itself never schedules anything.
+    /// </summary>
+    public DateTimeOffset? EarliestPendingDeadlineUtc
+    {
+        get
+        {
+            lock (_stateSync)
+            {
+                DateTimeOffset? earliest = null;
+                foreach (var state in _states.Values)
+                {
+                    if (state.Lifecycle == TurnoutLifecycle.Pending
+                        && state.ConfirmationDeadlineUtc is { } deadline
+                        && (earliest == null || deadline < earliest))
+                        earliest = deadline;
+                }
+                return earliest;
+            }
+        }
+    }
+
     public async Task<TurnoutRuntimeTransition> RequestAsync(
         Guid turnoutId,
         TurnoutPosition position,
@@ -246,8 +269,8 @@ public sealed class SemanticTurnoutRuntimeCoordinator
     /// <summary>
     /// Handles a decoder that reports it was never switched (ZZ=00): forgets the feedback of this one address.
     /// A confirmed turnout with a condition on the address becomes unknown; a turnout that is requested or pending
-    /// keeps its command until matching feedback, <see cref="ExpirePending"/> or a disconnect ends it (nothing in
-    /// production calls <see cref="ExpirePending"/> yet); turnouts without a condition on the address are untouched.
+    /// keeps its command until matching feedback, <see cref="ExpirePending"/> (called by the interlocking runtime
+    /// service when the earliest deadline passes) or a disconnect ends it; turnouts without a condition on the address are untouched.
     /// </summary>
     public IReadOnlyList<TurnoutRuntimeTransition> InvalidateFeedback(int functionAddress, Guid correlationId)
     {

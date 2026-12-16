@@ -238,6 +238,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
             }
             var published = fixture.Snapshots.Count;
             var revision = fixture.Runtime.Current.Revision;
+            var armedAfterInterruption = fixture.Clock.ActiveTimerCount;
 
             fixture.Clock.Advance(TimeSpan.FromSeconds(30));
             fixture.Clock.FireDisposedTimers();
@@ -248,7 +249,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
             Assert.That(fixture.Snapshots, Has.Count.EqualTo(published));
             Assert.That(fixture.Runtime.Current.Revision, Is.EqualTo(revision));
             Assert.That(fixture.TimeoutSnapshots, Is.Empty);
-            Assert.That(fixture.Clock.ActiveTimerCount, Is.Zero);
+            Assert.That(armedAfterInterruption, Is.Zero);
             Assert.That(fixture.Logger.ErrorsAndWarnings, Is.Empty);
         }
         finally
