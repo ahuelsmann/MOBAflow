@@ -43,7 +43,8 @@ public class UdpWrapper : IUdpClientWrapper
     private UdpClient? _client;
     private CancellationTokenSource? _cts;
     private Task? _receiverTask;
-    private Task? _activeLifecycleTask;
+    private bool _lifecycleBusy;
+    private readonly Queue<TaskCompletionSource> _lifecycleWaiters = [];
     private bool _disposed;
     private long _sessionId;
     private int _lifecycleWaiterCount;
@@ -147,7 +148,9 @@ public class UdpWrapper : IUdpClientWrapper
             : new IPAddress(address.GetAddressBytes());
         SimulatedZ21Address.ThrowIfReserved(remoteAddress);
 
-        var gate = await EnterLifecycleGateAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await EnterLifecycleGateAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_disposed)
@@ -155,14 +158,14 @@ public class UdpWrapper : IUdpClientWrapper
                 throw new ObjectDisposedException(nameof(UdpWrapper), "Cannot connect after disposal");
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+
             // If already connected, stop the existing connection first while holding the lifecycle gate.
             if (_client != null)
             {
                 _logger.LogInformation("Closing existing connection before reconnecting...");
                 await StopCoreAsync().ConfigureAwait(false);
             }
-
-            cancellationToken.ThrowIfCancellationRequested();
 
             _logger.LogInformation("Connecting to {Address}:{Port}", remoteAddress, port);
 
@@ -203,7 +206,7 @@ public class UdpWrapper : IUdpClientWrapper
         }
         finally
         {
-            ExitLifecycleGate(gate);
+            ExitLifecycleGate();
         }
     }
 
@@ -332,57 +335,68 @@ public class UdpWrapper : IUdpClientWrapper
     /// </summary>
     public async Task StopAsync()
     {
-        var gate = await EnterLifecycleGateAsync(CancellationToken.None).ConfigureAwait(false);
+        await EnterLifecycleGateAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             await StopCoreAsync().ConfigureAwait(false);
         }
         finally
         {
-            ExitLifecycleGate(gate);
+            ExitLifecycleGate();
         }
     }
 
-    private async Task<TaskCompletionSource> EnterLifecycleGateAsync(CancellationToken cancellationToken)
+    private async Task EnterLifecycleGateAsync(CancellationToken cancellationToken)
     {
-        var gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        while (true)
+        cancellationToken.ThrowIfCancellationRequested();
+
+        TaskCompletionSource waiter;
+        lock (_lifecycleLock)
         {
-            Task? inFlight;
-            lock (_lifecycleLock)
+            if (!_lifecycleBusy)
             {
-                if (_activeLifecycleTask == null)
-                {
-                    _activeLifecycleTask = gateTcs.Task;
-                    return gateTcs;
-                }
-
-                inFlight = _activeLifecycleTask;
+                _lifecycleBusy = true;
+                return;
             }
 
-            Interlocked.Increment(ref _lifecycleWaiterCount);
-            try
+            waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _lifecycleWaiters.Enqueue(waiter);
+        }
+
+        Interlocked.Increment(ref _lifecycleWaiterCount);
+        try
+        {
+            await waiter.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (!waiter.TrySetCanceled(cancellationToken))
             {
-                await inFlight.WaitAsync(cancellationToken).ConfigureAwait(false);
+                ExitLifecycleGate();
             }
-            finally
-            {
-                Interlocked.Decrement(ref _lifecycleWaiterCount);
-            }
+
+            throw;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _lifecycleWaiterCount);
         }
     }
 
-    private void ExitLifecycleGate(TaskCompletionSource gateTcs)
+    private void ExitLifecycleGate()
     {
         lock (_lifecycleLock)
         {
-            if (ReferenceEquals(_activeLifecycleTask, gateTcs.Task))
+            while (_lifecycleWaiters.TryDequeue(out var next))
             {
-                _activeLifecycleTask = null;
+                if (next.TrySetResult())
+                {
+                    return;
+                }
             }
-        }
 
-        gateTcs.TrySetResult();
+            _lifecycleBusy = false;
+        }
     }
 
     private async Task StopCoreAsync()

@@ -79,10 +79,11 @@ public partial class Z21
         if (address < 1 || address > 9999)
             throw new ArgumentOutOfRangeException(nameof(address), "DCC address must be 1-9999");
 
+        var sessionSendEpoch = Volatile.Read(ref _sendSessionEpoch);
         for (int functionIndex = 0; functionIndex <= 31; functionIndex++)
         {
             var command = Z21Command.BuildSetLocoFunction(address, functionIndex, on: false);
-            await SendAsync(command, cancellationToken).ConfigureAwait(false);
+            await SendAsync(command, cancellationToken, sessionSendEpoch).ConfigureAwait(false);
         }
 
         _logger.LogDebug("SetAllLocoFunctionsOff: Address={Address} (F0-F31 OFF)", address);

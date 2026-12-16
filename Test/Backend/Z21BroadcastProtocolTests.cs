@@ -182,6 +182,20 @@ internal sealed class Z21BroadcastProtocolTests
         });
     }
 
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x44 }, TestName = "{m}(bad_xor)")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45 }, TestName = "{m}(mismatched_datalen)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45, 0x00 }, TestName = "{m}(trailing_byte)")]
+    public void TryParseTurnoutInfo_InvalidFrame_ReturnsFalse(byte[] packet)
+    {
+        var ok = Z21MessageParser.TryParseTurnoutInfo(packet, out var turnout);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ok, Is.False);
+            Assert.That(turnout, Is.Null);
+        });
+    }
+
     /// <summary>
     /// Minimal in-memory model of Z21 per-client broadcast routing from LAN_SET_BROADCASTFLAGS.
     /// </summary>

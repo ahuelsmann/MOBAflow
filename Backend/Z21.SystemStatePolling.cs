@@ -20,15 +20,23 @@ public partial class Z21
     /// <param name="intervalSeconds">Polling interval in seconds (0 = disabled, 1-30 recommended).</param>
     public void SetSystemStatePollingInterval(int intervalSeconds)
     {
-        _systemStatePollingIntervalSeconds = intervalSeconds;
-
-        if (_isConnected)
+        lock (_xBusStatusLock)
         {
-            // Restart timer with new interval if connected
-            StopSystemStatePollingTimer();
-            if (intervalSeconds > 0)
+            if (_disposed)
             {
-                StartSystemStatePollingTimer();
+                return;
+            }
+
+            _systemStatePollingIntervalSeconds = intervalSeconds;
+
+            if (_isConnected)
+            {
+                // Restart timer with new interval if connected
+                StopSystemStatePollingTimer();
+                if (intervalSeconds > 0)
+                {
+                    StartSystemStatePollingTimer();
+                }
             }
         }
 

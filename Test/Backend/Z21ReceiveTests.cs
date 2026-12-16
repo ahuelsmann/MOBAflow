@@ -366,13 +366,19 @@ internal sealed class Z21ReceiveTests
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         var statuses = new List<XBusStatusChangedEvent>();
-        eventBus.Subscribe<XBusStatusChangedEvent>(statuses.Add);
+        var firstStatusPublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        eventBus.Subscribe<XBusStatusChangedEvent>(e =>
+        {
+            statuses.Add(e);
+            firstStatusPublished.TrySetResult();
+        });
 
         var udp = new PausingStopUdpWrapper();
         await using var z21 = TestRuntimes.CreateZ21(udp, eventBus);
 
         await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
         udp.RaiseReceived([0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61]);
+        await firstStatusPublished.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         Assert.That(z21.IsConnected, Is.True);
 
         var disconnectTask = z21.DisconnectAsync();
@@ -1013,8 +1019,14 @@ internal sealed class Z21ReceiveTests
     public async Task ConnectAsync_PreservesStatusReceivedWhileUdpConnectCompletes()
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var events = new List<IEvent>();
         var statuses = new List<XBusStatusChangedEvent>();
-        eventBus.Subscribe<XBusStatusChangedEvent>(statuses.Add);
+        eventBus.Subscribe<Z21ConnectionEstablishedEvent>(events.Add);
+        eventBus.Subscribe<XBusStatusChangedEvent>(e =>
+        {
+            events.Add(e);
+            statuses.Add(e);
+        });
 
         var udp = new ReceiveDuringConnectUdpWrapper();
         await using var z21 = TestRuntimes.CreateZ21(udp, eventBus);
@@ -1023,11 +1035,15 @@ internal sealed class Z21ReceiveTests
         udp.RaiseReceived([0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81]);
         await z21.DisposeAsync().ConfigureAwait(false);
 
-        Assert.That(statuses.Select(s => (s.EmergencyStop, s.TrackOff, s.ShortCircuit, s.Programming)), Is.EqualTo(new[]
+        using (Assert.EnterMultipleScope())
         {
-            (false, false, false, false),
-            (true, false, false, false)
-        }));
+            Assert.That(events[0], Is.TypeOf<Z21ConnectionEstablishedEvent>());
+            Assert.That(statuses.Select(s => (s.EmergencyStop, s.TrackOff, s.ShortCircuit, s.Programming)), Is.EqualTo(new[]
+            {
+                (false, false, false, false),
+                (true, false, false, false)
+            }));
+        }
     }
 
     private sealed class ReceiveDuringConnectUdpWrapper : Moba.Backend.Network.IUdpClientWrapper

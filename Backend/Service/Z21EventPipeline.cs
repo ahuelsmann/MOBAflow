@@ -263,6 +263,11 @@ public sealed class Z21EventPipeline : IAsyncDisposable
         {
             await foreach (var queuedEvent in _channel.Reader.ReadAllAsync(_consumerCancellation.Token).ConfigureAwait(false))
             {
+                if (_consumerCancellation.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 lock (_queueLock)
                 {
                     _queueDepth--;

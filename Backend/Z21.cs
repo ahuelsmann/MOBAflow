@@ -101,6 +101,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private bool _deferConnectionEstablishedEvent;
     private bool _pendingConnectionEstablishedEvent;
     private long _pendingConnectionEstablishedEpoch;
+    private readonly List<Action> _deferredConnectPublications = [];
 
     internal int SendLockWaiterCountForTest => Volatile.Read(ref _sendLockWaiterCount);
 
@@ -173,6 +174,8 @@ public partial class Z21 : IZ21, IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             long sessionEpoch;
+            CancellationTokenSource sessionCts;
+            CancellationToken sessionToken;
             bool wasPreviouslyConnected;
             bool hadSessionFeedback;
             // Hold _sendLock only across the transport swap so no queued or logging SendAsync from the prior
@@ -206,14 +209,16 @@ public partial class Z21 : IZ21, IAsyncDisposable
                     _pendingConnectionEstablishedEvent = false;
                 }
 
-                ReplaceCancellationTokenSource(cancellationToken);
+                sessionCts = ReplaceCancellationTokenSource(cancellationToken);
+                sessionToken = sessionCts.Token;
 
-                udpConnected = await ConnectTransportAndAdvanceSendEpochAsync(
+                await ConnectTransportAndAdvanceSendEpochAsync(
                     address,
                     port,
-                    _cancellationTokenSource!.Token,
+                    sessionToken,
                     previousActiveEndpoint,
                     sessionEpoch,
+                    onTransportConnected: () => udpConnected = true,
                     afterResetBeforeConnect: () =>
                     {
                         if (_disposed)
@@ -237,25 +242,27 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 ReleaseLockSafely(_sendLock);
             }
 
+            // Use the captured local sessionToken across startup sends so concurrent disposal clearing
+            // _cancellationTokenSource cannot throw NullReferenceException or ObjectDisposedException.
             // Small delay between commands to prevent Z21 overload
-            await SendHandshakeAsync(_cancellationTokenSource!.Token).ConfigureAwait(false);
-            await Task.Delay(50, _cancellationTokenSource.Token).ConfigureAwait(false);
+            await SendHandshakeAsync(sessionToken).ConfigureAwait(false);
+            await Task.Delay(50, sessionToken).ConfigureAwait(false);
 
-            await SetBroadcastFlagsAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
-            await Task.Delay(50, _cancellationTokenSource.Token).ConfigureAwait(false);
+            await SetBroadcastFlagsAsync(sessionToken).ConfigureAwait(false);
+            await Task.Delay(50, sessionToken).ConfigureAwait(false);
 
             // Request initial status - this should trigger a response
-            await GetStatusAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
+            await GetStatusAsync(sessionToken).ConfigureAwait(false);
 
             // Request version information (serial number, hardware type, firmware version)
-            await Task.Delay(50, _cancellationTokenSource.Token).ConfigureAwait(false);
-            await RequestVersionInfoAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
+            await Task.Delay(50, sessionToken).ConfigureAwait(false);
+            await RequestVersionInfoAsync(sessionToken).ConfigureAwait(false);
 
             // Start keepalive timer atomically with disposal check so Dispose cannot slip between timer start and return.
             lock (_xBusStatusLock)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                StartKeepaliveTimer(sessionEpoch, _cancellationTokenSource);
+                StartKeepaliveTimer(sessionEpoch, sessionCts);
             }
 
             // SystemState polling is started AUTOMATICALLY when Z21 first responds
@@ -394,6 +401,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
         CancellationToken transportConnectToken,
         (IPAddress Address, int Port)? previousActiveEndpoint,
         long sessionEpoch,
+        Action? onTransportConnected = null,
         Action? afterResetBeforeConnect = null)
     {
         afterResetBeforeConnect?.Invoke();
@@ -401,6 +409,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
         try
         {
             await _udp.ConnectAsync(address, port, transportConnectToken).ConfigureAwait(false);
+            onTransportConnected?.Invoke();
         }
         catch
         {
@@ -409,6 +418,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _activeEndpoint = previousActiveEndpoint;
                 _deferConnectionEstablishedEvent = false;
                 _pendingConnectionEstablishedEvent = false;
+                _deferredConnectPublications.Clear();
             }
 
             throw;
@@ -417,6 +427,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
         Interlocked.Increment(ref _sendSessionEpoch);
 
         var shouldQueueDeferredEstablished = false;
+        Action[]? deferredPublications = null;
         lock (_xBusStatusLock)
         {
             _deferConnectionEstablishedEvent = false;
@@ -425,13 +436,36 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _pendingConnectionEstablishedEvent = false;
                 shouldQueueDeferredEstablished = true;
             }
+
+            if (_deferredConnectPublications.Count > 0)
+            {
+                if (!_disposed && Volatile.Read(ref _statusCacheEpoch) == sessionEpoch)
+                {
+                    deferredPublications = [.. _deferredConnectPublications];
+                }
+
+                _deferredConnectPublications.Clear();
+            }
         }
 
+        Func<bool> isDeferredSessionCurrent = () => !_disposed && Volatile.Read(ref _statusCacheEpoch) == sessionEpoch;
         if (shouldQueueDeferredEstablished)
         {
-            Func<bool> isDeferredSessionCurrent = () => !_disposed && Volatile.Read(ref _statusCacheEpoch) == sessionEpoch;
             InvokeWhileCurrent(OnConnectedChanged, isDeferredSessionCurrent, handler => handler(true));
             QueueCriticalEventIfCurrent(new Z21ConnectionEstablishedEvent(), isDeferredSessionCurrent);
+        }
+
+        if (deferredPublications != null)
+        {
+            foreach (var publish in deferredPublications)
+            {
+                if (!isDeferredSessionCurrent())
+                {
+                    break;
+                }
+
+                publish();
+            }
         }
 
         return true;
@@ -512,8 +546,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
             _isConnected = false;
             Interlocked.Increment(ref _publicationEpoch);
             CurrentSystemState = new SystemState { CentralState = Protocol.Z21Protocol.CentralState.TrackVoltageOff };
+            VersionInfo = null;
         }
         _lastKnownXBusStatus = null;
+        _deferredConnectPublications.Clear();
         _keepAliveFailures = 0;
         _publishedSessionFeedbackStatesByGroup.Clear();
         if (clearFeedbackState)
@@ -525,15 +561,17 @@ public partial class Z21 : IZ21, IAsyncDisposable
         return epoch;
     }
 
-    private void ReplaceCancellationTokenSource(CancellationToken cancellationToken)
+    private CancellationTokenSource ReplaceCancellationTokenSource(CancellationToken cancellationToken)
     {
         var previousCts = _cancellationTokenSource;
-        _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var nextCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _cancellationTokenSource = nextCts;
         if (previousCts != null)
         {
             previousCts.Cancel();
             previousCts.Dispose();
         }
+        return nextCts;
     }
 
     private async Task CancelAndDisposeCancellationTokenSourceAsync()

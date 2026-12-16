@@ -309,7 +309,10 @@ public static class Z21MessageParser
     public static bool TryParseTurnoutInfo(byte[] data, out TurnoutInfo? turnoutInfo)
     {
         turnoutInfo = null;
-        if (!IsTurnoutInfo(data))
+        if (!IsTurnoutInfo(data)
+            || data.Length != 9
+            || BinaryPrimitives.ReadUInt16LittleEndian(data) != 9
+            || !HasValidXBusXor(data))
         {
             return false;
         }
@@ -351,7 +354,7 @@ public static class Z21MessageParser
             address = (ushort)(address & 0x3FFF);
 
             // Parse speed steps and current speed
-            byte speedSteps = (byte)(data[7] & 0x0F); // Lower 4 bits (KKK): 0=14, 2=28, 4=128
+            byte speedSteps = (byte)(data[7] & 0x07); // Lower 3 bits (KKK): 0=14, 2=28, 4=128 (bit 3 is B=busy)
             byte speedByte = data[8];
 
             // Speed: bit 7 = direction, bits 0-6 = speed value

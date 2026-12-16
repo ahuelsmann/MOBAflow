@@ -20,13 +20,16 @@ public partial class Z21
     /// <summary>
     /// Thread-safe send method with SemaphoreSlim to prevent concurrent sends.
     /// </summary>
-    private async Task SendAsync(byte[] data, CancellationToken cancellationToken = default)
+    private Task SendAsync(byte[] data, CancellationToken cancellationToken = default) =>
+        SendAsync(data, cancellationToken, expectedSendEpochOverride: null);
+
+    private async Task SendAsync(byte[] data, CancellationToken cancellationToken, long? expectedSendEpochOverride)
     {
         // Validate data and disposal BEFORE acquiring lock to fail fast
         ArgumentNullException.ThrowIfNull(data);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var expectedSendEpoch = Volatile.Read(ref _sendSessionEpoch);
+        var expectedSendEpoch = expectedSendEpochOverride ?? Volatile.Read(ref _sendSessionEpoch);
         await WaitLockAsync(_sendLock, cancellationToken).ConfigureAwait(false);
         try
         {

@@ -38,15 +38,21 @@ public partial class Z21
                 return false;
             }
 
-            if (!dropOnReconnect)
+            var expectedPublicationEpoch = dropOnReconnect ? Volatile.Read(ref _publicationEpoch) : (long?)null;
+            if (_deferConnectionEstablishedEvent)
             {
-                return _eventPipeline.TryEnqueue(@event);
+                _deferredConnectPublications.Add(() => EnqueueWithOptionalEpoch(@event, expectedPublicationEpoch));
+                return true;
             }
 
-            var expectedPublicationEpoch = Volatile.Read(ref _publicationEpoch);
-            return _eventPipeline.TryEnqueue(@event, () => Volatile.Read(ref _publicationEpoch) == expectedPublicationEpoch);
+            return EnqueueWithOptionalEpoch(@event, expectedPublicationEpoch);
         }
     }
+
+    private bool EnqueueWithOptionalEpoch<TEvent>(TEvent @event, long? expectedPublicationEpoch) where TEvent : class, IEvent =>
+        expectedPublicationEpoch.HasValue
+            ? _eventPipeline.TryEnqueue(@event, () => Volatile.Read(ref _publicationEpoch) == expectedPublicationEpoch.Value)
+            : _eventPipeline.TryEnqueue(@event);
 
     private bool QueueCriticalEventIfCurrent<TEvent>(TEvent @event, Func<bool> isStillCurrent) where TEvent : class, IEvent
     {
