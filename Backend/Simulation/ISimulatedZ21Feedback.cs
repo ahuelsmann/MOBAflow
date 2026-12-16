@@ -26,6 +26,9 @@ public enum SimulatedZ21FeedbackOutcome
 /// </summary>
 public interface ISimulatedZ21Feedback
 {
+    /// <summary>The highest InPort the R-Bus has: module 20, input 8.</summary>
+    const int MaxInPort = SimulatedZ21FeedbackStore.MaxInPort;
+
     /// <summary>
     /// Sets one feedback input. A change is stored and reported like a real Z21 does: the complete
     /// <c>LAN_RMBUS_DATACHANGED</c> status of its group. The call never waits for the receiver.

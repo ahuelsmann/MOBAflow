@@ -174,6 +174,7 @@ internal sealed class UiSettingsDefaultsTests
             Assert.That(layout.TrackPlanPage.FitOnLoad, Is.True);
             Assert.That(layout.MonitorPage.IsTrafficExpanded, Is.True);
             Assert.That(layout.MonitorPage.IsActivityLogExpanded, Is.True);
+            Assert.That(layout.MonitorPage.IsSimulatedZ21Expanded, Is.True);
         }
     }
 
@@ -213,6 +214,7 @@ internal sealed class UiSettingsDefaultsTests
             Assert.That(layout.SignalBoxPage.PropertiesColumnStarValue, Is.GreaterThan(0));
             Assert.That(layout.TrackPlanPage.ToolboxColumnWidth, Is.GreaterThan(0));
             Assert.That(layout.TrackPlanPage.PropertiesColumnWidth, Is.GreaterThan(0));
+            Assert.That(layout.MonitorPage.SimulatedZ21ColumnStarValue, Is.GreaterThan(0));
             Assert.That(layout.MonitorPage.TrafficColumnStarValue, Is.GreaterThan(0));
             Assert.That(layout.MonitorPage.ActivityLogColumnStarValue, Is.GreaterThan(0));
             Assert.That(layout.TimetablePage.ServicesColumnStarValue, Is.GreaterThan(0));

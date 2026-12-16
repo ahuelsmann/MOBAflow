@@ -152,6 +152,30 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
     }
 
     [Test]
+    public async Task Z21Composition_RegistersTheSimulatedZ21OfAConnectionUnderItsOwnBus()
+    {
+        var provider = CreateValidatorServiceProvider(services =>
+            services.AddSingleton(new Z21TransportPolicy(Z21TransportMode.SimulatorOnly)));
+        await using var lifetime = provider.ConfigureAwait(false);
+        var connections = provider.GetRequiredService<Z21ConnectionRegistry>();
+        var simulators = provider.GetRequiredService<SimulatedZ21Registry>();
+        var lease = connections.Acquire(new Project { Name = "Station", Z21 = { IpAddress = "192.0.2.21" } });
+
+        var beforeConnect = simulators.Find(lease.EventBus);
+        await lease.Z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+        var connected = simulators.Find(lease.EventBus);
+        lease.Release();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(beforeConnect, Is.Null);
+            Assert.That(connected, Is.InstanceOf<SimulatedZ21Transport>());
+            Assert.That(connected!.GetLog(), Is.Not.Empty, "It is the simulator this connection talks to.");
+            Assert.That(provider.GetRequiredService<SimulatedZ21PanelViewModel>().IsAvailable, Is.True);
+        }
+    }
+
+    [Test]
     public void AddMobaWinUiIoAndNetworkServices_ResolvesInterfaceAliases()
     {
         var provider = CreateNetworkServiceProvider();

@@ -337,6 +337,8 @@ public class MonitorPageLayoutSettings
 {
     public bool IsTrafficExpanded { get; set; } = true;
     public bool IsActivityLogExpanded { get; set; } = true;
+    public bool IsSimulatedZ21Expanded { get; set; } = true;
+    public double SimulatedZ21ColumnStarValue { get; set; } = 1;
     public double TrafficColumnStarValue { get; set; } = 1;
     public double ActivityLogColumnStarValue { get; set; } = 2;
 }

@@ -188,7 +188,7 @@ public static class MobaWinUiServiceCollectionExtensions
                     applicationBus,
                     dispatcher.InvokeOnUiLowPriority),
                 bus => new Z21(
-                    CreateZ21Transport(sp),
+                    CreateZ21Transport(sp, bus),
                     bus,
                     loggers.CreateLogger<Z21>(),
                     new Z21Monitor(loggers.CreateLogger<Z21Monitor>())));
@@ -216,6 +216,7 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton<ILocomotiveTrainRuntimeUsageReader>(sp => sp.GetRequiredService<ProjectRuntimeHost>());
         services.AddSingleton<IMobaRuntime, SelectedProjectRuntime>();
         services.AddSingleton<IInterlockingRuntime, SelectedProjectInterlocking>();
+        services.AddSingleton<ISelectedSimulatedZ21, SelectedProjectSimulator>();
     }
 
     /// <summary>
@@ -231,7 +232,8 @@ public static class MobaWinUiServiceCollectionExtensions
         services.AddSingleton(sp => Z21TransportPolicy.FromStartup(
             (sp.GetService<ISettingsService>()?.GetSettings() ?? sp.GetRequiredService<AppSettings>()).Z21.Simulator.Enabled,
             Environment.GetCommandLineArgs()));
-        services.AddSingleton<IUdpClientWrapper>(CreateZ21Transport);
+        services.AddSingleton<SimulatedZ21Registry>();
+        services.AddSingleton<IUdpClientWrapper>(sp => CreateZ21Transport(sp));
         services.AddSingleton<IZ21DiscoveryService>(sp => new SimulatedZ21DiscoveryService(
             sp.GetRequiredService<Z21TransportPolicy>(),
             new Z21DiscoveryService(sp.GetRequiredService<ILocalIpv4AddressSource>())));
@@ -239,17 +241,27 @@ public static class MobaWinUiServiceCollectionExtensions
 
     /// <summary>
     /// Creates the transport of one Z21 connection. The real UDP transport and the simulator are only built when
-    /// the selector needs them.
+    /// the selector needs them. The simulator of a project's connection is registered under the connection's bus, where
+    /// the Monitor page finds it.
     /// </summary>
-    private static Z21TransportSelector CreateZ21Transport(IServiceProvider sp)
+    private static Z21TransportSelector CreateZ21Transport(IServiceProvider sp, IEventBus? connectionBus = null)
     {
         var loggers = sp.GetRequiredService<ILoggerFactory>();
         var timeProvider = sp.GetRequiredService<TimeProvider>();
         return new Z21TransportSelector(
             sp.GetRequiredService<Z21TransportPolicy>(),
             () => new UdpWrapper(loggers.CreateLogger<UdpWrapper>()),
-            () => new SimulatedZ21Transport(
-                loggers.CreateLogger<SimulatedZ21Transport>(), new SimulatedZ21Device(), timeProvider),
+            () =>
+            {
+                var simulator = new SimulatedZ21Transport(
+                    loggers.CreateLogger<SimulatedZ21Transport>(), new SimulatedZ21Device(), timeProvider);
+                if (connectionBus is not null)
+                {
+                    sp.GetRequiredService<SimulatedZ21Registry>().Add(connectionBus, simulator);
+                }
+
+                return simulator;
+            },
             loggers.CreateLogger<Z21TransportSelector>());
     }
 
@@ -460,6 +472,7 @@ public static class MobaWinUiServiceCollectionExtensions
         // No shell surface binds either, so MainWindowLifecycleService disposes both at shutdown.
         services.AddSingleton<InPortCounterViewModel>();
         services.AddSingleton<MonitorPageViewModel>();
+        services.AddSingleton<SimulatedZ21PanelViewModel>();
         // The Solution and Signal Box page states are created with the main window, so the signal-box runtime
         // projection runs from start-up; MainWindowLifecycleService disposes them too.
         services.AddSingleton<SolutionPageViewModel>();
@@ -522,6 +535,7 @@ public static class MobaWinUiServiceCollectionExtensions
                 [
                     sp.GetRequiredService<InPortCounterViewModel>(),
                     sp.GetRequiredService<MonitorPageViewModel>(),
+                    sp.GetRequiredService<SimulatedZ21PanelViewModel>(),
                     sp.GetRequiredService<SolutionPageViewModel>(),
                     sp.GetRequiredService<SignalBoxPageViewModel>(),
                     sp.GetRequiredService<AutomationTestbenchViewModel>()

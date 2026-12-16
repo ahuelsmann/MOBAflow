@@ -46,6 +46,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   turnout command that activates an output, so the interlocking sees its turnouts confirmed without
   hardware. A real Z21's behaviour for a turnout whose position did not change
   has not been checked (#476).
+- **Monitor** shows a **Simulated Z21** column while the simulator is on: track
+  power, emergency stop, locomotives, turnouts, occupied feedback inputs and the
+  decoded log with the reason for every refused command. **Occupied** and **Free**
+  report a feedback input (InPort 1–160) like a real track contact, so journeys
+  and counters run without a layout (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate
