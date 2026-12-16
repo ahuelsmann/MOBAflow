@@ -246,91 +246,83 @@ internal static class SpeechFallbackTests
     [Test]
     public static async Task OneCancelledWaiterDoesNotStopSharedFallback_AndAllCancelledWaitersStartNoFallbackOrQueue()
     {
-        var tempDir = CreateTempDirectory();
-        try
+        var clock = new ManualTimeProvider();
+        var settings = new AppSettings();
+        settings.Speech.ProviderId = "azure";
+
+        var primaryStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePrimary = new TaskCompletionSource<SpeechResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var azure = new SpeechOutputTests.FakeProvider("azure")
         {
-            var clock = new ManualTimeProvider();
-            using var cache = new AudioCache(tempDir, () => 1_000_000, clock);
-            var settings = new AppSettings();
-            settings.Speech.ProviderId = "azure";
-
-            var primaryStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releasePrimary = new TaskCompletionSource<SpeechResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var azure = new SpeechOutputTests.FakeProvider("azure")
+            IsLocal = false,
+            Synthesize = async (_, token) =>
             {
-                IsLocal = false,
-                Synthesize = async (_, token) =>
-                {
-                    primaryStarted.TrySetResult(token);
-                    return await releasePrimary.Task.WaitAsync(token).ConfigureAwait(false);
-                }
-            };
-            var system = new SpeechOutputTests.FakeProvider("system-speech");
-            var player = new SpeechOutputTests.FakePlayer();
-            var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, system], player,
-                NullLogger<SpeechOutput>.Instance, cache, clock);
-            await using var lifetime = output.ConfigureAwait(false);
-
-            using var cancelledCaller = new CancellationTokenSource();
-            var firstCall = output.SpeakAsync("Shared miss", cancelledCaller.Token);
-            var secondCall = output.SpeakAsync("Shared miss");
-            _ = await primaryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-
-            await cancelledCaller.CancelAsync().ConfigureAwait(false);
-            await Assert.CatchAsync<OperationCanceledException>(() => firstCall.WaitAsync(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
-
-            releasePrimary.SetResult(SpeechResult.Failure(SpeechFailureKind.Unavailable, "Cloud down."));
-            var activeResult = await secondCall.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-
-            using (Assert.EnterMultipleScope())
-            {
-                Assert.That(activeResult.IsSuccess, Is.True);
-                Assert.That(azure.Requests, Has.Count.EqualTo(1));
-                Assert.That(system.Requests, Has.Count.EqualTo(1));
-                Assert.That(player.PlayCount, Is.EqualTo(1));
-                Assert.That(output.PendingSynthesisCount, Is.EqualTo(1));
+                primaryStarted.TrySetResult(token);
+                return await releasePrimary.Task.WaitAsync(token).ConfigureAwait(false);
             }
+        };
+        var system = new SpeechOutputTests.FakeProvider("system-speech");
+        var player = new SpeechOutputTests.FakePlayer();
+        var output = new SpeechOutput(settings, (ISpeechProvider[])[azure, system], player,
+            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty(), clock);
+        await using var lifetime = output.ConfigureAwait(false);
 
-            // Now test ALL waiters cancelling on a new text: neither fallback nor pending synthesis may start.
-            var allCancelStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var neverCompletes = new TaskCompletionSource<SpeechResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var cancellingAzure = new SpeechOutputTests.FakeProvider("azure")
-            {
-                IsLocal = false,
-                Synthesize = async (_, token) =>
-                {
-                    allCancelStarted.TrySetResult(token);
-                    return await neverCompletes.Task.WaitAsync(token).ConfigureAwait(false);
-                }
-            };
-            var cleanSystem = new SpeechOutputTests.FakeProvider("system-speech");
-            var cleanPlayer = new SpeechOutputTests.FakePlayer();
-            var secondOutput = new SpeechOutput(settings, (ISpeechProvider[])[cancellingAzure, cleanSystem], cleanPlayer,
-                NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty(), clock);
-            await using var secondLifetime = secondOutput.ConfigureAwait(false);
+        using var cancelledCaller = new CancellationTokenSource();
+        // The empty test cache answers synchronously, so both callers share one synthesis before the first one cancels.
+        var firstCall = output.SpeakAsync("Shared miss", cancelledCaller.Token);
+        var secondCall = output.SpeakAsync("Shared miss");
+        _ = await primaryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-            using var callerA = new CancellationTokenSource();
-            using var callerB = new CancellationTokenSource();
-            var waitA = secondOutput.SpeakAsync("Cancelled by all", callerA.Token);
-            var waitB = secondOutput.SpeakAsync("Cancelled by all", callerB.Token);
-            var sharedToken = await allCancelStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await cancelledCaller.CancelAsync().ConfigureAwait(false);
+        await Assert.CatchAsync<OperationCanceledException>(() => firstCall.WaitAsync(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
 
-            await callerA.CancelAsync().ConfigureAwait(false);
-            await callerB.CancelAsync().ConfigureAwait(false);
-            await Assert.CatchAsync<OperationCanceledException>(() => waitA.WaitAsync(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
-            await Assert.CatchAsync<OperationCanceledException>(() => waitB.WaitAsync(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+        releasePrimary.SetResult(SpeechResult.Failure(SpeechFailureKind.Unavailable, "Cloud down."));
+        var activeResult = await secondCall.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-            using (Assert.EnterMultipleScope())
-            {
-                Assert.That(sharedToken.IsCancellationRequested, Is.True);
-                Assert.That(cleanSystem.Requests, Is.Empty);
-                Assert.That(cleanPlayer.PlayCount, Is.Zero);
-                Assert.That(secondOutput.PendingSynthesisCount, Is.Zero);
-            }
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(activeResult.IsSuccess, Is.True);
+            Assert.That(azure.Requests, Has.Count.EqualTo(1));
+            Assert.That(system.Requests, Has.Count.EqualTo(1));
+            Assert.That(player.PlayCount, Is.EqualTo(1));
+            Assert.That(output.PendingSynthesisCount, Is.EqualTo(1));
         }
-        finally
+
+        // Now test ALL waiters cancelling on a new text: neither fallback nor pending synthesis may start.
+        var allCancelStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverCompletes = new TaskCompletionSource<SpeechResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancellingAzure = new SpeechOutputTests.FakeProvider("azure")
         {
-            DeleteDirectory(tempDir);
+            IsLocal = false,
+            Synthesize = async (_, token) =>
+            {
+                allCancelStarted.TrySetResult(token);
+                return await neverCompletes.Task.WaitAsync(token).ConfigureAwait(false);
+            }
+        };
+        var cleanSystem = new SpeechOutputTests.FakeProvider("system-speech");
+        var cleanPlayer = new SpeechOutputTests.FakePlayer();
+        var secondOutput = new SpeechOutput(settings, (ISpeechProvider[])[cancellingAzure, cleanSystem], cleanPlayer,
+            NullLogger<SpeechOutput>.Instance, TestSpeechCache.Empty(), clock);
+        await using var secondLifetime = secondOutput.ConfigureAwait(false);
+
+        using var callerA = new CancellationTokenSource();
+        using var callerB = new CancellationTokenSource();
+        var waitA = secondOutput.SpeakAsync("Cancelled by all", callerA.Token);
+        var waitB = secondOutput.SpeakAsync("Cancelled by all", callerB.Token);
+        var sharedToken = await allCancelStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        await callerA.CancelAsync().ConfigureAwait(false);
+        await callerB.CancelAsync().ConfigureAwait(false);
+        await Assert.CatchAsync<OperationCanceledException>(() => waitA.WaitAsync(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+        await Assert.CatchAsync<OperationCanceledException>(() => waitB.WaitAsync(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(sharedToken.IsCancellationRequested, Is.True);
+            Assert.That(cleanSystem.Requests, Is.Empty);
+            Assert.That(cleanPlayer.PlayCount, Is.Zero);
+            Assert.That(secondOutput.PendingSynthesisCount, Is.Zero);
         }
     }
 
