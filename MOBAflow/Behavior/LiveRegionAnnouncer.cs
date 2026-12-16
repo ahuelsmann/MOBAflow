@@ -40,7 +40,8 @@ internal static class LiveRegionAnnouncer
         textBlock.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, static (s, _) => Announce(s));
     }
 
-    private static void Announce(DependencyObject sender)
+    /// <summary>Announces the current text of a TextBlock once, also when it did not change.</summary>
+    internal static void Announce(DependencyObject sender)
     {
         if (sender is not TextBlock textBlock)
             return;

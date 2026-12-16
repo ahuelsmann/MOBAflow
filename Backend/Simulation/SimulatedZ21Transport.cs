@@ -29,7 +29,7 @@ using System.Threading.Channels;
 /// <see cref="ConnectAsync"/> fails, because waiting there would wait on the running callback itself.
 /// </para>
 /// </summary>
-public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Inspector, ISimulatedZ21Feedback
+public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
 {
     /// <summary>The default number of replies a session queues before it drops further replies.</summary>
     public const int DefaultReplyCapacity = 256;
@@ -391,7 +391,11 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21Insp
 
             _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, timestamp, copy));
             var result = _device.Apply(copy);
-            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description) { Drive = result.Drive });
+            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description)
+            {
+                ReceivedAt = timestamp,
+                Drive = result.Drive
+            });
             if (result.EndsSubscription)
             {
                 // LAN_LOGOFF: replies still queued for the client are removed, so they are never delivered and free

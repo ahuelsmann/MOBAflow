@@ -157,6 +157,20 @@ MOBAflow keeps retrying in both cases.
 area at the bottom of the main window contains structural project diagnostics,
 such as invalid references or conflicting data.
 
+While the [simulated Z21](#simulated-z21-no-hardware) is on, **Monitor** has a
+third column, **Simulated Z21**. It shows the simulated Z21 of the selected project:
+
+- **Feedback Injection:** enter an **InPort** (1–160) and press **Occupied** or
+  **Free**. MOBAflow receives the change like from a real track contact, so
+  counters, journeys and workflows react. The line below says whether the change
+  was reported, or why nothing was sent. Nothing ever reaches a real Z21.
+- **Active State:** locomotives, switched turnouts and occupied inputs. Track
+  power and emergency stop are shown at the top.
+- **Decoded Log:** every command the simulated Z21 received, newest first, with
+  the reason if it refused one. **Clear** empties only this view.
+
+In a narrow window the columns scroll sideways; each one can also be collapsed.
+
 ### Rolling stock and trains
 
 - **Locomotives:** maintain names, digital addresses, photos and function

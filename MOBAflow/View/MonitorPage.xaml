@@ -29,252 +29,282 @@
         <TextBlock
             Grid.Row="0"
             Margin="0,0,0,8"
+            AutomationProperties.HeadingLevel="Level1"
             Style="{StaticResource TitleTextBlockStyle}"
             Text="Monitor" />
 
-        <!--  Main Content: Traffic + Activity Logs  -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition
-                    x:Name="ColTraffic"
-                    Width="1*"
-                    MinWidth="350" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition
-                    x:Name="ColLog"
-                    Width="2*"
-                    MinWidth="400" />
-            </Grid.ColumnDefinitions>
+        <!--  Main Content: Simulated Z21 (only while the simulator is on) + Traffic + Activity Logs  -->
+        <ScrollViewer
+            x:Name="ColumnsScroll"
+            Grid.Row="1"
+            HorizontalScrollBarVisibility="Auto"
+            HorizontalScrollMode="Auto"
+            SizeChanged="OnColumnsScrollSizeChanged"
+            VerticalScrollBarVisibility="Disabled"
+            VerticalScrollMode="Disabled">
+            <Grid x:Name="ColumnsGrid" HorizontalAlignment="Left">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="ColSimulator" Width="0" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition
+                        x:Name="ColTraffic"
+                        Width="1*"
+                        MinWidth="350" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition
+                        x:Name="ColLog"
+                        Width="2*"
+                        MinWidth="400" />
+                </Grid.ColumnDefinitions>
 
-            <!--  Traffic Packets List  -->
-            <controls:CollapsibleColumnHelper
-                Grid.Column="0"
-                Margin="0"
-                Glyph="&#xE8F1;"
-                Header="Z21 Traffic"
-                IsExpanded="{x:Bind ViewModel.IsMonitorTrafficExpanded, Mode=TwoWay}">
-                <controls:CollapsibleColumnHelper.HeaderActions>
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <ToggleButton
-                            Padding="4"
-                            AutomationProperties.Name="Pause auto-scroll (allows manual scrolling)"
-                            IsChecked="{x:Bind ViewModel.IsTrafficScrollPaused, Mode=TwoWay}"
-                            ToolTipService.ToolTip="Pause auto-scroll (allows manual scrolling)">
-                            <FontIcon FontSize="14" Glyph="{x:Bind ViewModel.IsTrafficScrollPaused, Mode=OneWay, Converter={StaticResource BoolToScrollIconConverter}}" />
-                        </ToggleButton>
-                        <Button
-                            Padding="4"
-                            AutomationProperties.Name="Clear all traffic packets"
-                            Command="{x:Bind ViewModel.ClearTrafficCommand}"
-                            ToolTipService.ToolTip="Clear all traffic packets">
-                            <FontIcon FontSize="14" Glyph="&#xE74D;" />
-                        </Button>
-                    </StackPanel>
-                </controls:CollapsibleColumnHelper.HeaderActions>
-                <controls:CollapsibleColumnHelper.PanelContent>
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
+                <!--  Simulated Z21  -->
+                <controls:CollapsibleColumnHelper
+                    x:Name="SimulatorColumn"
+                    Grid.Column="0"
+                    Margin="0"
+                    Glyph="&#xE950;"
+                    Header="Simulated Z21"
+                    IsExpanded="{x:Bind Simulator.IsExpanded, Mode=TwoWay}"
+                    Visibility="{x:Bind Simulator.IsAvailable, Converter={StaticResource BoolToVisibilityConverter}}" />
 
-                        <!--  Column Headers  -->
-                        <Grid
-                            Grid.Row="0"
-                            Padding="12,4"
-                            Background="{ThemeResource LayerFillColorDefaultBrush}"
-                            ColumnSpacing="12"
-                            CornerRadius="4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
-                                <ColumnDefinition Width="30" />
-                                <ColumnDefinition Width="60" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
+                <controls1:GridSplitter
+                    Grid.Column="1"
+                    Width="4"
+                    HorizontalAlignment="Left"
+                    AutomationProperties.Name="Resize the Simulated Z21 and Z21 Traffic columns"
+                    ResizeBehavior="PreviousAndNext"
+                    Visibility="{x:Bind Simulator.IsAvailable, Converter={StaticResource BoolToVisibilityConverter}}" />
 
-                            <TextBlock
-                                Grid.Column="0"
-                                FontFamily="Consolas"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="TIME" />
-                            <TextBlock
-                                Grid.Column="1"
-                                FontFamily="Consolas"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="DIR" />
-                            <TextBlock
-                                Grid.Column="2"
-                                FontFamily="Consolas"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="INPORT" />
-                            <TextBlock
-                                Grid.Column="3"
-                                FontFamily="Consolas"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="PACKET TYPE" />
+                <!--  Traffic Packets List  -->
+                <controls:CollapsibleColumnHelper
+                    Grid.Column="2"
+                    Margin="0"
+                    Glyph="&#xE8F1;"
+                    Header="Z21 Traffic"
+                    IsExpanded="{x:Bind ViewModel.IsMonitorTrafficExpanded, Mode=TwoWay}">
+                    <controls:CollapsibleColumnHelper.HeaderActions>
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <ToggleButton
+                                Padding="4"
+                                AutomationProperties.Name="Pause auto-scroll (allows manual scrolling)"
+                                IsChecked="{x:Bind ViewModel.IsTrafficScrollPaused, Mode=TwoWay}"
+                                ToolTipService.ToolTip="Pause auto-scroll (allows manual scrolling)">
+                                <FontIcon FontSize="14" Glyph="{x:Bind ViewModel.IsTrafficScrollPaused, Mode=OneWay, Converter={StaticResource BoolToScrollIconConverter}}" />
+                            </ToggleButton>
+                            <Button
+                                Padding="4"
+                                AutomationProperties.Name="Clear all traffic packets"
+                                Command="{x:Bind ViewModel.ClearTrafficCommand}"
+                                ToolTipService.ToolTip="Clear all traffic packets">
+                                <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                            </Button>
+                        </StackPanel>
+                    </controls:CollapsibleColumnHelper.HeaderActions>
+                    <controls:CollapsibleColumnHelper.PanelContent>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <!--  Column Headers  -->
+                            <Grid
+                                Grid.Row="0"
+                                Padding="12,4"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                ColumnSpacing="12"
+                                CornerRadius="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="30" />
+                                    <ColumnDefinition Width="60" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock
+                                    Grid.Column="0"
+                                    FontFamily="Consolas"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="TIME" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    FontFamily="Consolas"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="DIR" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    FontFamily="Consolas"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="INPORT" />
+                                <TextBlock
+                                    Grid.Column="3"
+                                    FontFamily="Consolas"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="PACKET TYPE" />
+                            </Grid>
+
+                            <!--  Traffic ListView  -->
+                            <ListView
+                                x:Name="TrafficListView"
+                                Grid.Row="1"
+                                Margin="0,4,0,0"
+                                ItemsSource="{x:Bind ViewModel.TrafficPackets, Mode=OneWay}"
+                                SelectionMode="None">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="model:Z21TrafficPacket">
+                                        <Grid
+                                            Padding="12,4"
+                                            Background="{x:Bind IsFeedbackRelated, Converter={StaticResource BoolToFeedbackBackgroundConverter}, ConverterParameter={Binding ElementName=PageRoot}}"
+                                            ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="90" />
+                                                <ColumnDefinition Width="30" />
+                                                <ColumnDefinition Width="60" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <!--  Row 1: Time + Direction + InPort + Packet Type  -->
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="0"
+                                                FontFamily="Consolas"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind TimestampFormatted}" />
+
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="1"
+                                                FontFamily="Consolas"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind DirectionIcon}" />
+
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="2"
+                                                FontFamily="Consolas"
+                                                FontWeight="SemiBold"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind InPortFormatted}"
+                                                Visibility="{x:Bind IsFeedbackRelated, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="3"
+                                                FontFamily="Consolas"
+                                                FontWeight="{x:Bind IsFeedbackRelated, Converter={StaticResource BoolToFontWeightConverter}}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind PacketType}"
+                                                TextTrimming="CharacterEllipsis" />
+
+                                            <!--  Row 2: Byte Sequence (unter Packet Type)  -->
+                                            <TextBlock
+                                                Grid.Row="1"
+                                                Grid.Column="3"
+                                                Margin="0,2,0,0"
+                                                FontFamily="Consolas"
+                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind DataHex}"
+                                                TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
                         </Grid>
+                    </controls:CollapsibleColumnHelper.PanelContent>
+                </controls:CollapsibleColumnHelper>
 
-                        <!--  Traffic ListView  -->
-                        <ListView
-                            x:Name="TrafficListView"
-                            Grid.Row="1"
-                            Margin="0,4,0,0"
-                            ItemsSource="{x:Bind ViewModel.TrafficPackets, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem">
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="model:Z21TrafficPacket">
-                                    <Grid
-                                        Padding="12,4"
-                                        Background="{x:Bind IsFeedbackRelated, Converter={StaticResource BoolToFeedbackBackgroundConverter}, ConverterParameter={Binding ElementName=PageRoot}}"
-                                        ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="90" />
-                                            <ColumnDefinition Width="30" />
-                                            <ColumnDefinition Width="60" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
+                <!--  Vertical Divider  -->
+                <controls1:GridSplitter
+                    Grid.Column="3"
+                    Width="4"
+                    HorizontalAlignment="Left"
+                    ResizeBehavior="PreviousAndNext" />
 
-                                        <!--  Row 1: Time + Direction + InPort + Packet Type  -->
+                <!--  Activity Logs  -->
+                <controls:CollapsibleColumnHelper
+                    Grid.Column="4"
+                    Margin="0"
+                    Glyph="&#xE81C;"
+                    Header="Application Log"
+                    IsExpanded="{x:Bind ViewModel.IsMonitorActivityLogExpanded, Mode=TwoWay}">
+                    <controls:CollapsibleColumnHelper.HeaderActions>
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <ToggleButton
+                                Padding="4"
+                                AutomationProperties.Name="Pause auto-scroll (allows manual scrolling)"
+                                IsChecked="{x:Bind ViewModel.IsActivityLogScrollPaused, Mode=TwoWay}"
+                                ToolTipService.ToolTip="Pause auto-scroll (allows manual scrolling)">
+                                <FontIcon FontSize="14" Glyph="{x:Bind ViewModel.IsActivityLogScrollPaused, Mode=OneWay, Converter={StaticResource BoolToScrollIconConverter}}" />
+                            </ToggleButton>
+                            <Button
+                                Padding="4"
+                                AutomationProperties.Name="Clear activity logs"
+                                Command="{x:Bind ViewModel.ClearActivityLogsCommand}"
+                                ToolTipService.ToolTip="Clear activity logs">
+                                <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                            </Button>
+                        </StackPanel>
+                    </controls:CollapsibleColumnHelper.HeaderActions>
+                    <controls:CollapsibleColumnHelper.PanelContent>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <!--  Column Header  -->
+                            <Grid
+                                Grid.Row="0"
+                                Padding="12,4"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                CornerRadius="4">
+                                <TextBlock
+                                    FontFamily="Consolas"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="LOG" />
+                            </Grid>
+
+                            <!--  Logs ListView  -->
+                            <ListView
+                                x:Name="ActivityLogListView"
+                                Grid.Row="1"
+                                Margin="0,4,0,0"
+                                ItemsSource="{x:Bind ViewModel.ActivityLogs, Mode=OneWay}"
+                                SelectionMode="None">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
                                         <TextBlock
-                                            Grid.Row="0"
-                                            Grid.Column="0"
+                                            Padding="12,4"
                                             FontFamily="Consolas"
+                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind TimestampFormatted}" />
-
-                                        <TextBlock
-                                            Grid.Row="0"
-                                            Grid.Column="1"
-                                            FontFamily="Consolas"
-                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind DirectionIcon}" />
-
-                                        <TextBlock
-                                            Grid.Row="0"
-                                            Grid.Column="2"
-                                            FontFamily="Consolas"
-                                            FontWeight="SemiBold"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind InPortFormatted}"
-                                            Visibility="{x:Bind IsFeedbackRelated, Converter={StaticResource BoolToVisibilityConverter}}" />
-
-                                        <TextBlock
-                                            Grid.Row="0"
-                                            Grid.Column="3"
-                                            FontFamily="Consolas"
-                                            FontWeight="{x:Bind IsFeedbackRelated, Converter={StaticResource BoolToFontWeightConverter}}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind PacketType}"
-                                            TextTrimming="CharacterEllipsis" />
-
-                                        <!--  Row 2: Byte Sequence (unter Packet Type)  -->
-                                        <TextBlock
-                                            Grid.Row="1"
-                                            Grid.Column="3"
-                                            Margin="0,2,0,0"
-                                            FontFamily="Consolas"
-                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind DataHex}"
-                                            TextTrimming="CharacterEllipsis" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </Grid>
-                </controls:CollapsibleColumnHelper.PanelContent>
-            </controls:CollapsibleColumnHelper>
-
-            <!--  Vertical Divider  -->
-            <controls1:GridSplitter
-                Grid.Column="1"
-                Width="4"
-                HorizontalAlignment="Left"
-                ResizeBehavior="PreviousAndNext" />
-
-            <!--  Activity Logs  -->
-            <controls:CollapsibleColumnHelper
-                Grid.Column="2"
-                Margin="0"
-                Glyph="&#xE81C;"
-                Header="Application Log"
-                IsExpanded="{x:Bind ViewModel.IsMonitorActivityLogExpanded, Mode=TwoWay}">
-                <controls:CollapsibleColumnHelper.HeaderActions>
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <ToggleButton
-                            Padding="4"
-                            AutomationProperties.Name="Pause auto-scroll (allows manual scrolling)"
-                            IsChecked="{x:Bind ViewModel.IsActivityLogScrollPaused, Mode=TwoWay}"
-                            ToolTipService.ToolTip="Pause auto-scroll (allows manual scrolling)">
-                            <FontIcon FontSize="14" Glyph="{x:Bind ViewModel.IsActivityLogScrollPaused, Mode=OneWay, Converter={StaticResource BoolToScrollIconConverter}}" />
-                        </ToggleButton>
-                        <Button
-                            Padding="4"
-                            AutomationProperties.Name="Clear activity logs"
-                            Command="{x:Bind ViewModel.ClearActivityLogsCommand}"
-                            ToolTipService.ToolTip="Clear activity logs">
-                            <FontIcon FontSize="14" Glyph="&#xE74D;" />
-                        </Button>
-                    </StackPanel>
-                </controls:CollapsibleColumnHelper.HeaderActions>
-                <controls:CollapsibleColumnHelper.PanelContent>
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <!--  Column Header  -->
-                        <Grid
-                            Grid.Row="0"
-                            Padding="12,4"
-                            Background="{ThemeResource LayerFillColorDefaultBrush}"
-                            CornerRadius="4">
-                            <TextBlock
-                                FontFamily="Consolas"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Text="LOG" />
+                                            Text="{x:Bind}"
+                                            TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
                         </Grid>
-
-                        <!--  Logs ListView  -->
-                        <ListView
-                            x:Name="ActivityLogListView"
-                            Grid.Row="1"
-                            Margin="0,4,0,0"
-                            ItemsSource="{x:Bind ViewModel.ActivityLogs, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem">
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <TextBlock
-                                        Padding="12,4"
-                                        FontFamily="Consolas"
-                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind}"
-                                        TextWrapping="Wrap" />
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </Grid>
-                </controls:CollapsibleColumnHelper.PanelContent>
-            </controls:CollapsibleColumnHelper>
-        </Grid>
+                    </controls:CollapsibleColumnHelper.PanelContent>
+                </controls:CollapsibleColumnHelper>
+            </Grid>
+        </ScrollViewer>
     </Grid>
 </Page>

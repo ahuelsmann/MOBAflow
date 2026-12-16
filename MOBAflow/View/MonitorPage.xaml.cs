@@ -3,9 +3,12 @@ namespace Moba.MOBAflow.View;
 
 using Common.Extension;
 
+using Controls;
+
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 using Moba.SharedUI.Desktop.ViewModel;
 
@@ -20,20 +23,38 @@ internal sealed partial class MonitorPage
     private readonly LayoutPersistenceService _layout;
     private readonly ILogger<MonitorPage> _logger;
 
+    // The column minimums of the page; a collapsed column needs only its tab.
+    private const double SimulatorMinWidth = 280;
+    private const double TrafficMinWidth = 350;
+    private const double LogMinWidth = 400;
+    private const double CollapsedWidth = 40;
+    private const double SplitterWidth = 4;
+
     public MonitorPageViewModel ViewModel { get; }
 
+    public SimulatedZ21PanelViewModel Simulator { get; }
+
+    // The star values the page gave the expanded columns; other values come from the splitter.
+    private readonly Dictionary<ColumnDefinition, double> _appliedWidths = [];
+    private double _simulatorExpandedStarValue = 1;
     private double _trafficExpandedStarValue = 1;
     private double _activityLogExpandedStarValue = 2;
 
     public MonitorPage(
         MonitorPageViewModel viewModel,
+        SimulatedZ21PanelViewModel simulator,
         LayoutPersistenceService layout,
         ILogger<MonitorPage> logger)
     {
         ViewModel = viewModel;
+        Simulator = simulator;
         _layout = layout;
         _logger = logger;
         InitializeComponent();
+        if (simulator.IsAvailable)
+        {
+            SimulatorColumn.PanelContent = new SimulatedZ21Panel(simulator);
+        }
 
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
@@ -41,35 +62,95 @@ internal sealed partial class MonitorPage
 
     private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MonitorPageViewModel.IsMonitorTrafficExpanded))
+        if (e.PropertyName is nameof(MonitorPageViewModel.IsMonitorTrafficExpanded)
+            or nameof(MonitorPageViewModel.IsMonitorActivityLogExpanded))
         {
-            if (!ViewModel.IsMonitorTrafficExpanded)
+            UpdateColumns();
+        }
+    }
+
+    private void Simulator_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SimulatedZ21PanelViewModel.IsExpanded))
+        {
+            UpdateColumns();
+        }
+    }
+
+    private void OnColumnsScrollSizeChanged(object sender, SizeChangedEventArgs e) => UpdateColumns();
+
+    private void UpdateColumns()
+    {
+        RememberSplitterPosition();
+        ApplyColumns();
+    }
+
+    /// <summary>The splitter writes new star values; values the page set itself are no user choice.</summary>
+    private void RememberSplitterPosition()
+    {
+        var columns = _appliedWidths.Keys.ToList();
+        if (columns.TrueForAll(column => Math.Abs(column.Width.Value - _appliedWidths[column]) < 0.5))
+        {
+            return;
+        }
+
+        foreach (var column in columns.Where(column => column.Width is { IsStar: true, Value: > 0 }))
+        {
+            if (column == ColSimulator)
             {
-                if (ColTraffic.Width.IsStar)
-                {
-                    _trafficExpandedStarValue = ColTraffic.Width.Value;
-                }
-                ColTraffic.Width = GridLength.Auto;
+                _simulatorExpandedStarValue = column.Width.Value;
+            }
+            else if (column == ColTraffic)
+            {
+                _trafficExpandedStarValue = column.Width.Value;
             }
             else
             {
-                ColTraffic.Width = new GridLength(_trafficExpandedStarValue, GridUnitType.Star);
+                _activityLogExpandedStarValue = column.Width.Value;
             }
         }
-        else if (e.PropertyName == nameof(MonitorPageViewModel.IsMonitorActivityLogExpanded))
+    }
+
+    /// <summary>
+    /// Expanded columns share the window by their saved values, collapsed ones need only their tab. A window narrower
+    /// than the minimum widths scrolls sideways.
+    /// </summary>
+    private void ApplyColumns()
+    {
+        var expanded = new List<(ColumnDefinition Column, StarColumn Share)>();
+        var fixedWidth = SplitterWidth;
+        Add(ColTraffic, ViewModel.IsMonitorTrafficExpanded, _trafficExpandedStarValue, TrafficMinWidth);
+        Add(ColLog, ViewModel.IsMonitorActivityLogExpanded, _activityLogExpandedStarValue, LogMinWidth);
+        if (Simulator.IsAvailable)
         {
-            if (!ViewModel.IsMonitorActivityLogExpanded)
+            fixedWidth += SplitterWidth;
+            Add(ColSimulator, Simulator.IsExpanded, _simulatorExpandedStarValue, SimulatorMinWidth);
+        }
+
+        _appliedWidths.Clear();
+        var widths = StarColumnWidths.Resolve(
+            ColumnsScroll.ActualWidth - fixedWidth, expanded.ConvertAll(entry => entry.Share));
+        for (var index = 0; index < expanded.Count; index++)
+        {
+            var column = expanded[index].Column;
+            column.MinWidth = expanded[index].Share.MinWidth;
+            column.Width = new GridLength(widths[index], GridUnitType.Star);
+            _appliedWidths[column] = widths[index];
+        }
+
+        ColumnsGrid.Width = Math.Max(fixedWidth + widths.Sum(), ColumnsScroll.ActualWidth);
+
+        void Add(ColumnDefinition column, bool isExpanded, double starValue, double minWidth)
+        {
+            if (isExpanded)
             {
-                if (ColLog.Width.IsStar)
-                {
-                    _activityLogExpandedStarValue = ColLog.Width.Value;
-                }
-                ColLog.Width = GridLength.Auto;
+                expanded.Add((column, new StarColumn(starValue, minWidth)));
+                return;
             }
-            else
-            {
-                ColLog.Width = new GridLength(_activityLogExpandedStarValue, GridUnitType.Star);
-            }
+
+            fixedWidth += CollapsedWidth;
+            column.MinWidth = 0;
+            column.Width = GridLength.Auto;
         }
     }
 
@@ -77,6 +158,8 @@ internal sealed partial class MonitorPage
     {
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        Simulator.PropertyChanged -= Simulator_PropertyChanged;
+        Simulator.PropertyChanged += Simulator_PropertyChanged;
         RestoreLayout();
 
         ViewModel.TrafficPackets.CollectionChanged += OnTrafficPacketsChanged;
@@ -95,6 +178,7 @@ internal sealed partial class MonitorPage
         try
         {
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            Simulator.PropertyChanged -= Simulator_PropertyChanged;
             SaveLayout();
             await _layout.SaveAsync();
         }
@@ -117,22 +201,9 @@ internal sealed partial class MonitorPage
             _activityLogExpandedStarValue = layout.ActivityLogColumnStarValue;
         }
 
-        if (layout.IsTrafficExpanded)
+        if (layout.SimulatedZ21ColumnStarValue > 0)
         {
-            ColTraffic.Width = new GridLength(_trafficExpandedStarValue, GridUnitType.Star);
-        }
-        else
-        {
-            ColTraffic.Width = GridLength.Auto;
-        }
-
-        if (layout.IsActivityLogExpanded)
-        {
-            ColLog.Width = new GridLength(_activityLogExpandedStarValue, GridUnitType.Star);
-        }
-        else
-        {
-            ColLog.Width = GridLength.Auto;
+            _simulatorExpandedStarValue = layout.SimulatedZ21ColumnStarValue;
         }
 
         if (ViewModel.IsMonitorTrafficExpanded != layout.IsTrafficExpanded)
@@ -143,6 +214,8 @@ internal sealed partial class MonitorPage
         {
             ViewModel.IsMonitorActivityLogExpanded = layout.IsActivityLogExpanded;
         }
+
+        ApplyColumns();
     }
 
     private void SaveLayout()
@@ -152,23 +225,10 @@ internal sealed partial class MonitorPage
         layout.IsTrafficExpanded = ViewModel.IsMonitorTrafficExpanded;
         layout.IsActivityLogExpanded = ViewModel.IsMonitorActivityLogExpanded;
 
-        if (ColTraffic.Width.IsStar)
-        {
-            layout.TrafficColumnStarValue = ColTraffic.Width.Value;
-        }
-        else if (!ViewModel.IsMonitorTrafficExpanded)
-        {
-            layout.TrafficColumnStarValue = _trafficExpandedStarValue;
-        }
-
-        if (ColLog.Width.IsStar)
-        {
-            layout.ActivityLogColumnStarValue = ColLog.Width.Value;
-        }
-        else if (!ViewModel.IsMonitorActivityLogExpanded)
-        {
-            layout.ActivityLogColumnStarValue = _activityLogExpandedStarValue;
-        }
+        RememberSplitterPosition();
+        layout.TrafficColumnStarValue = _trafficExpandedStarValue;
+        layout.ActivityLogColumnStarValue = _activityLogExpandedStarValue;
+        layout.SimulatedZ21ColumnStarValue = _simulatorExpandedStarValue;
     }
 
     private void OnTrafficPacketsChanged(object? sender, NotifyCollectionChangedEventArgs e)
