@@ -23,6 +23,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly IEventBus _eventBus;
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
+    private readonly Dictionary<uint, long> _nonQueuedOccupancySeqByPort = [];
     private readonly Queue<PendingPublication> _pendingCounts = new();
     private EventHandler<FeedbackCountedObservation>? _journeyFeedbackHandler;
     private long _generation;
@@ -379,9 +380,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 if (next.EnqueueBusDispatch is { } enqueue)
                 {
                     var guardToCheck = next.Guard;
+                    var occGuardToCheck = next.OccupancyGuard;
                     enqueue(() =>
                     {
-                        if (guardToCheck is not { } g || IsGuardCurrent(g))
+                        var obsOk = guardToCheck is not { } g || IsGuardCurrent(g);
+                        var occOk = occGuardToCheck is not { } og || IsQueuedOccupancyCurrent(og);
+                        if (obsOk && occOk)
                         {
                             PublishBusEvent(busEvent);
                         }
@@ -400,6 +404,16 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         lock (_sync)
         {
             return IsGuardCurrentLocked(guard);
+        }
+    }
+
+    private bool IsQueuedOccupancyCurrent(OccupancyOrderGuard guard)
+    {
+        lock (_sync)
+        {
+            return !_disposed
+                && !_switchingProject
+                && guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort);
         }
     }
 
@@ -488,6 +502,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _configuredOccupancyContributorsByPort.Clear();
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
+            _nonQueuedOccupancySeqByPort.Clear();
             _journeyFeedbackHandler = null;
             sourcesToDispose = DetachAllSourcesLocked();
         }
@@ -505,7 +520,10 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         FeedbackCountedObservation? Counted,
         IEvent? BusEvent,
         ObservationGuard? Guard = null,
-        Func<Action, bool>? EnqueueBusDispatch = null);
+        Func<Action, bool>? EnqueueBusDispatch = null,
+        OccupancyOrderGuard? OccupancyGuard = null);
 
     private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);
+
+    private readonly record struct OccupancyOrderGuard(uint InPort, long NonQueuedSequence);
 }

@@ -19,7 +19,7 @@ public static class Z21FeedbackParser
     private const int StatusOffset = 5;
     private const int ModulesPerGroup = 10;
     private const int InputsPerModule = 8;
-    private const int InputsPerGroup = ModulesPerGroup * InputsPerModule;
+    internal const int InputsPerGroup = ModulesPerGroup * InputsPerModule;
     private const int LastGroup = 1;
 
     /// <summary>

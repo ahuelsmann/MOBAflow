@@ -109,11 +109,10 @@ public sealed partial class MobaRuntimeService
         var nextContext = new ActiveProjectContext(activeProject, journeyManager);
         ReplaceActiveProjectContext(nextContext);
 
-        // Once SelectProjectAsync has committed the store swap and the new context holds the target
-        // ProjectId, finish configuring feedback sources without emitting an early intermediate snapshot.
-        await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, publishSnapshot: false, CancellationToken.None).ConfigureAwait(false);
-
         await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, cancellationToken).ConfigureAwait(false);
+        // Activate interlocking before configuring/seeding sources so cached R-BUS occupancy seeds
+        // into the live interlocking state (including retained Z21 sources).
+        await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, publishSnapshot: false, seedRetainedOccupancy: true, CancellationToken.None).ConfigureAwait(false);
         if (_z21.IsConnected)
             await _interlockingRuntime.SynchronizeAsync(cancellationToken).ConfigureAwait(false);
 

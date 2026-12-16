@@ -193,16 +193,36 @@ public partial class Z21
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
             int[] changedInPorts;
+            int[] stationaryReconnectPorts = [];
+            bool isFirstReportForGroup;
+            bool isReconnectSync;
             lock (_feedbackStateSync)
             {
+                _hasValidFeedbackBaseline = true;
+                isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
+                isReconnectSync = _reconnectSyncPendingGroups.Remove(groupNumber);
                 _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
                 previousState ??= [];
+
+                if (isReconnectSync)
+                {
+                    stationaryReconnectPorts = activeInPorts
+                        .Where(previousState.Contains)
+                        .Order()
+                        .ToArray();
+                }
+
                 changedInPorts = activeInPorts
                     .Union(previousState)
                     .Where(inPort => activeInPorts.Contains(inPort) != previousState.Contains(inPort))
                     .Order()
                     .ToArray();
                 _feedbackStatesByGroup[groupNumber] = activeInPorts;
+            }
+
+            foreach (var inPort in stationaryReconnectPorts)
+            {
+                RBusStationaryOccupied?.Invoke(inPort, Guid.NewGuid());
             }
 
             foreach (var inPort in changedInPorts)
@@ -223,6 +243,11 @@ public partial class Z21
                     "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
                     inPort,
                     isActive);
+            }
+
+            if (isFirstReportForGroup || isReconnectSync)
+            {
+                RBusGroupSnapshotReceived?.Invoke(groupNumber, activeInPorts);
             }
 
             return;

@@ -161,6 +161,7 @@ public sealed partial class InPortCounterService
             _inputRevisions[inPort] = _inputRevisions.GetValueOrDefault(inPort) + 1;
             if (hadOccupancy && inPort <= int.MaxValue)
             {
+                _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
                     new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true)));

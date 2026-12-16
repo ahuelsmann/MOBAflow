@@ -148,6 +148,7 @@ public partial class Z21
     {
         try
         {
+            MarkFeedbackReconnectPending();
             await DisconnectAsync().ConfigureAwait(false);
             OnConnectionLost?.Invoke();
         }

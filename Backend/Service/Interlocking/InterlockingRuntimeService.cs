@@ -27,6 +27,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private readonly List<Guid> _subscriptionIds = [];
     private readonly Task _consumerTask;
     private readonly Dictionary<int, bool> _feedbackStates = [];
+    private readonly Dictionary<int, FeedbackSourceType> _feedbackSourceTypes = [];
     private readonly HashSet<Guid> _processedObservations = [];
     private readonly HashSet<(int InPort, Guid CorrelationId)> _processedFeedbackObservations = [];
 
@@ -97,6 +98,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 RearmExpiryTimerLocked();
                 _deferredTurnoutObservations = null;
                 _feedbackStates.Clear();
+                _feedbackSourceTypes.Clear();
                 _processedObservations.Clear();
                 _processedFeedbackObservations.Clear();
                 _isSynchronized = false;
@@ -405,10 +407,12 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             if (observation.IsInvalidated)
             {
                 _feedbackStates.Remove(observation.InPort);
+                _feedbackSourceTypes.Remove(observation.InPort);
             }
             else
             {
                 _feedbackStates[observation.InPort] = observation.IsActive;
+                _feedbackSourceTypes[observation.InPort] = observation.SourceType;
             }
 
             RefreshState();
@@ -504,7 +508,15 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         {
             if (_coordinator == null)
                 return Task.CompletedTask;
-            _feedbackStates.Clear();
+            foreach (var inPort in _feedbackStates.Keys.ToArray())
+            {
+                if (_feedbackSourceTypes.GetValueOrDefault(inPort, FeedbackSourceType.Occupancy) == FeedbackSourceType.Occupancy)
+                {
+                    _feedbackStates.Remove(inPort);
+                    _feedbackSourceTypes.Remove(inPort);
+                }
+            }
+
             _deferredTurnoutObservations?.Clear();
             _coordinator.MarkDisconnected(correlationId);
             RefreshState();

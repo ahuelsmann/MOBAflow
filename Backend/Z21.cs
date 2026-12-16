@@ -89,19 +89,43 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly Lock _feedbackStateSync = new();
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
+    private readonly HashSet<int> _reconnectSyncPendingGroups = [];
+    private readonly HashSet<int> _reportedFeedbackGroups = [];
+    private bool _hasValidFeedbackBaseline;
+
+    internal event Action<int, Guid>? RBusStationaryOccupied;
+
+    internal event Action<int, IReadOnlySet<int>>? RBusGroupSnapshotReceived;
 
     internal bool TryEnqueueRBusDispatch(Action publish) =>
         _eventPipeline.TryEnqueueDispatch("RBusFeedback", publish);
 
-    internal int[] GetActiveRBusInPorts()
+    internal (int GroupNumber, int[] ActivePorts)[] GetReportedRBusGroups()
     {
         lock (_feedbackStateSync)
         {
-            return _feedbackStatesByGroup.Values
-                .SelectMany(ports => ports)
-                .Distinct()
+            if (!_hasValidFeedbackBaseline)
+            {
+                return [];
+            }
+
+            return _reportedFeedbackGroups
                 .Order()
+                .Select(group => (
+                    group,
+                    _feedbackStatesByGroup.TryGetValue(group, out var ports)
+                        ? ports.Order().ToArray()
+                        : Array.Empty<int>()))
                 .ToArray();
+        }
+    }
+
+    internal void MarkFeedbackReconnectPending()
+    {
+        lock (_feedbackStateSync)
+        {
+            _hasValidFeedbackBaseline = false;
+            _reconnectSyncPendingGroups.UnionWith(_feedbackStatesByGroup.Keys);
         }
     }
 
@@ -257,10 +281,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
             var wasConnected = _isConnected;
             _isConnected = false;
             _keepAliveFailures = 0;
-            lock (_feedbackStateSync)
-            {
-                _feedbackStatesByGroup.Clear();
-            }
+            MarkFeedbackReconnectPending();
 
             if (wasConnected)
             {

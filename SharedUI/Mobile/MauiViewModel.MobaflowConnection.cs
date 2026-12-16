@@ -284,6 +284,7 @@ public sealed partial class MauiViewModel
             RunInBackground(ActivateLocalProjectForZ21OnlyAsync(), "Activate cached project after MOBAflow session ended");
             ApplyBestAvailableSignalBoxElements();
             ApplyBestAvailableLocomotiveFleet();
+            ApplyFeedbackSources(_runtimeSnapshots.Current.FeedbackSources);
         }
 
         if (sessionStarted)

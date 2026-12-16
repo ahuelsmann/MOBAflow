@@ -19,6 +19,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
     private readonly Lock _sync = new();
     private readonly bool _isDefaultOneToOne;
     private readonly Dictionary<string, uint[]> _channelToInPorts;
+    private readonly (int RawInPort, string Channel, uint LogicalInPort)[] _sharedExplicitMappings;
     private FeedbackSourceHealth _currentHealth;
     private bool _disposed;
 
@@ -37,6 +38,22 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 group => group.Key,
                 group => group.Select(mapping => mapping.InPort).Distinct().ToArray(),
                 StringComparer.OrdinalIgnoreCase);
+        _sharedExplicitMappings = isDefaultOneToOne
+            ? []
+            : config.PortMappings
+                .Where(mapping =>
+                    mapping.AllowSharedInPort
+                    && mapping.InPort > 0
+                    && !string.IsNullOrWhiteSpace(mapping.TechnicalChannel)
+                    && int.TryParse(mapping.TechnicalChannel.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                    && parsed > 0)
+                .Select(mapping =>
+                {
+                    var channel = mapping.TechnicalChannel.Trim();
+                    var rawPort = int.Parse(channel, CultureInfo.InvariantCulture);
+                    return (rawPort, channel, mapping.InPort);
+                })
+                .ToArray();
 
         Capabilities = new FeedbackSourceCapabilities(
             FeedbackSourceType.Occupancy,
@@ -50,6 +67,11 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         _z21.FeedbackReleased += OnZ21FeedbackReleased;
         _z21.OnConnectedChanged += OnZ21ConnectedChanged;
         _z21.OnConnectionLost += OnZ21ConnectionLost;
+        if (_z21 is Z21 concreteZ21)
+        {
+            concreteZ21.RBusStationaryOccupied += OnZ21StationaryOccupied;
+            concreteZ21.RBusGroupSnapshotReceived += OnZ21GroupSnapshotReceived;
+        }
     }
 
     public string SourceInstanceId { get; }
@@ -87,23 +109,19 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
-        foreach (var rawInPort in concreteZ21.GetActiveRBusInPorts())
+        foreach (var (groupNumber, activePorts) in concreteZ21.GetReportedRBusGroups())
         {
-            if (rawInPort <= 0 || IsDisposed())
+            if (IsDisposed())
             {
-                continue;
+                return;
             }
 
-            var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
-            foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
+            foreach (var rawInPort in activePorts)
             {
-                OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                    SourceInstanceId,
-                    mappedInPort,
-                    IsOccupied: true,
-                    Guid.NewGuid(),
-                    channel));
+                EmitOccupiedSnapshotOnly(rawInPort, Guid.NewGuid());
             }
+
+            EmitSharedClearSnapshotsForGroup(groupNumber, activePorts.ToHashSet());
         }
     }
 
@@ -123,6 +141,69 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         _z21.FeedbackReleased -= OnZ21FeedbackReleased;
         _z21.OnConnectedChanged -= OnZ21ConnectedChanged;
         _z21.OnConnectionLost -= OnZ21ConnectionLost;
+        if (_z21 is Z21 concreteZ21)
+        {
+            concreteZ21.RBusStationaryOccupied -= OnZ21StationaryOccupied;
+            concreteZ21.RBusGroupSnapshotReceived -= OnZ21GroupSnapshotReceived;
+        }
+    }
+
+    private void OnZ21StationaryOccupied(int rawInPort, Guid correlationId)
+    {
+        if (rawInPort <= 0 || IsDisposed())
+        {
+            return;
+        }
+
+        EmitOccupiedSnapshotOnly(rawInPort, correlationId == Guid.Empty ? Guid.NewGuid() : correlationId);
+    }
+
+    private void OnZ21GroupSnapshotReceived(int groupNumber, IReadOnlySet<int> activeRawPorts)
+    {
+        if (IsDisposed())
+        {
+            return;
+        }
+
+        EmitSharedClearSnapshotsForGroup(groupNumber, activeRawPorts);
+    }
+
+    private void EmitOccupiedSnapshotOnly(int rawInPort, Guid correlationId)
+    {
+        var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
+        foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
+        {
+            OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
+                SourceInstanceId,
+                mappedInPort,
+                IsOccupied: true,
+                correlationId,
+                channel));
+        }
+    }
+
+    private void EmitSharedClearSnapshotsForGroup(int groupNumber, IReadOnlySet<int> activeRawPorts)
+    {
+        if (_isDefaultOneToOne || _sharedExplicitMappings.Length == 0)
+        {
+            return;
+        }
+
+        foreach (var (rawInPort, channel, mappedInPort) in _sharedExplicitMappings)
+        {
+            var rawGroup = (rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
+            if (rawGroup != groupNumber || activeRawPorts.Contains(rawInPort))
+            {
+                continue;
+            }
+
+            OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
+                SourceInstanceId,
+                mappedInPort,
+                IsOccupied: false,
+                Guid.NewGuid(),
+                channel));
+        }
     }
 
     private void OnZ21Received(FeedbackResult feedback)

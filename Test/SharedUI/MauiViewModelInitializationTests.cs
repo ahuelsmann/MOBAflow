@@ -219,18 +219,64 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public void EndingMobaflowSession_RefreshesLocalFeedbackSources_WithoutLocalProject()
+    {
+        var settings = new UiSettings();
+        settings.RestApi.IsConnectionEnabled = true;
+        settings.RestApi.CurrentIpAddress = "192.168.0.50";
+        settings.RestApi.Port = 5001;
+
+        var dependencies = CreateDependencies(settings);
+        dependencies.PhotoUploadMock
+            .Setup(service => service.HealthCheckAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync(true);
+        var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
+        hubClientMock.SetupGet(client => client.IsConnected).Returns(true);
+        hubClientMock.SetupGet(client => client.HasActiveHost).Returns(true);
+        var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+
+        var viewModel = CreateViewModel(dependencies, eventBus, runtimeHubRemoteClient: hubClientMock.Object, coordinator: coordinator);
+        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.IsRestApiReachable = true;
+        viewModel.SetRuntimeHubConnected(true);
+        viewModel.SetRemoteZ21Connected(true);
+
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])[new FeedbackSourceStatusSnapshot("remote-cam", "Host Camera", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)]
+        }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.FeedbackSources, Has.Count.EqualTo(1));
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Host Camera (Connected)"));
+        }
+
+        // Ending the remote session must refresh FeedbackSources back to local snapshot even without a local project.
+        viewModel.SetRemoteZ21Connected(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.FeedbackSources, Is.Empty);
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("No feedback modules active"));
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,
         IRuntimeCommandGateway? runtimeCommandGateway = null,
-        IRuntimeHubRemoteClient? runtimeHubRemoteClient = null)
+        IRuntimeHubRemoteClient? runtimeHubRemoteClient = null,
+        IMobileRuntimeCoordinator? coordinator = null)
     {
         var endpointLocator = TestEndpointLocators.Create(
             dependencies.Settings,
             dependencies.SettingsServiceMock.Object,
             dependencies.RestDiscoveryMock.Object);
         var hubClient = runtimeHubRemoteClient ?? Mock.Of<IRuntimeHubRemoteClient>();
-        var coordinator = Mock.Of<IMobileRuntimeCoordinator>();
+        coordinator ??= Mock.Of<IMobileRuntimeCoordinator>();
         var context = new MobileSolutionContext(TestViewModelServices.Default);
         var viewModel = new MauiViewModel(
             dependencies.MobaRuntimeMock.Object,

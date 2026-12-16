@@ -123,7 +123,9 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         uint[]? mappedPorts;
         lock (_sync)
         {
-            if (_disposed || !_channelToInPorts.TryGetValue(channelKey, out mappedPorts))
+            if (_disposed
+                || _currentHealth.State != FeedbackSourceConnectionState.Connected
+                || !_channelToInPorts.TryGetValue(channelKey, out mappedPorts))
             {
                 return;
             }
@@ -225,7 +227,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 emitOccupancy = true;
                 occupancyValue = false;
             }
-            else if (isReconnectSnapshot && string.Equals(state.StationarySignature, signature, StringComparison.Ordinal))
+            else if (isReconnectSnapshot && string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase))
             {
                 state.LastAcceptedSequence = sequence;
                 if (!Capabilities.SupportsOccupancyState)
@@ -246,7 +248,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                     _coalescingWindow > TimeSpan.Zero &&
                     state.LastAcceptedAtUtc is { } lastAccepted &&
                     (nowUtc - lastAccepted) < _coalescingWindow &&
-                    string.Equals(state.StationarySignature, signature, StringComparison.Ordinal))
+                    string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase))
                 {
                     state.LastAcceptedSequence = sequence;
                     return;
