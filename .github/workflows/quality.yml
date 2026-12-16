@@ -471,10 +471,10 @@ jobs:
     name: Backend mutation testing
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mutation_backend != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
-    # A local run with four Stryker processes takes about 35 minutes; hosted runners hit the old 60 minute limit
-    # on 2026-12-13 (main) and 2026-12-14 (branch run), so the limit now leaves headroom.
+    # A local run with four Stryker processes takes about 35 minutes; hosted runners needed 107 to
+    # more than 120 minutes on 2026-12-15 and 2026-12-16. The limit leaves headroom until the lane is split (#592).
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
