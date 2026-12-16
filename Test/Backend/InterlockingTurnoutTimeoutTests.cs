@@ -408,7 +408,7 @@ internal static partial class InterlockingTurnoutTimeoutTests
         await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
-        Assert.That(observed, Is.EqualTo(new[] { 1, 2, 3 }));
+        Assert.That(observed, Is.EqualTo(Enumerable.Range(1, 3)));
         Assert.That(afterFirstDeadline, Is.EqualTo((TurnoutLifecycle.Failed, TurnoutLifecycle.Pending)));
         Assert.That(fixture.LifecycleOf(fixture.TurnoutB), Is.EqualTo(TurnoutLifecycle.Failed));
         Assert.That(fixture.TimeoutSnapshots, Has.Count.EqualTo(2));
@@ -594,7 +594,6 @@ internal static partial class InterlockingTurnoutTimeoutTests
             gate.SetResult();
             return gate;
         }
-
     }
 
     /// <summary>A fake clock that also records timers, so late callbacks of disposed timers can be replayed.</summary>
