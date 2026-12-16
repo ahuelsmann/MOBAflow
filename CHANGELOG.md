@@ -41,6 +41,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   requested locomotives, and stops every locomotive on an emergency stop. It
   refuses malformed drive commands, such as an address of 128 or more without
   the long-address marker, and records why (#476).
+- The simulated Z21 also keeps locomotive functions F0–F31 and the position of
+  turnouts (addresses 1–2048), answers position queries, and confirms every
+  turnout command that activates an output, so the interlocking sees its turnouts confirmed without
+  hardware. A real Z21's behaviour for a turnout whose position did not change
+  has not been checked (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate

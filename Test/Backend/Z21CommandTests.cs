@@ -418,14 +418,20 @@ internal sealed class Z21CommandTests
     }
 
     [Test]
-    public void BuildGetTurnoutInfo_IsAcceptedByTheSimulatedZ21AsAWellFormedFrame()
+    public void BuildGetTurnoutInfo_IsAnsweredByTheSimulatedZ21_WithTheTurnoutInfoOfTheRequestedAddress()
     {
         var device = new Moba.Backend.Simulation.SimulatedZ21Device();
 
         var result = device.Apply(Z21Command.BuildGetTurnoutInfo(201));
 
-        Assert.That(result.Outcome, Is.EqualTo(Moba.Backend.Simulation.SimulatedZ21FrameOutcome.NotModelled),
-            "The simulator knows the 8-byte frame (it does not model turnouts yet); the 9-byte frame was Rejected.");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(Moba.Backend.Simulation.SimulatedZ21FrameOutcome.Accepted), result.Description);
+            Assert.That(result.Replies, Has.Count.EqualTo(1));
+            Assert.That(Z21MessageParser.TryParseTurnoutInfo(result.Replies[0].ToArray(), out var info), Is.True);
+            Assert.That(info!.FunctionAddress, Is.EqualTo(200), "The reply carries the zero-based FAdr of decoder address 201.");
+            Assert.That(info.IsSwitched, Is.False);
+        }
     }
 
     [TestCase(1)]
