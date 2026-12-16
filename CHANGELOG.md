@@ -75,6 +75,8 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   connection) or when the turnout reports another position. Nothing is sent
   again on its own; a complete matching report that arrives later still confirms the turnout
   (#590).
+- After switching projects, the interlocking view shows the known turnout states of the new project
+  at once. Before, they stayed empty until the next report from the layout (#590).
 - A raw Z21 command that is incomplete (for example a single placeholder byte) is no longer
   sent. Its workflow does not start and the workflow check names the action and its step. When
   the stored bytes can be read but are not a complete command, the command editor also says so

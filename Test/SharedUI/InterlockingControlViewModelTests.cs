@@ -515,6 +515,85 @@ internal static partial class InterlockingControlViewModelTests
         Assert.That(viewModel.Turnouts.Single().State, Is.EqualTo("Confirmed"));
     }
 
+    [Test]
+    public static async Task RuntimeSelectedAfterTheProjectChanged_ReplacesTheStateAndRevisionOfTheOldProject()
+    {
+        // The session announces the project first and selects its runtime afterwards, so the view first reads the old one.
+        var fixture = CreateFixture();
+        var other = CreateFixture();
+        var context = new TestProjectContext(fixture.Project);
+        fixture.Runtime.SetupGet(runtime => runtime.Current).Returns(State(fixture, TurnoutLifecycle.Unknown, revision: 51));
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                other.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) => new TurnoutCoordinatorResult(
+                TurnoutCoordinatorStatus.Pending, "turnout.command.pending", PendingText, correlation,
+                State(other, TurnoutLifecycle.Pending, revision: 3)));
+        var viewModel = fixture.CreateViewModel(context);
+        viewModel.StartObserving();
+
+        context.SelectedProject = new ProjectViewModel(other.Project, TestViewModelServices.Default);
+        fixture.Runtime.SetupGet(runtime => runtime.Current).Returns(
+            State(other, TurnoutLifecycle.Confirmed, revision: 1, confirmed: TurnoutPosition.DivergingLeft));
+        fixture.EventBus.Publish(new SelectedRuntimeChangedEvent());
+        var stateAfterSwitch = viewModel.Turnouts.Single().State;
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(stateAfterSwitch, Is.EqualTo("Confirmed"));
+        Assert.That(viewModel.Turnouts.Single().State, Is.EqualTo("Pending"));
+        Assert.That(viewModel.Revision, Is.EqualTo(3));
+        Assert.That(viewModel.StatusText, Is.EqualTo(PendingText));
+    }
+
+    [Test]
+    public static void StopObserving_RemovesEverySubscription()
+    {
+        var fixture = CreateFixture();
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+
+        viewModel.StopObserving();
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(fixture.EventBus.GetSubscriberCount<SelectedRuntimeChangedEvent>(), Is.Zero);
+        Assert.That(fixture.EventBus.GetSubscriberCount<InterlockingRuntimeSnapshotChangedEvent>(), Is.Zero);
+    }
+
+    [Test]
+    public static async Task OlderResultAfterANewerCommand_KeepsTheMessageAndTrackingOfTheNewerCommand()
+    {
+        var fixture = CreateFixture();
+        var olderResult = new TaskCompletionSource<TurnoutCoordinatorResult>();
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.DivergingLeft, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns(olderResult.Task);
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) => new TurnoutCoordinatorResult(
+                TurnoutCoordinatorStatus.Pending, "turnout.command.pending", PendingText, correlation,
+                State(fixture, TurnoutLifecycle.Pending, revision: 5)));
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
+        var older = viewModel.SetTurnoutDivergingLeftCommand.ExecuteAsync(null);
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        olderResult.SetResult(new TurnoutCoordinatorResult(
+            TurnoutCoordinatorStatus.Rejected, "turnout.command.offline", "Older result.", Guid.NewGuid(),
+            State(fixture, TurnoutLifecycle.Unknown, revision: 2)));
+        await older.ConfigureAwait(false);
+        var textAfterOlderResult = viewModel.StatusText;
+        Publish(fixture, 6, "turnout.confirmation.timeout", State(fixture, TurnoutLifecycle.Failed));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(textAfterOlderResult, Is.EqualTo(PendingText));
+        Assert.That(viewModel.StatusText, Does.Contain("did not confirm the command within 5 seconds"));
+    }
+
     private static async Task<InterlockingControlViewModel> StartWithPendingCommandAsync(Fixture fixture)
     {
         fixture.Runtime

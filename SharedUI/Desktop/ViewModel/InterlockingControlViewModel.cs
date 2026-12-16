@@ -26,6 +26,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
     private readonly IProjectContext _projectContext;
     private readonly IUiDispatcher _uiDispatcher;
     private Guid? _runtimeSubscriptionId;
+    private Guid? _selectedRuntimeSubscriptionId;
 
     public InterlockingControlViewModel(
         IInterlockingRuntime runtime,
@@ -111,6 +112,9 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
 
         _projectContext.PropertyChanged += OnProjectContextPropertyChanged;
         _runtimeSubscriptionId = _eventBus.Subscribe<InterlockingRuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
+        // The session announces the project before it selects the project's runtime; only now is the new state readable.
+        _selectedRuntimeSubscriptionId = _eventBus.Subscribe<SelectedRuntimeChangedEvent>(_ =>
+            ApplySnapshot(_runtime.Current, _runtime.IsSynchronized, "interlocking.project.changed"));
         RefreshDefinitions();
         ApplySnapshot(_runtime.Current, _runtime.IsSynchronized, "interlocking.current");
     }
@@ -121,6 +125,9 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
     public void StopObserving()
     {
         _projectContext.PropertyChanged -= OnProjectContextPropertyChanged;
+        if (_selectedRuntimeSubscriptionId is { } selectedRuntimeSubscriptionId)
+            _eventBus.Unsubscribe(selectedRuntimeSubscriptionId);
+        _selectedRuntimeSubscriptionId = null;
         if (_runtimeSubscriptionId is not Guid subscriptionId)
             return;
 
@@ -315,6 +322,9 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         {
             // Every project has its own runtime and revisions: a result of another project says nothing about this view.
             if (projectId != CurrentProject?.Id)
+                return Task.CompletedTask;
+            // Nor does a result that is older than the command whose message is shown.
+            if (_shownCommand is { } newer && state.Revision < newer.Revision)
                 return Task.CompletedTask;
             _lastCorrelationId = correlationId;
             _lastRuntimeUpdateUtc = DateTime.UtcNow;
