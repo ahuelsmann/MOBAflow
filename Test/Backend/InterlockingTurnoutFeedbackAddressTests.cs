@@ -274,6 +274,49 @@ internal static class InterlockingTurnoutFeedbackAddressTests
         }
     }
 
+    [TestCase(false, TurnoutLifecycle.Unknown, TestName = "{m}(no command)")]
+    [TestCase(true, TurnoutLifecycle.Pending, TestName = "{m}(command pending)")]
+    public static async Task NotSwitched_ForOneAddressOfATwoConditionTurnout_DropsItsFeedbackSoALaterReplyForTheOtherAddressDoesNotConfirm(
+        bool withPendingCommand, TurnoutLifecycle expected)
+    {
+        var rig = await Rig.CreateAsync(Turnout(101, Map(TurnoutPosition.DivergingLeft, (10, true), (11, false)))).ConfigureAwait(false);
+        await using var rigLifetime = rig.ConfigureAwait(false);
+        if (withPendingCommand)
+            await rig.StartCommand(0, hold: false, position: TurnoutPosition.DivergingLeft).ConfigureAwait(false);
+
+        await rig.ObserveAsync(10, Zz.P1).ConfigureAwait(false);
+        await rig.ObserveAsync(10, Zz.NotSwitched).ConfigureAwait(false);
+        await rig.ObserveAsync(11, Zz.P0).ConfigureAwait(false);
+        var afterTheOtherAddress = rig.Lifecycle(0);
+        await rig.ObserveAsync(10, Zz.P1).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterTheOtherAddress, Is.EqualTo(expected), "The feedback of address 10 was dropped; 11 alone is incomplete.");
+            Assert.That(rig.Lifecycle(0), Is.EqualTo(TurnoutLifecycle.Confirmed));
+        }
+    }
+
+    [Test]
+    public static async Task NotSwitched_ThroughTheRealZ21_MakesTheTurnoutUnknownWithoutAnySwitchingFrame()
+    {
+        using var udp = new FakeUdpClientWrapper();
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        var turnout = Turnout(100, Map(TurnoutPosition.Straight, (100, true)));
+        var runtime = new InterlockingRuntimeService(z21, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var lifetime = runtime.ConfigureAwait(false);
+        await runtime.ActivateAsync(new InterlockingDefinition { Turnouts = [turnout] }).ConfigureAwait(false);
+        udp.RaiseReceived(FrameTestData.Hex("09 00 40 00 43 00 63 02 22"));
+        await WaitUntilAsync(() => runtime.Current.Turnouts[turnout.Id].Lifecycle == TurnoutLifecycle.Confirmed).ConfigureAwait(false);
+
+        udp.RaiseReceived(FrameTestData.Hex("09 00 40 00 43 00 63 00 20"));
+        await WaitUntilAsync(() => runtime.Current.Turnouts[turnout.Id].Lifecycle == TurnoutLifecycle.Unknown).ConfigureAwait(false);
+        await runtime.WhenIdleAsync().ConfigureAwait(false);
+
+        Assert.That(udp.SentPayloads.Where(IsSwitchingFrame), Is.Empty, "A ZZ=00 reply never causes a switching, accessory or drive frame.");
+    }
+
     [Test]
     public static async Task AQueuedReplyDuringACommand_DoesNotRestoreAConfirmationAfterAConnectionLoss()
     {
@@ -399,7 +442,8 @@ internal static class InterlockingTurnoutFeedbackAddressTests
         DecoderAddress = decoderAddress,
         Commands =
         [
-            new TurnoutCommandMapping { Position = TurnoutPosition.Straight, Commands = [new TurnoutAccessoryCommand { Output = 0 }] }
+            new TurnoutCommandMapping { Position = TurnoutPosition.Straight, Commands = [new TurnoutAccessoryCommand { Output = 0 }] },
+            new TurnoutCommandMapping { Position = TurnoutPosition.DivergingLeft, Commands = [new TurnoutAccessoryCommand { Output = 1 }] }
         ],
         Confirmations = [.. confirmations]
     };
@@ -480,11 +524,12 @@ internal static class InterlockingTurnoutFeedbackAddressTests
             AssertNoSwitchingBeyondTheExplicitCommands();
         }
 
-        public Task<TurnoutCoordinatorResult> StartCommand(int index, bool hold, Guid? correlationId = null)
+        public Task<TurnoutCoordinatorResult> StartCommand(
+            int index, bool hold, Guid? correlationId = null, TurnoutPosition position = TurnoutPosition.Straight)
         {
             _hold = hold;
             _commands++;
-            return Runtime.SetTurnoutAsync(Definition.Turnouts[index].Id, TurnoutPosition.Straight, correlationId ?? Guid.NewGuid());
+            return Runtime.SetTurnoutAsync(Definition.Turnouts[index].Id, position, correlationId ?? Guid.NewGuid());
         }
 
         public void ReleaseDispatch() => _release.TrySetResult();

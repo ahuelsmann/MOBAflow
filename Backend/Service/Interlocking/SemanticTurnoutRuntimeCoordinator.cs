@@ -246,7 +246,8 @@ public sealed class SemanticTurnoutRuntimeCoordinator
     /// <summary>
     /// Handles a decoder that reports it was never switched (ZZ=00): forgets the feedback of this one address.
     /// A confirmed turnout with a condition on the address becomes unknown; a turnout that is requested or pending
-    /// keeps its command (the confirmation timeout decides); turnouts without a condition on the address are untouched.
+    /// keeps its command until matching feedback, <see cref="ExpirePending"/> or a disconnect ends it (nothing in
+    /// production calls <see cref="ExpirePending"/> yet); turnouts without a condition on the address are untouched.
     /// </summary>
     public IReadOnlyList<TurnoutRuntimeTransition> InvalidateFeedback(int functionAddress, Guid correlationId)
     {
