@@ -376,7 +376,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         using var explicitZ21 = new Z21OccupancyFeedbackSource(z21.Object, explicitZ21Config);
         var explicitObservations = new List<uint>();
         explicitZ21.ObservationProduced += obs => explicitObservations.Add(obs.InPort);
-        await z21.RaiseAsync(z => z.Received += null, new FeedbackResult(Z21Packets.RBusFeedbackInPort5, 5)).ConfigureAwait(false);
+        RaiseZ21Received(z21, new FeedbackResult(Z21Packets.RBusFeedbackInPort5, 5));
         Assert.That(explicitObservations, Is.Empty, "Explicit Z21 adapter must ignore unmapped raw R-BUS channels even with default ID.");
 
         var composer = new FeedbackSourceComposer(
@@ -486,6 +486,9 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
 
         Assert.That(eventOrder, Is.EqualTo((string[])["Turnout", "Feedback"]));
     }
+
+    private static void RaiseZ21Received(Mock<IZ21> z21, FeedbackResult feedback) =>
+        z21.Raise(z => z.Received += null, feedback);
 
     private static AppSettings CreateSettings(int countOfFeedbackPoints)
     {
