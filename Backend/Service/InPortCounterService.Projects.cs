@@ -577,7 +577,7 @@ public sealed partial class InPortCounterService
             OccupancyGuard: orderGuard));
     }
 
-    private bool TryResolveOccupancyContributorLocked(
+    private static bool TryResolveOccupancyContributorLocked(
         ActiveSourceRegistration registration,
         uint inPort,
         string? rawChannel,
