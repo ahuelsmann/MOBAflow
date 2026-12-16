@@ -480,6 +480,41 @@ internal static partial class InterlockingControlViewModelTests
         Assert.That(viewModel.StatusText, Is.EqualTo(PendingText));
     }
 
+    [Test]
+    public static async Task ResultOfAProjectThatIsNoLongerSelected_ChangesNothing()
+    {
+        // Every project has its own runtime with its own revisions, so the old result can carry the higher revision.
+        var fixture = CreateFixture();
+        var other = CreateFixture();
+        var context = new TestProjectContext(fixture.Project);
+        var otherProject = new ProjectViewModel(other.Project, TestViewModelServices.Default);
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) =>
+            {
+                fixture.Runtime.SetupGet(runtime => runtime.Current).Returns(
+                    State(other, TurnoutLifecycle.Confirmed, revision: 1, confirmed: TurnoutPosition.Straight));
+                context.SelectedProject = otherProject;
+                return Task.FromResult(new TurnoutCoordinatorResult(
+                    TurnoutCoordinatorStatus.Pending, "turnout.command.pending", PendingText, correlation,
+                    State(fixture, TurnoutLifecycle.Pending, revision: 40)));
+            });
+        var viewModel = fixture.CreateViewModel(context);
+        viewModel.StartObserving();
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
+
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+        var textAfterResult = viewModel.StatusText;
+        Publish(fixture, 41, "block.observed", State(other, TurnoutLifecycle.Confirmed, confirmed: TurnoutPosition.Straight));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(textAfterResult, Is.EqualTo("Layout observations synchronized."));
+        Assert.That(viewModel.StatusText, Is.EqualTo(textAfterResult));
+        Assert.That(viewModel.Turnouts.Single().Id, Is.EqualTo(other.Turnout.Id));
+        Assert.That(viewModel.Turnouts.Single().State, Is.EqualTo("Confirmed"));
+    }
+
     private static async Task<InterlockingControlViewModel> StartWithPendingCommandAsync(Fixture fixture)
     {
         fixture.Runtime

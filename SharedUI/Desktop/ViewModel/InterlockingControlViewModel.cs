@@ -173,6 +173,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
 
         var selectedTurnoutId = SelectedTurnout.Id;
         var selectedTurnoutName = SelectedTurnout.Name;
+        var projectId = CurrentProject?.Id;
         var correlationId = Guid.NewGuid();
         var result = await _runtime.SetTurnoutAsync(
             selectedTurnoutId,
@@ -182,7 +183,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         var shownCommand = result.Code == "turnout.command.pending"
             ? new ShownCommand(selectedTurnoutId, selectedTurnoutName, position, result.State.Revision, false)
             : null;
-        await ApplyResultOnUiAsync(result.Code, result.Message, result.State, result.CorrelationId, shownCommand)
+        await ApplyResultOnUiAsync(projectId, result.Code, result.Message, result.State, result.CorrelationId, shownCommand)
             .ConfigureAwait(false);
     }
 
@@ -304,6 +305,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
     }
 
     private Task ApplyResultOnUiAsync(
+        Guid? projectId,
         string code,
         string message,
         InterlockingRuntimeState state,
@@ -311,6 +313,9 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         ShownCommand? shownCommand) =>
         _uiDispatcher.InvokeOnUiAsync(() =>
         {
+            // Every project has its own runtime and revisions: a result of another project says nothing about this view.
+            if (projectId != CurrentProject?.Id)
+                return Task.CompletedTask;
             _lastCorrelationId = correlationId;
             _lastRuntimeUpdateUtc = DateTime.UtcNow;
             _shownCommand = null;
