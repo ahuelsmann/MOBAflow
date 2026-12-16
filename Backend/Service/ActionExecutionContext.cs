@@ -5,6 +5,7 @@ using Domain;
 using Common.Events;
 
 using Interface;
+using Moba.Feedback.Base;
 
 using Sound;
 using Speech.Base;
@@ -18,6 +19,9 @@ public class ActionExecutionContext
 {
     /// <summary>Gets the event that triggered this invocation.</summary>
     public IEvent? SourceEvent { get; init; }
+
+    /// <summary>Gets the accepted feedback observation that triggered this invocation, if any.</summary>
+    public FeedbackCountedObservation? SourceFeedback { get; init; }
 
     /// <summary>Gets the event definition or assignment identifier.</summary>
     public Guid? SourceEventDefinitionId { get; init; }
@@ -89,6 +93,9 @@ public sealed class ActionExecutionContextState
     /// <summary>Gets the event that triggered this invocation.</summary>
     public IEvent? SourceEvent { get; init; }
 
+    /// <summary>Gets the accepted feedback observation that triggered this invocation, if any.</summary>
+    public FeedbackCountedObservation? SourceFeedback { get; init; }
+
     /// <summary>Gets the event definition or assignment identifier.</summary>
     public Guid? SourceEventDefinitionId { get; init; }
 
@@ -122,6 +129,7 @@ public sealed class ActionExecutionContextFactory(ActionExecutionContext service
     public ActionExecutionContext CreateForExecution() => Create(new ActionExecutionContextState
     {
         SourceEvent = services.SourceEvent,
+        SourceFeedback = services.SourceFeedback,
         SourceEventDefinitionId = services.SourceEventDefinitionId,
         CurrentProject = services.CurrentProject,
         CurrentJourney = services.CurrentJourney,
@@ -141,6 +149,7 @@ public sealed class ActionExecutionContextFactory(ActionExecutionContext service
         return new ActionExecutionContext
         {
             SourceEvent = state?.SourceEvent,
+            SourceFeedback = state?.SourceFeedback,
             SourceEventDefinitionId = state?.SourceEventDefinitionId,
             Z21 = services.Z21,
             SpeechOutput = services.SpeechOutput,

@@ -224,6 +224,8 @@ public sealed partial class InPortCounterViewModel : ObservableObject, IDisposab
             statistic.LastFeedbackTime = counter.LastFeedbackTime?.UtcDateTime;
             statistic.LastLapTime = counter.LastLapTime;
             statistic.HasReceivedFirstLap = counter.Count > 0;
+            statistic.LastSourceType = counter.LastSourceType;
+            statistic.LastLocomotiveId = counter.LastLocomotiveId;
         }
 
         foreach (var statistic in Statistics.Where(candidate => !snapshot.InPortCounters.Any(counter => counter.InPort == candidate.InPort)))
@@ -232,6 +234,8 @@ public sealed partial class InPortCounterViewModel : ObservableObject, IDisposab
             statistic.LastFeedbackTime = null;
             statistic.LastLapTime = null;
             statistic.HasReceivedFirstLap = false;
+            statistic.LastSourceType = null;
+            statistic.LastLocomotiveId = null;
         }
     }
 

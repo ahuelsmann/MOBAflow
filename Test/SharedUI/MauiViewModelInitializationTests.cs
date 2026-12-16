@@ -132,10 +132,12 @@ internal sealed partial class MauiViewModelInitializationTests
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         var viewModel = CreateViewModel(dependencies, eventBus, runtimeHubRemoteClient: Mock.Of<IRuntimeHubRemoteClient>());
         viewModel.CountOfFeedbackPoints = 1;
+        var locoId = Guid.NewGuid();
         var lastFeedback = DateTimeOffset.UtcNow;
         var local = new MobaRuntimeSnapshot
         {
-            InPortCounters = (InPortCounterSnapshot[])[new InPortCounterSnapshot(1, 5, lastFeedback, TimeSpan.FromSeconds(20))]
+            InPortCounters = (InPortCounterSnapshot[])[new InPortCounterSnapshot(1, 5, lastFeedback, TimeSpan.FromSeconds(20), Moba.Domain.FeedbackSourceType.Rfid, locoId)],
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])[new FeedbackSourceStatusSnapshot("__default-z21-rbus__", "Z21 R-BUS", Moba.Domain.FeedbackSourceType.Occupancy, Moba.Domain.FeedbackSourceConnectionState.Connected)]
         };
         eventBus.Publish(new RuntimeSnapshotChangedEvent(local));
         eventBus.Publish(new RuntimeSnapshotChangedEvent(local));
@@ -150,6 +152,11 @@ internal sealed partial class MauiViewModelInitializationTests
             Assert.That(viewModel.Statistics[0].Count, Is.EqualTo(5));
             Assert.That(viewModel.Statistics[0].LastFeedbackTime, Is.EqualTo(lastFeedback.UtcDateTime));
             Assert.That(viewModel.Statistics[0].LastLapTime, Is.EqualTo(TimeSpan.FromSeconds(20)));
+            Assert.That(viewModel.Statistics[0].LastSourceType, Is.EqualTo(Moba.Domain.FeedbackSourceType.Rfid));
+            Assert.That(viewModel.Statistics[0].LastLocomotiveId, Is.EqualTo(locoId));
+            Assert.That(viewModel.FeedbackSources, Has.Count.EqualTo(1));
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Z21 R-BUS (Connected)"));
+            Assert.That(viewModel.FeedbackSourcesStatusText, Does.Not.Contain("__default-z21-rbus__"));
             Assert.That(viewModel.Statistics[1].Count, Is.Zero);
             Assert.That(eventBus.GetSubscriberCount<FeedbackReceivedEvent>(), Is.Zero);
         }

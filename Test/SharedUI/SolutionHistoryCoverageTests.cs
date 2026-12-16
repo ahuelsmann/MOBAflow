@@ -329,6 +329,8 @@ internal static class SolutionHistoryCoverageTests
         ["FeedbackVehicleBinding.RawIdentifier"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
         ["FeedbackVehicleBinding.LocomotiveId"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
         ["FeedbackVehicleBinding.SourceType"] = "No modular feedback vehicle-binding editor exists in MOBAflow UI yet.",
+        ["JourneyEvent.RequiredSourceType"] = "No EventManager UI editor control exists for RequiredSourceType yet; any future editor must record via ISolutionHistoryService and move this member to Covered.",
+        ["JourneyEvent.RequiredLocomotiveId"] = "No EventManager UI editor control exists for RequiredLocomotiveId yet; any future editor must record via ISolutionHistoryService and move this member to Covered.",
     };
 
     [Test]

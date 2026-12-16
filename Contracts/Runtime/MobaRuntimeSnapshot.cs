@@ -130,6 +130,9 @@ public sealed class MobaRuntimeSnapshot
     /// <summary>Operator-visible failure to load or save local counts, if any.</summary>
     public string? InPortCounterPersistenceError { get; init; }
 
+    /// <summary>Live connection and fault health of each configured feedback source module.</summary>
+    public IReadOnlyList<FeedbackSourceStatusSnapshot> FeedbackSources { get; init; } = [];
+
     /// <summary>
     /// Gets the current runtime state of all active journeys.
     /// </summary>

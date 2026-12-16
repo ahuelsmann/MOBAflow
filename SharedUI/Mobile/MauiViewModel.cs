@@ -787,6 +787,12 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string CounterPersistenceError { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    public partial ObservableCollection<FeedbackSourceStatusSnapshot> FeedbackSources { get; set; } = [];
+
+    [ObservableProperty]
+    public partial string FeedbackSourcesStatusText { get; set; } = "No feedback modules active";
+
     partial void OnCountOfFeedbackPointsChanged(int value)
     {
         _logger.LogTrace("OnCountOfFeedbackPointsChanged: {Value}", value);
@@ -1035,6 +1041,8 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
 
         if (ShouldApplyLocalProjectSnapshot())
         {
+            ApplyFeedbackSources(snapshot.FeedbackSources);
+
             if (snapshot.LocomotiveFleet.Count > 0)
             {
                 CacheRemoteLocomotiveFleet(snapshot.LocomotiveFleet);
@@ -1092,6 +1100,11 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             ApplyBestAvailableLocomotiveFleet();
         }
 
+        if (_mobileRuntimeCoordinator.PreferRemoteRuntime)
+        {
+            ApplyFeedbackSources(snapshot.FeedbackSources);
+        }
+
         if (snapshot.SignalBoxElements.Count > 0
             && snapshot.LocomotiveFleet.Count == 0
             && !_runtimeProjection.HasAnyLocomotiveFleetAvailable
@@ -1103,6 +1116,12 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ApplyFeedbackSources(IReadOnlyList<FeedbackSourceStatusSnapshot> feedbackSources)
+    {
+        FeedbackSources = new ObservableCollection<FeedbackSourceStatusSnapshot>(feedbackSources);
+        FeedbackSourcesStatusText = FeedbackSourceStatusFormatter.FormatSummary(feedbackSources);
+    }
+
     private void ApplyLocalCounters()
     {
         foreach (var stat in Statistics)
@@ -1112,6 +1131,8 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             stat.LastFeedbackTime = counter?.LastFeedbackTime?.UtcDateTime;
             stat.LastLapTime = counter?.LastLapTime;
             stat.HasReceivedFirstLap = counter?.Count > 0;
+            stat.LastSourceType = counter?.LastSourceType;
+            stat.LastLocomotiveId = counter?.LastLocomotiveId;
         }
     }
 

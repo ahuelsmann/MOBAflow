@@ -221,7 +221,12 @@ public partial class JourneyManager : IJourneyManager
                 if (_states.TryGetValue(journey.Id, out var state) && state.IsActive)
                 {
                     var events = journey.EventPlan.Events.Where(item => item.Enabled
-                        && item.InPort == args.InPort && item.Count == args.Count).ToArray();
+                        && item.InPort == args.InPort
+                        && item.Count == args.Count
+                        && (item.RequiredSourceType is null || item.RequiredSourceType == args.SourceType)
+                        && (item.RequiredLocomotiveId is null
+                            || (args.VehicleIdentity.Kind == FeedbackVehicleIdentityKind.Known
+                                && args.VehicleIdentity.LocomotiveId == item.RequiredLocomotiveId))).ToArray();
                     if (events.Length == 0) continue;
                     state.LastFeedbackTime = TimeZoneInfo.ConvertTime(args.ObservedAtUtc, _timeProvider.LocalTimeZone).DateTime;
                     matches.Add((journey, state, events, state.Snapshot(), _project));
@@ -336,6 +341,7 @@ public partial class JourneyManager : IJourneyManager
                 CurrentStationIndex = currentStation is null ? 1 : journey.Stations.IndexOf(currentStation) + 1,
                 FeedbackInPort = inPort,
                 SourceEvent = new FeedbackReceivedEvent((int)inPort, observation.CorrelationId, observation.SourceType, observation.VehicleIdentity.LocomotiveId),
+                SourceFeedback = observation,
                 SourceEventDefinitionId = eventId,
                 ApplyJourneyStopTransition = transition => ApplyStopTransition(journey, state, transition, resetVersion)
             });

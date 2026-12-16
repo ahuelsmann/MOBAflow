@@ -184,7 +184,15 @@ public sealed partial class EventManagerViewModel : ObservableObject, IDisposabl
         var model = item.Model;
         if (copy)
         {
-            model = new JourneyEvent { InPort = model.InPort, Count = model.Count, WorkflowId = model.WorkflowId, Enabled = model.Enabled };
+            model = new JourneyEvent
+            {
+                InPort = model.InPort,
+                Count = model.Count,
+                WorkflowId = model.WorkflowId,
+                Enabled = model.Enabled,
+                RequiredSourceType = model.RequiredSourceType,
+                RequiredLocomotiveId = model.RequiredLocomotiveId
+            };
             RecordCollectionEdit(project, journey, plan, model, targetIndex, add: true, $"Duplicate event on InPort {model.InPort}");
         }
         else

@@ -21,4 +21,10 @@ public sealed class JourneyEvent
     public Guid? WorkflowId { get; set; }
 
     public bool Enabled { get; set; } = true;
+
+    /// <summary>Optional source-type filter (<c>Occupancy</c>, <c>Rfid</c>, <c>Camera</c>); null accepts any source type.</summary>
+    public FeedbackSourceType? RequiredSourceType { get; set; }
+
+    /// <summary>Optional locomotive identity filter requiring a <c>Known</c> vehicle match; null accepts any identity.</summary>
+    public Guid? RequiredLocomotiveId { get; set; }
 }

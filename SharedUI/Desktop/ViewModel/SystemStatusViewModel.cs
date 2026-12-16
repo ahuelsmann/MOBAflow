@@ -3,7 +3,9 @@ namespace Moba.SharedUI.Desktop.ViewModel;
 
 using Common.Events;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Contracts.Runtime;
 using Interface;
+using Moba.SharedUI.Service;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -61,10 +63,28 @@ public sealed partial class SystemStatusViewModel : ObservableObject, IDisposabl
         _eventBusSubscriptions.Add(_eventBus.Subscribe<PostStartupStatusEvent>(e => UpdatePostStartupInitializationStatus(e.IsRunning, e.StatusText)));
         _eventBusSubscriptions.Add(_eventBus.Subscribe<RestApiStatusChangedEvent>(OnRestApiStatusChanged));
         _eventBusSubscriptions.Add(_eventBus.Subscribe<MobaflowSyncDiagnosticsChangedEvent>(OnMobaflowSyncDiagnosticsChanged));
+        _eventBusSubscriptions.Add(_eventBus.Subscribe<RuntimeSnapshotChangedEvent>(e => UpdateFeedbackSources(e.Snapshot.FeedbackSources)));
         _settingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
         _session.PropertyChanged += OnSessionPropertyChanged;
 
         UpdateSolutionLoadedStatus();
+    }
+
+    /// <summary>Live connection and fault statuses for active modular feedback sources.</summary>
+    [ObservableProperty]
+    public partial ObservableCollection<FeedbackSourceStatusSnapshot> FeedbackSources { get; private set; } = [];
+
+    /// <summary>Human-readable summary of active modular feedback sources.</summary>
+    [ObservableProperty]
+    public partial string FeedbackSourcesStatusText { get; private set; } = "No feedback modules active";
+
+    /// <summary>Updates the modular feedback source statuses from the active runtime snapshot.</summary>
+    public void UpdateFeedbackSources(IReadOnlyList<FeedbackSourceStatusSnapshot> feedbackSources)
+    {
+        ArgumentNullException.ThrowIfNull(feedbackSources);
+
+        FeedbackSources = new ObservableCollection<FeedbackSourceStatusSnapshot>(feedbackSources);
+        FeedbackSourcesStatusText = FeedbackSourceStatusFormatter.FormatSummary(feedbackSources);
     }
 
     #region Speech health

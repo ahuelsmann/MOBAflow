@@ -119,6 +119,29 @@ public sealed partial class InPortCounterService
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Returns live health and fault snapshots for all active feedback sources in deterministic order.
+    /// </summary>
+    public IReadOnlyList<FeedbackSourceStatusSnapshot> GetSourceStatuses()
+    {
+        lock (_sync)
+        {
+            return Array.AsReadOnly(_activeSources
+                .Select(entry =>
+                {
+                    var health = entry.Source.CurrentHealth;
+                    return new FeedbackSourceStatusSnapshot(
+                        entry.SourceInstanceId,
+                        health.DisplayName,
+                        entry.Source.SourceType,
+                        health.State,
+                        health.ErrorCode,
+                        health.ErrorMessage);
+                })
+                .ToArray());
+        }
+    }
+
     private (
         List<IFeedbackSource> ToDispose,
         List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> ToUpdateBindings,

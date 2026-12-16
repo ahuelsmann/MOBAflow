@@ -248,6 +248,7 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             telemetry,
             _activeProjectContext,
             _inPortCounters.GetSnapshot(),
-            _inPortCounters.PersistenceError);
+            _inPortCounters.PersistenceError,
+            _inPortCounters.GetSourceStatuses());
     }
 }

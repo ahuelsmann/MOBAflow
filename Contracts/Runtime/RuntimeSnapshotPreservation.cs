@@ -108,6 +108,7 @@ public static class RuntimeSnapshotPreservation
             JourneyStates = source.JourneyStates,
             InPortCounters = source.InPortCounters,
             InPortCounterPersistenceError = source.InPortCounterPersistenceError,
+            FeedbackSources = source.FeedbackSources,
             LocomotiveStates = source.LocomotiveStates,
             LocomotiveFleet = locomotiveFleet,
             SignalBoxElements = signalBoxElements,

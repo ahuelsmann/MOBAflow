@@ -15,7 +15,8 @@ internal static class MobaRuntimeSnapshotBuilder
         MobaRuntimeTelemetryState telemetry,
         ActiveProjectContext? activeProjectContext,
         IReadOnlyList<InPortCounterSnapshot>? inPortCounters = null,
-        string? inPortCounterPersistenceError = null)
+        string? inPortCounterPersistenceError = null,
+        IReadOnlyList<FeedbackSourceStatusSnapshot>? feedbackSources = null)
     {
         var journeyStates = CreateJourneySnapshots(activeProjectContext);
         var signalBoxElements = new List<SignalBoxElementRuntimeSnapshot>();
@@ -102,6 +103,7 @@ internal static class MobaRuntimeSnapshotBuilder
             JourneyStates = journeyStates,
             InPortCounters = inPortCounters ?? [],
             InPortCounterPersistenceError = inPortCounterPersistenceError,
+            FeedbackSources = feedbackSources ?? [],
             LocomotiveStates = new Dictionary<int, LocomotiveRuntimeSnapshot>(telemetry.LocomotiveStates),
             LocomotiveFleet = locomotiveFleet,
             SignalBoxElements = signalBoxElements,

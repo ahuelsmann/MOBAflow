@@ -3,6 +3,7 @@ namespace Moba.SharedUI.ViewModel;
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Domain;
 using Interface;
 using System.Globalization;
 
@@ -73,6 +74,12 @@ public partial class InPortStatistic(IRuntimeCommandGateway commands) : Observab
 
     [ObservableProperty]
     private bool _hasReceivedFirstLap;
+
+    [ObservableProperty]
+    private FeedbackSourceType? _lastSourceType;
+
+    [ObservableProperty]
+    private Guid? _lastLocomotiveId;
 
     /// <summary>
     /// Progress as percentage (0.0 to 1.0) for ProgressBar binding.

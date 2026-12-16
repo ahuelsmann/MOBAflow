@@ -274,7 +274,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             return;
         }
 
-        var snapshot = new InPortCounterSnapshot(inPort, previous.Count + 1, nowUtc, elapsed);
+        var snapshot = new InPortCounterSnapshot(
+            inPort,
+            previous.Count + 1,
+            nowUtc,
+            elapsed,
+            observation.SourceType,
+            observation.VehicleIdentity.LocomotiveId);
         _counters[inPort] = snapshot;
         QueueSaveLocked();
         var counted = new FeedbackCountedObservation(
