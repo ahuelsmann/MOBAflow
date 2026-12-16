@@ -122,17 +122,21 @@ internal class Z21MessageParserTests
         Assert.That(stoppedMerged, Is.EqualTo(new XBusStatus(emergencyStop: true, trackOff: true, shortCircuit: false, programming: false)));
         Assert.That(statusWhileOffAndStopped, Is.EqualTo(stoppedMerged));
 
-        // Stop -> TrackPowerOff: simulator broadcasts 61 00 followed by SystemState (CentralState=0x02),
-        // which reconciles EmergencyStop back to false.
-        device.Apply(stopCmd);
+        // PowerOn -> Stop -> TrackPowerOff: simulator keeps EmergencyStop active when track voltage goes off (0x01 -> 0x03).
+        device.Apply(trackPowerOnCmd);
+        var stoppedAfterOn = device.Apply(stopCmd);
+        var stoppedStatusAfterOn = Z21MessageParser.TryParseXBusStatus(stoppedAfterOn.Replies[0].ToArray());
         var powerOffAfterStop = device.Apply(trackPowerOffCmd);
         Assert.That(powerOffAfterStop.Replies.Count, Is.EqualTo(2));
         var bcStatus = Z21MessageParser.TryParseXBusStatus(powerOffAfterStop.Replies[0].ToArray());
+        var mergedAfterOff = Z21MessageParser.MergeXBusStatus(
+            powerOffAfterStop.Replies[0].ToArray(),
+            bcStatus!,
+            stoppedStatusAfterOn);
         var parsedSystemState = Z21MessageParser.TryParseSystemState(
             powerOffAfterStop.Replies[1].ToArray(),
             out _, out _, out _, out _, out _, out _,
             out var centralState, out _);
-        Assert.That(bcStatus, Is.Not.Null);
         Assert.That(parsedSystemState, Is.True);
         var reconciledStatus = new XBusStatus(
             emergencyStop: (centralState & Z21Protocol.CentralState.EmergencyStop) != 0,
@@ -140,7 +144,11 @@ internal class Z21MessageParserTests
             shortCircuit: (centralState & Z21Protocol.CentralState.ShortCircuit) != 0,
             programming: (centralState & Z21Protocol.CentralState.ProgrammingModeActive) != 0);
         var expectedAfterOff = Z21MessageParser.TryParseXBusStatus(device.Apply(getStatusCmd).Replies[0].ToArray());
-        Assert.That(reconciledStatus, Is.EqualTo(expectedAfterOff));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(mergedAfterOff, Is.EqualTo(expectedAfterOff));
+            Assert.That(reconciledStatus, Is.EqualTo(expectedAfterOff));
+        }
     }
 
     [Test]

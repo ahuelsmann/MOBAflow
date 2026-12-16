@@ -147,6 +147,69 @@ internal static class SimulatedZ21IntegrationTests
     }
 
     [Test]
+    public static async Task PowerAndStopCommands_UpdateRuntimeXBusStatusOverSimulator()
+    {
+        using var transport = CreateTransport();
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = TestRuntimes.CreateZ21(transport, eventBus);
+        var sawInitialOn = new TaskCompletionSource<XBusStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawTrackOff = new TaskCompletionSource<XBusStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawTrackOn = new TaskCompletionSource<XBusStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawStopped = new TaskCompletionSource<XBusStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var phase = 0;
+
+        eventBus.Subscribe<XBusStatusChangedEvent>(e =>
+        {
+            var status = new XBusStatus(e.EmergencyStop, e.TrackOff, e.ShortCircuit, e.Programming);
+            switch (Volatile.Read(ref phase))
+            {
+                case 0 when status is { TrackOff: false, EmergencyStop: false, ShortCircuit: false, Programming: false }:
+                    sawInitialOn.TrySetResult(status);
+                    break;
+                case 1 when status is { TrackOff: true, EmergencyStop: false, ShortCircuit: false, Programming: false }:
+                    sawTrackOff.TrySetResult(status);
+                    break;
+                case 2 when status is { TrackOff: false, EmergencyStop: false, ShortCircuit: false, Programming: false }:
+                    sawTrackOn.TrySetResult(status);
+                    break;
+                case 3 when status is { EmergencyStop: true, TrackOff: false, ShortCircuit: false, Programming: false }:
+                    sawStopped.TrySetResult(status);
+                    break;
+            }
+        });
+
+        try
+        {
+            await z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+            await z21.SetTrackPowerOnAsync().ConfigureAwait(false);
+            await sawInitialOn.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            Volatile.Write(ref phase, 1);
+            await z21.SetTrackPowerOffAsync().ConfigureAwait(false);
+            var offStatus = await sawTrackOff.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            Volatile.Write(ref phase, 2);
+            await z21.SetTrackPowerOnAsync().ConfigureAwait(false);
+            var onStatus = await sawTrackOn.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            Volatile.Write(ref phase, 3);
+            await z21.SetEmergencyStopAsync().ConfigureAwait(false);
+            var stoppedStatus = await sawStopped.Task.WaitAsync(Timeout).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(offStatus, Is.EqualTo(new XBusStatus(false, true, false, false)));
+                Assert.That(onStatus, Is.EqualTo(new XBusStatus(false, false, false, false)));
+                Assert.That(stoppedStatus, Is.EqualTo(new XBusStatus(true, false, false, false)));
+            }
+        }
+        finally
+        {
+            await z21.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    [Test]
     public static async Task ACancellationDuringTheHandshake_FailsTyped_AndDisconnectEndsTheSession()
     {
         using var transport = CreateTransport();
