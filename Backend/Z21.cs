@@ -231,15 +231,6 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 }
             }
 
-            // Step 4: Cancel token source (this will cancel any pending async operations)
-            if (_cancellationTokenSource != null)
-            {
-                // Cancel and dispose safely
-                await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
-                _cancellationTokenSource.Dispose();
-                _cancellationTokenSource = null;
-            }
-
             // Invalidate receiver callbacks for the ending session BEFORE stopping UDP so an in-flight
             // callback cannot repopulate _lastKnownXBusStatus or re-confirm _isConnected.
             lock (_xBusStatusLock)
@@ -248,8 +239,18 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _lastKnownXBusStatus = null;
             }
 
-            // Step 5: Stop UDP BEFORE resetting connection state.
+            // Step 4: Stop UDP BEFORE cancelling _cancellationTokenSource so UdpWrapper.StopAsync awaits
+            // WaitForReceiverTaskAsync instead of skipping it when the linked token is already cancelled.
             await _udp.StopAsync().ConfigureAwait(false);
+
+            // Step 5: Cancel token source (this will cancel any remaining pending async operations)
+            if (_cancellationTokenSource != null)
+            {
+                // Cancel and dispose safely
+                await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
+                _cancellationTokenSource.Dispose();
+                _cancellationTokenSource = null;
+            }
 
             // Step 6: Reset connection state and failure counter
             bool wasConnected;
