@@ -182,15 +182,17 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         var selectedTurnoutName = SelectedTurnout.Name;
         var projectId = CurrentProject?.Id;
         var correlationId = Guid.NewGuid();
+        // Taken on the UI thread before the first await; runtime revisions cannot order commands (a replaced runtime starts low).
+        var sequence = ++_commandSequence;
         var result = await _runtime.SetTurnoutAsync(
             selectedTurnoutId,
             position,
             correlationId).ConfigureAwait(false);
         // While the "awaiting confirmation" message of this command is shown, later snapshots update it.
         var shownCommand = result.Code == "turnout.command.pending"
-            ? new ShownCommand(selectedTurnoutId, selectedTurnoutName, position, result.State.Revision, result.State.Revision, false)
+            ? new ShownCommand(selectedTurnoutId, selectedTurnoutName, position, result.State.Revision, false)
             : null;
-        await ApplyResultOnUiAsync(projectId, result.Code, result.Message, result.State, result.CorrelationId, shownCommand)
+        await ApplyResultOnUiAsync(projectId, sequence, result.Code, result.Message, result.State, result.CorrelationId, shownCommand)
             .ConfigureAwait(false);
     }
 
@@ -267,8 +269,8 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         UpdateSelectedContextAfterSnapshot();
     }
 
-    // Revision follows the snapshots seen for the command; ResultRevision is the revision of its own result and never changes.
-    private sealed record ShownCommand(Guid TurnoutId, string Name, TurnoutPosition Position, long Revision, long ResultRevision, bool FailedShown);
+    // Revision follows the snapshots seen for the command.
+    private sealed record ShownCommand(Guid TurnoutId, string Name, TurnoutPosition Position, long Revision, bool FailedShown);
 
     // One rule for the message of the command shown: every snapshot newer than the last one seen for it updates the text
     // from the state of the commanded turnout alone, whatever the event code was. UI thread only.
@@ -314,6 +316,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
 
     private Task ApplyResultOnUiAsync(
         Guid? projectId,
+        long sequence,
         string code,
         string message,
         InterlockingRuntimeState state,
@@ -324,9 +327,10 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
             // Every project has its own runtime and revisions: a result of another project says nothing about this view.
             if (projectId != CurrentProject?.Id)
                 return Task.CompletedTask;
-            // Nor does a result that is older than the command whose message is shown.
-            if (_shownCommand is { } newer && state.Revision < newer.ResultRevision)
+            // Nor does the result of an earlier command than the last one whose result was applied.
+            if (sequence < _lastAppliedCommandSequence)
                 return Task.CompletedTask;
+            _lastAppliedCommandSequence = sequence;
             _lastCorrelationId = correlationId;
             _lastRuntimeUpdateUtc = DateTime.UtcNow;
             _shownCommand = null;

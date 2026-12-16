@@ -444,7 +444,6 @@ public sealed class SemanticTurnoutRuntimeCoordinator
                 ConfirmationDeadlineTimestamp = null
             };
             _states[turnoutId] = failed;
-            ClearFeedback(turnoutId);
             return Transition(
                 TurnoutRuntimeTransitionStatus.Rejected,
                 "turnout.confirmation.ambiguous",
@@ -458,7 +457,7 @@ public sealed class SemanticTurnoutRuntimeCoordinator
             || (current.Lifecycle == TurnoutLifecycle.Pending
                 && current.RequestedPosition != confirmedPosition))
         {
-            ClearFeedback(turnoutId);
+            // The feedback stays: other turnouts on the same address are reconciled after this one and need it.
             return Transition(
                 TurnoutRuntimeTransitionStatus.IgnoredOutOfOrder,
                 "turnout.confirmation.out-of-order",
