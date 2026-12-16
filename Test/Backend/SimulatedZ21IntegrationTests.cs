@@ -187,6 +187,15 @@ internal static class SimulatedZ21IntegrationTests
             await z21.SetTrackPowerOnAsync().ConfigureAwait(false);
             await sawInitialOn.Task.WaitAsync(Timeout).ConfigureAwait(false);
 
+            // Disable SystemState broadcasts (0x100) so the runtime view updates strictly via LAN_X_BC_* / LAN_X_BC_STOPPED.
+            await z21.SendCommandAsync([0x08, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00]).ConfigureAwait(false);
+            var deadline = DateTime.UtcNow + Timeout;
+            while (transport.GetState().BroadcastFlags != Z21Protocol.BroadcastFlags.Driving && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+            Assert.That(transport.GetState().BroadcastFlags, Is.EqualTo(Z21Protocol.BroadcastFlags.Driving));
+
             Volatile.Write(ref phase, 1);
             await z21.SetTrackPowerOffAsync().ConfigureAwait(false);
             var offStatus = await sawTrackOff.Task.WaitAsync(Timeout).ConfigureAwait(false);

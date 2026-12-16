@@ -14,8 +14,15 @@ using Protocol;
 
 using Service;
 
+using System.Buffers.Binary;
+
 public partial class Z21
 {
+    private static readonly Action<ILogger, int, int, int, Exception?> LogInvalidDatasetLength = LoggerMessage.Define<int, int, int>(
+        LogLevel.Warning,
+        new EventId(2, nameof(LogInvalidDatasetLength)),
+        "Invalid or truncated Z21 dataset length {DatasetLength} at offset {Offset} in {TotalLength}-byte UDP packet");
+
     #region Message Receiving & Parsing
     /// <summary>
     /// Queues an event without blocking the UDP receiver.
@@ -47,6 +54,28 @@ public partial class Z21
             return;
         }
 
+        // Z21 LAN Protocol §1.3: split concatenated datasets by DataLen; preserve legacy 14-byte R-Bus
+        // test compatibility (tracked in #595) when a single R-Bus frame declares 0x0F length.
+        var offset = 0;
+        while (offset + 4 <= content.Length)
+        {
+            var datasetLength = (int)BinaryPrimitives.ReadUInt16LittleEndian(content.AsSpan(offset));
+            if (datasetLength < 4 || offset + datasetLength > content.Length)
+            {
+                LogInvalidDatasetLength(_logger, datasetLength, offset, content.Length, null);
+                break;
+            }
+
+            var dataset = offset == 0 && datasetLength == content.Length
+                ? content
+                : content.AsSpan(offset, datasetLength).ToArray();
+            ProcessUdpDataset(dataset);
+            offset += datasetLength;
+        }
+    }
+
+    private void ProcessUdpDataset(byte[] content)
+    {
         // Log received packet to traffic monitor
         // Only call ParsePacketType when actually logging (deferred execution)
         _trafficMonitor.LogReceivedPacket(

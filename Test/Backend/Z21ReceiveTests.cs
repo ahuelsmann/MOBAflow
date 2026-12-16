@@ -167,6 +167,33 @@ internal sealed class Z21ReceiveTests
     }
 
     [Test]
+    public async Task MultiDatasetUdpDatagram_ProcessesAllConcatenatedDatasetsInOrder()
+    {
+        var harness = new Harness();
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        byte[] combined = [.. bcStopped, .. SystemStatePacket];
+
+        harness.Udp.RaiseReceived(combined);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        var xBusEvent = harness.Events.OfType<XBusStatusChangedEvent>().Single();
+        var systemStateEvent = harness.Events.OfType<SystemStateChangedEvent>().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Events.Select(@event => @event.GetType()), Is.EqualTo(new[]
+            {
+                typeof(Z21ConnectionEstablishedEvent),
+                typeof(XBusStatusChangedEvent),
+                typeof(SystemStateChangedEvent)
+            }));
+            Assert.That(xBusEvent.EmergencyStop, Is.True);
+            Assert.That(xBusEvent.TrackOff, Is.True);
+            Assert.That(systemStateEvent.CentralState, Is.EqualTo(0x02));
+            Assert.That(harness.Z21.CurrentSystemState.IsTrackPowerOn, Is.False);
+        }
+    }
+
+    [Test]
     public async Task LocoInfo_PublishesDecodedStateAndConfirmsConnection()
     {
         var harness = new Harness();

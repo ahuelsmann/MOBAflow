@@ -238,7 +238,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _cancellationTokenSource = null;
             }
 
-            // Step 5: Reset connection state and failure counter
+            // Step 5: Stop UDP BEFORE resetting session caches/state so no in-flight receiver callback can repopulate them.
+            await _udp.StopAsync().ConfigureAwait(false);
+
+            // Step 6: Reset connection state and failure counter
             var wasConnected = _isConnected;
             _isConnected = false;
             lock (_xBusStatusLock)
@@ -253,8 +256,6 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 QueueEvent(new Z21ConnectionLostEvent());
             }
 
-            // Step 6: Stop UDP (this sets _client = null)
-            await _udp.StopAsync().ConfigureAwait(false);
             _logger.LogInformation("Z21 disconnected successfully");
         }
         finally
