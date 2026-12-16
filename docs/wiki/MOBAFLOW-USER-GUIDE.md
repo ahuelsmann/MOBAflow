@@ -124,10 +124,12 @@ and never sends anything to the network.
   driving or stopping leaves the functions alone. Functions above F31 are not
   simulated; the command is recorded and changes nothing.
 - **Turnouts:** the simulated Z21 remembers the last position of every turnout
-  address (1–2048) you switched, also after the connection reconnects, and answers
-  position queries. A turnout that was never switched is reported as not switched.
-  Every switching command is confirmed, also when the turnout already stood in
-  that position, so a repeated command does not run into the confirmation timeout.
+  address (1–2048) you switched while the connection reconnects, and starts empty
+  when the connection is rebuilt, for example after the app restarts. It answers
+  position queries; a turnout that was never switched is reported as not switched.
+  Every command that activates an output is confirmed, also when the turnout
+  already stood in that position, so a repeated command does not run into the
+  confirmation timeout. A command that only deactivates an output gets no confirmation.
   Not checked: whether a real Z21 confirms a turnout whose position did not
   change. Signals with extended accessory commands are not simulated yet: their
   commands are recorded but change nothing.

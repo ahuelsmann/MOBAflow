@@ -70,7 +70,7 @@ public sealed class SimulatedZ21Device
     /// <summary>Starts a new client session: the previous client's flags and loco subscriptions end.</summary>
     public void StartSession() => EndSession();
 
-    /// <summary>Ends the client session: its flags and loco subscriptions end; the loco state stays.</summary>
+    /// <summary>Ends the client session: its flags and loco subscriptions end; the loco state and the turnout positions stay.</summary>
     public void EndSession()
     {
         _broadcastFlags = 0;

@@ -86,7 +86,8 @@ internal static class SimulatedZ21TurnoutEndToEndTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(repeat.Status, Is.EqualTo(TurnoutCoordinatorStatus.Pending), "The repeated command waits for its report again.");
+            // The simulator answers at once: the report can arrive before the dispatch completes, which confirms the command directly.
+            Assert.That(repeat.Status, Is.EqualTo(TurnoutCoordinatorStatus.Pending).Or.EqualTo(TurnoutCoordinatorStatus.Accepted));
             Assert.That(rig.SentSetTurnout(), Is.EqualTo(new[] { FrameTestData.Hex("09 00 40 00 53 00 04 88 DF"), FrameTestData.Hex("09 00 40 00 53 00 04 88 DF") }));
             Assert.That(rig.CommandInfos, Is.EqualTo(new[] { FrameTestData.Hex("09 00 40 00 43 00 04 01 46"), FrameTestData.Hex("09 00 40 00 43 00 04 01 46") }),
                 "The position did not change, but the simulator reports it again.");

@@ -37,14 +37,35 @@ internal static class SimulatedZ21LocoFunctionTests
 
     [TestCase(0, "0A 00 40 00 E4 F8 00 03 40 5F", "0F 00 40 00 EF 00 03 04 80 10 00 00 00 00 78", TestName = "{m}(F0 is DB4 bit 4)")]
     [TestCase(1, "0A 00 40 00 E4 F8 00 03 41 5E", "0F 00 40 00 EF 00 03 04 80 01 00 00 00 00 69", TestName = "{m}(F1 is DB4 bit 0)")]
+    [TestCase(2, "0A 00 40 00 E4 F8 00 03 42 5D", "0F 00 40 00 EF 00 03 04 80 02 00 00 00 00 6A", TestName = "{m}(F2 is DB4 bit 1)")]
+    [TestCase(3, "0A 00 40 00 E4 F8 00 03 43 5C", "0F 00 40 00 EF 00 03 04 80 04 00 00 00 00 6C", TestName = "{m}(F3 is DB4 bit 2)")]
     [TestCase(4, "0A 00 40 00 E4 F8 00 03 44 5B", "0F 00 40 00 EF 00 03 04 80 08 00 00 00 00 60", TestName = "{m}(F4 is DB4 bit 3)")]
     [TestCase(5, "0A 00 40 00 E4 F8 00 03 45 5A", "0F 00 40 00 EF 00 03 04 80 00 01 00 00 00 69", TestName = "{m}(F5 is DB5 bit 0)")]
+    [TestCase(6, "0A 00 40 00 E4 F8 00 03 46 59", "0F 00 40 00 EF 00 03 04 80 00 02 00 00 00 6A", TestName = "{m}(F6 is DB5 bit 1)")]
+    [TestCase(7, "0A 00 40 00 E4 F8 00 03 47 58", "0F 00 40 00 EF 00 03 04 80 00 04 00 00 00 6C", TestName = "{m}(F7 is DB5 bit 2)")]
+    [TestCase(8, "0A 00 40 00 E4 F8 00 03 48 57", "0F 00 40 00 EF 00 03 04 80 00 08 00 00 00 60", TestName = "{m}(F8 is DB5 bit 3)")]
+    [TestCase(9, "0A 00 40 00 E4 F8 00 03 49 56", "0F 00 40 00 EF 00 03 04 80 00 10 00 00 00 78", TestName = "{m}(F9 is DB5 bit 4)")]
+    [TestCase(10, "0A 00 40 00 E4 F8 00 03 4A 55", "0F 00 40 00 EF 00 03 04 80 00 20 00 00 00 48", TestName = "{m}(F10 is DB5 bit 5)")]
+    [TestCase(11, "0A 00 40 00 E4 F8 00 03 4B 54", "0F 00 40 00 EF 00 03 04 80 00 40 00 00 00 28", TestName = "{m}(F11 is DB5 bit 6)")]
     [TestCase(12, "0A 00 40 00 E4 F8 00 03 4C 53", "0F 00 40 00 EF 00 03 04 80 00 80 00 00 00 E8", TestName = "{m}(F12 is DB5 bit 7)")]
     [TestCase(13, "0A 00 40 00 E4 F8 00 03 4D 52", "0F 00 40 00 EF 00 03 04 80 00 00 01 00 00 69", TestName = "{m}(F13 is DB6 bit 0)")]
+    [TestCase(14, "0A 00 40 00 E4 F8 00 03 4E 51", "0F 00 40 00 EF 00 03 04 80 00 00 02 00 00 6A", TestName = "{m}(F14 is DB6 bit 1)")]
+    [TestCase(15, "0A 00 40 00 E4 F8 00 03 4F 50", "0F 00 40 00 EF 00 03 04 80 00 00 04 00 00 6C", TestName = "{m}(F15 is DB6 bit 2)")]
+    [TestCase(16, "0A 00 40 00 E4 F8 00 03 50 4F", "0F 00 40 00 EF 00 03 04 80 00 00 08 00 00 60", TestName = "{m}(F16 is DB6 bit 3)")]
+    [TestCase(17, "0A 00 40 00 E4 F8 00 03 51 4E", "0F 00 40 00 EF 00 03 04 80 00 00 10 00 00 78", TestName = "{m}(F17 is DB6 bit 4)")]
+    [TestCase(18, "0A 00 40 00 E4 F8 00 03 52 4D", "0F 00 40 00 EF 00 03 04 80 00 00 20 00 00 48", TestName = "{m}(F18 is DB6 bit 5)")]
+    [TestCase(19, "0A 00 40 00 E4 F8 00 03 53 4C", "0F 00 40 00 EF 00 03 04 80 00 00 40 00 00 28", TestName = "{m}(F19 is DB6 bit 6)")]
     [TestCase(20, "0A 00 40 00 E4 F8 00 03 54 4B", "0F 00 40 00 EF 00 03 04 80 00 00 80 00 00 E8", TestName = "{m}(F20 is DB6 bit 7)")]
     [TestCase(21, "0A 00 40 00 E4 F8 00 03 55 4A", "0F 00 40 00 EF 00 03 04 80 00 00 00 01 00 69", TestName = "{m}(F21 is DB7 bit 0)")]
+    [TestCase(22, "0A 00 40 00 E4 F8 00 03 56 49", "0F 00 40 00 EF 00 03 04 80 00 00 00 02 00 6A", TestName = "{m}(F22 is DB7 bit 1)")]
+    [TestCase(23, "0A 00 40 00 E4 F8 00 03 57 48", "0F 00 40 00 EF 00 03 04 80 00 00 00 04 00 6C", TestName = "{m}(F23 is DB7 bit 2)")]
+    [TestCase(24, "0A 00 40 00 E4 F8 00 03 58 47", "0F 00 40 00 EF 00 03 04 80 00 00 00 08 00 60", TestName = "{m}(F24 is DB7 bit 3)")]
+    [TestCase(25, "0A 00 40 00 E4 F8 00 03 59 46", "0F 00 40 00 EF 00 03 04 80 00 00 00 10 00 78", TestName = "{m}(F25 is DB7 bit 4)")]
+    [TestCase(26, "0A 00 40 00 E4 F8 00 03 5A 45", "0F 00 40 00 EF 00 03 04 80 00 00 00 20 00 48", TestName = "{m}(F26 is DB7 bit 5)")]
+    [TestCase(27, "0A 00 40 00 E4 F8 00 03 5B 44", "0F 00 40 00 EF 00 03 04 80 00 00 00 40 00 28", TestName = "{m}(F27 is DB7 bit 6)")]
     [TestCase(28, "0A 00 40 00 E4 F8 00 03 5C 43", "0F 00 40 00 EF 00 03 04 80 00 00 00 80 00 E8", TestName = "{m}(F28 is DB7 bit 7)")]
     [TestCase(29, "0A 00 40 00 E4 F8 00 03 5D 42", "0F 00 40 00 EF 00 03 04 80 00 00 00 00 01 69", TestName = "{m}(F29 is DB8 bit 0)")]
+    [TestCase(30, "0A 00 40 00 E4 F8 00 03 5E 41", "0F 00 40 00 EF 00 03 04 80 00 00 00 00 02 6A", TestName = "{m}(F30 is DB8 bit 1)")]
     [TestCase(31, "0A 00 40 00 E4 F8 00 03 5F 40", "0F 00 40 00 EF 00 03 04 80 00 00 00 00 04 6C", TestName = "{m}(F31 is DB8 bit 2)")]
     public static void FunctionOn_OfASubscribedLoco_SetsExactlyItsOwnBit_InTheLiteralLocoInfo(int function, string request, string expected)
     {
@@ -76,6 +97,21 @@ internal static class SimulatedZ21LocoFunctionTests
             Assert.That(result.Description, Does.Contain("unchanged"));
             AssertReplies(result);
             Assert.That(device.Locos, Is.EqualTo(new[] { new SimulatedZ21LocoState(3, true, 0) }));
+        }
+    }
+
+    [Test]
+    public static void Case64_OffForAFunctionOfAnUnknownLoco_StoresNothing()
+    {
+        var device = SubscribedDevice();
+
+        var result = device.Apply(Hex(FunctionF5Off));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted), result.Description);
+            AssertReplies(result);
+            Assert.That(device.Locos, Is.Empty);
         }
     }
 
@@ -348,7 +384,13 @@ internal static class SimulatedZ21LocoFunctionTests
             await WaitForAsync(signal, 4).ConfigureAwait(false);
 
             await z21.SetAllLocoFunctionsOffAsync(3).ConfigureAwait(false);
-            await WaitForAsync(signal, 3).ConfigureAwait(false);
+            // Fence: replies arrive in order, so once loco 4 answers, no further broadcast of the batch can be on its way.
+            await z21.GetLocoInfoAsync(4).ConfigureAwait(false);
+            do
+            {
+                await WaitForAsync(signal, 1).ConfigureAwait(false);
+            }
+            while (locoInfos.All(info => info[6] != 4));
 
             var wireOff = transport.GetWireFrames().Select(frame => frame.Data.ToArray()).Where(frame => frame.Length == 10 && frame[4] == 0xE4 && frame[5] == 0xF8 && (frame[8] & 0xC0) == 0).ToArray();
             using (Assert.EnterMultipleScope())
@@ -362,7 +404,8 @@ internal static class SimulatedZ21LocoFunctionTests
                     Hex("0F 00 40 00 EF 00 03 04 80 10 01 00 00 04 7D"),
                     Hex("0F 00 40 00 EF 00 03 04 80 00 01 00 00 04 6D"),
                     Hex("0F 00 40 00 EF 00 03 04 80 00 00 00 00 04 6C"),
-                    Hex(Loco3Stopped)
+                    Hex(Loco3Stopped),
+                    Hex("0F 00 40 00 EF 00 04 04 80 00 00 00 00 00 6F")
                 }), "Three on-broadcasts after the query, then exactly one broadcast for each of the three functions that was on.");
                 Assert.That(transport.GetLocos().Single().Functions, Is.Zero);
             }

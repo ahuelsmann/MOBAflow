@@ -43,7 +43,7 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   the long-address marker, and records why (#476).
 - The simulated Z21 also keeps locomotive functions F0–F31 and the position of
   turnouts (addresses 1–2048), answers position queries, and confirms every
-  turnout command, so the interlocking sees its turnouts confirmed without
+  turnout command that activates an output, so the interlocking sees its turnouts confirmed without
   hardware. A real Z21's behaviour for a turnout whose position did not change
   has not been checked (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
