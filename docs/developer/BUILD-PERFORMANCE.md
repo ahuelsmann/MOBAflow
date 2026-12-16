@@ -361,10 +361,14 @@ Each part writes a `part-result.json` (lane, part, commit, duration, report path
 both as `backend-mutation-<part>-<run number>`. The `mutation-backend-verdict` job (check name `Backend mutation
 testing`) runs `scripts/Test-MutationLaneVerdict.ps1` with `always()` and fails unless the parts job succeeded;
 every part of the registry delivered exactly one report, all of one commit with the same tests and source files;
-no scored mutant was judged in two parts or outside its part, and none was filtered out of every part; every part
+no scored mutant was judged in two parts or outside its part, and each reported mutant was judged by the part that owns
+its file; every part
 tested at least one mutant; and the combined score reaches the unchanged break threshold. The score is Stryker's:
 (killed + timeout) / (killed + timeout + survived + no coverage), compared unrounded; exactly the threshold passes.
 One weak part does not fail the lane; the job log and summary list tested mutants and score of each part.
+Stryker omits the mutants of a file that no part selects, so the verdict cannot see such a gap. The guard
+`scripts/Test-MutationLaneCoverage.ps1` prevents it: every production file belongs to exactly one part, and only patterns
+that the guard and Stryker read alike are accepted (case-sensitive relative paths with `*`, `?` and whole `**` segments).
 A lane skipped by the change scope skips the parts and the verdict; a failed scope detection runs both.
 
 <!-- documentation-facts:mutation:start -->

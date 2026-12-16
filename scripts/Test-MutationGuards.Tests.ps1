@@ -109,6 +109,15 @@ try {
     Set-Parts @(@{ name = 'rest'; mutate = @('**/*.cs', '!Sub/**', '!A.cs') }, @{ name = 'sub'; mutate = @('Sub/**', 'A.cs') })
     Assert-Succeeds $laneGuard $laneParameters 'literal file pattern moves one file to another part'
     [void] (Write-Fixture 'Common/Sub/Deeper/C.cs' 'class C {}')
+    # Stryker compares case-sensitively and reads './', blanks, brackets and braces in its own way. A pattern that the two
+    # could read differently would leave files untested without any failure, so the guard rejects it.
+    Set-Parts @(@{ name = 'rest'; mutate = @('**/*.cs', '!Sub/**') }, @{ name = 'sub'; mutate = @('sub/**') })
+    Assert-Fails $laneGuard $laneParameters 'pattern with another case than the folder' 'not covered by any mutation part'
+    foreach ($pattern in @('./Sub/**', ' Sub/**', 'Sub/** ', '/Sub/**', 'Sub\**', 'Sub/../Sub/**', 'Sub/[A-Z]*.cs', 'Sub/B.cs{1..50}', 'Sub**', '! Sub/**', '!!Sub/**')) {
+        Set-Parts @(@{ name = 'rest'; mutate = @('**/*.cs', '!Sub/**') }, @{ name = 'sub'; mutate = @('Sub/**', $pattern) })
+        Assert-Fails $laneGuard $laneParameters "ambiguous pattern '$pattern'" 'unsupported mutate pattern'
+    }
+
     Set-Parts $splitParts
     Assert-Succeeds $laneGuard $laneParameters 'new file below a part folder lands in that part'
     Remove-Item -LiteralPath (Join-Path $fixture 'Common/Sub/Deeper') -Recurse -Force

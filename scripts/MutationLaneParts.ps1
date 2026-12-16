@@ -1,10 +1,10 @@
 # Shared helpers for mutation lanes that are split into parts (#592). Dot-source this file; it runs nothing itself.
 # A part owns the Stryker "mutate" patterns of one slice of the production project. The patterns are relative to the
-# production project directory, use '/' and may exclude with a leading '!'.
+# production project directory, use '/' and may exclude with a leading '!'. Stryker gets them unchanged, so only a subset
+# is allowed that this matcher and Stryker read alike: plain case-sensitive paths with '*', '?' and whole '**' segments.
 
 function ConvertTo-MutationGlobRegex([string] $Pattern) {
-    $glob = $Pattern.Trim().Replace('\', '/')
-    while ($glob.StartsWith('./')) { $glob = $glob.Substring(2) }
+    $glob = $Pattern
     $builder = [Text.StringBuilder]::new('^')
     for ($index = 0; $index -lt $glob.Length; $index++) {
         $char = $glob[$index]
@@ -18,7 +18,7 @@ function ConvertTo-MutationGlobRegex([string] $Pattern) {
         else { [void] $builder.Append([regex]::Escape([string] $char)) }
     }
     [void] $builder.Append('$')
-    return [regex]::new($builder.ToString(), [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    return [regex]::new($builder.ToString(), [Text.RegularExpressions.RegexOptions]::CultureInvariant)
 }
 
 # Returns the validated parts of a registry lane: objects with Name and Patterns. A lane without parts gives an empty list.
@@ -40,12 +40,18 @@ function Get-MutationLaneParts([object] $Lane) {
         }
         $sawExclusion = $false
         $compiled = foreach ($pattern in $patterns) {
-            $exclude = $pattern.Trim().StartsWith('!')
+            $exclude = $pattern.StartsWith('!')
+            $glob = if ($exclude) { $pattern.Substring(1) } else { $pattern }
+            $segments = $glob.Split('/')
+            if ($glob -cnotmatch '\A[A-Za-z0-9_.*?/-]+\z' -or
+                @($segments | Where-Object { $_ -in @('', '.', '..') -or ($_.Contains('**') -and $_ -ne '**') }).Count -gt 0) {
+                throw "Mutation part '$name' of lane '$($Lane.name)' has an unsupported mutate pattern '$pattern'; use a project-relative path with '/', '*', '?' and whole '**' segments."
+            }
             if ($exclude) { $sawExclusion = $true }
             elseif ($sawExclusion) {
                 throw "Mutation part '$name' of lane '$($Lane.name)': exclusions must come after all inclusions, but '$pattern' follows an exclusion."
             }
-            [pscustomobject] @{ Exclude = $exclude; Regex = ConvertTo-MutationGlobRegex ($pattern.Trim().TrimStart('!')) }
+            [pscustomobject] @{ Exclude = $exclude; Regex = ConvertTo-MutationGlobRegex $glob }
         }
         [pscustomobject] @{ Name = $name; Patterns = $patterns; Compiled = @($compiled) }
     }
