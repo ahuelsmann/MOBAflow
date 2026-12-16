@@ -8,19 +8,23 @@ using System.Globalization;
 
 /// <summary>
 /// The state machine of the simulated Z21 (Z21 LAN protocol). It answers the queries the app sends on connect,
-/// switches track power and the emergency stop, drives locomotives (128 speed steps) and stores the client's broadcast
-/// flags and loco subscriptions. Malformed frames are rejected without a reply.
+/// switches track power and the emergency stop, drives locomotives (128 speed steps, functions F0-F31), switches
+/// accessory decoders (turnouts) and stores the client's broadcast flags and loco subscriptions. Malformed frames are
+/// rejected without a reply.
 /// <para>
 /// Reply rules: a command's own notification (for example <c>LAN_X_BC_STOPPED</c>) always goes to the requester, the
 /// only client of the simulator; <c>LAN_SYSTEMSTATE_DATACHANGED</c> is broadcast under flag <c>0x100</c> only when the
 /// central state changed; <c>LAN_X_LOCO_INFO</c> after a drive goes out only when the loco changed and the client has
-/// flag <c>0x01</c> plus a subscription for it, or flag <c>0x00010000</c>.
+/// flag <c>0x01</c> plus a subscription for it, or flag <c>0x00010000</c>. <c>LAN_X_TURNOUT_INFO</c> after an
+/// activation goes out under flag <c>0x01</c>.
 /// </para>
 /// <para>
 /// Simulator policies where the spec is silent: drives during the emergency stop or with track power off are stored as
-/// sent; a never-driven loco reports forward, V = 0, 128 steps; <c>C0 03</c> is the same loco as <c>00 03</c>.
+/// sent; a never-driven loco reports forward, V = 0, 128 steps; <c>C0 03</c> is the same loco as <c>00 03</c>;
+/// function indexes 32-63 and the extended accessory command are not modelled. Every accepted turnout activation is
+/// reported, also when the position did not change (whether a real Z21 does the same is not checked); FAdr above 2047
+/// is rejected. Not thread-safe: the transport serializes calls.
 /// </para>
-/// Functions and accessories are not modelled yet. Not thread-safe: the transport serializes calls.
 /// </summary>
 public sealed class SimulatedZ21Device
 {
@@ -38,7 +42,13 @@ public sealed class SimulatedZ21Device
     private const byte LocoFunctionDb0 = 0xF8;
     private const byte GetLocoInfoDb0 = 0xF0;
 
+    private const byte TurnoutCommandMask = 0xD6;
+    private const byte TurnoutCommandPattern = 0x80;
+    private const byte TurnoutActivate = 0x08;
+    private const byte TurnoutQueue = 0x20;
+
     private readonly SimulatedZ21LocoStore _locos = new();
+    private readonly SimulatedZ21TurnoutStore _turnouts = new();
     private byte _centralState;
     private uint _broadcastFlags;
 
@@ -55,7 +65,7 @@ public sealed class SimulatedZ21Device
     public IReadOnlyList<int> SubscribedLocos => _locos.Subscriptions;
 
     /// <summary>Gets the stored position of every switched accessory address, ordered by address.</summary>
-    public IReadOnlyList<SimulatedZ21TurnoutState> Turnouts => [];
+    public IReadOnlyList<SimulatedZ21TurnoutState> Turnouts => _turnouts.Turnouts;
 
     /// <summary>Starts a new client session: the previous client's flags and loco subscriptions end.</summary>
     public void StartSession() => EndSession();
@@ -157,7 +167,9 @@ public sealed class SimulatedZ21Device
             Z21Protocol.XHeader.X_SET_STOP => SetStop(),
             Z21Protocol.XHeader.X_SET_LOCO_DRIVE => ApplyLocoCommand(frame),
             Z21Protocol.XHeader.X_GET_LOCO_INFO => GetLocoInfo(frame),
-            Z21Protocol.XHeader.X_SET_TURNOUT or Z21Protocol.XHeader.X_GET_TURNOUT_INFO or Z21Protocol.XHeader.X_SET_EXT_ACCESSORY =>
+            Z21Protocol.XHeader.X_SET_TURNOUT => SetTurnout(frame),
+            Z21Protocol.XHeader.X_GET_TURNOUT_INFO => GetTurnoutInfo(frame),
+            Z21Protocol.XHeader.X_SET_EXT_ACCESSORY =>
                 Result(SimulatedZ21FrameOutcome.NotModelled, $"LAN_X command 0x{xHeader:X2} is not modelled yet"),
             _ => Result(SimulatedZ21FrameOutcome.Unhandled, $"Unknown LAN_X header 0x{xHeader:X2}")
         };
@@ -209,13 +221,15 @@ public sealed class SimulatedZ21Device
             return Rejected($"{name}: {reason}");
         }
 
-        switch (db0)
+        if (db0 == LocoFunctionDb0)
         {
-            case LocoFunctionDb0:
-                return Result(SimulatedZ21FrameOutcome.NotModelled, "LAN_X_SET_LOCO_FUNCTION is not modelled yet");
-            case SpeedMode14 or SpeedMode28:
-                return Result(SimulatedZ21FrameOutcome.Unsupported, string.Create(CultureInfo.InvariantCulture,
-                    $"LAN_X_SET_LOCO_DRIVE with {(db0 == SpeedMode14 ? 14 : 28)} speed steps (DB0 0x{db0:X2}) is not supported; state unchanged"));
+            return ApplyFunction(frame[8], address, longForm);
+        }
+
+        if (db0 is SpeedMode14 or SpeedMode28)
+        {
+            return Result(SimulatedZ21FrameOutcome.Unsupported, string.Create(CultureInfo.InvariantCulture,
+                $"LAN_X_SET_LOCO_DRIVE with {(db0 == SpeedMode14 ? 14 : 28)} speed steps (DB0 0x{db0:X2}) is not supported; state unchanged"));
         }
 
         // Length, header, DB0, checksum and address were checked above; the speed byte decodes through #578's parser.
@@ -238,6 +252,105 @@ public sealed class SimulatedZ21Device
             : Result(SimulatedZ21FrameOutcome.Accepted, description);
         return result with { Drive = drive };
     }
+
+    /// <summary>
+    /// A function command <c>TTNNNNNN</c>: TT 00 off, 01 on, 10 toggle, 11 malformed; N 0-31 is modelled, 32-63 is
+    /// well-formed but unsupported. Only the function bits change, and a change is broadcast like a drive.
+    /// </summary>
+    private SimulatedZ21FrameResult ApplyFunction(byte typeAndIndex, int address, bool longForm)
+    {
+        var type = typeAndIndex >> 6;
+        var function = typeAndIndex & 0x3F;
+        if (type == 3)
+        {
+            return Rejected(string.Create(CultureInfo.InvariantCulture,
+                $"LAN_X_SET_LOCO_FUNCTION: function type 11 (0x{typeAndIndex:X2}) is not defined"));
+        }
+
+        if (function > 31)
+        {
+            return Result(SimulatedZ21FrameOutcome.Unsupported, string.Create(CultureInfo.InvariantCulture,
+                $"LAN_X_SET_LOCO_FUNCTION function {function} is not supported (F0-F31 only); state unchanged"));
+        }
+
+        var action = (SimulatedZ21FunctionAction)type;
+        var changed = _locos.SetFunction(address, function, action);
+        var description = string.Create(CultureInfo.InvariantCulture,
+            $"LAN_X_SET_LOCO_FUNCTION loco {address}{FormNote(address, longForm)}, F{function} {ActionName(action)}{(changed ? "" : ", unchanged")}{PolicyNote()}");
+        return changed && ReceivesLocoInfo(address)
+            ? Result(SimulatedZ21FrameOutcome.Accepted, description, SimulatedZ21Replies.LocoInfo(_locos.Get(address)))
+            : Result(SimulatedZ21FrameOutcome.Accepted, description);
+    }
+
+    /// <summary>
+    /// <c>LAN_X_SET_TURNOUT</c> <c>10Q0A00P</c>: an activation (A = 1) stores the output and reports it under flag
+    /// <c>0x01</c> every time; a deactivation (A = 0) changes nothing. Q is logged only.
+    /// </summary>
+    private SimulatedZ21FrameResult SetTurnout(ReadOnlySpan<byte> frame)
+    {
+        var command = frame[7];
+        if ((command & TurnoutCommandMask) != TurnoutCommandPattern)
+        {
+            return Rejected($"LAN_X_SET_TURNOUT command byte 0x{command:X2} does not match 10Q0A00P");
+        }
+
+        if (!TryDecodeFunctionAddress(frame[5], frame[6], out var functionAddress, out var reason))
+        {
+            return Rejected($"LAN_X_SET_TURNOUT: {reason}");
+        }
+
+        var output = command & 0x01;
+        var queue = (command & TurnoutQueue) != 0 ? 1 : 0;
+        var activate = (command & TurnoutActivate) != 0;
+        var name = string.Create(CultureInfo.InvariantCulture,
+            $"LAN_X_SET_TURNOUT {DescribeTurnout(functionAddress)}, output {output + 1} (P={output}), Q={queue}");
+        if (!activate)
+        {
+            return Result(SimulatedZ21FrameOutcome.Accepted, $"{name}, deactivate, position unchanged");
+        }
+
+        var changed = _turnouts.Activate(functionAddress, output == 1);
+        var description = $"{name}, activate{(changed ? "" : ", unchanged")}{PolicyNote()}";
+        return (_broadcastFlags & Z21Protocol.BroadcastFlags.Driving) != 0
+            ? Result(SimulatedZ21FrameOutcome.Accepted, description, SimulatedZ21Replies.TurnoutInfo(functionAddress, _turnouts.Get(functionAddress)))
+            : Result(SimulatedZ21FrameOutcome.Accepted, description);
+    }
+
+    /// <summary>
+    /// <c>LAN_X_GET_TURNOUT_INFO</c>: a solicited <c>LAN_X_TURNOUT_INFO</c>, whatever the broadcast flags; ZZ = 00 for
+    /// an address that was never switched.
+    /// </summary>
+    private SimulatedZ21FrameResult GetTurnoutInfo(ReadOnlySpan<byte> frame)
+    {
+        if (!TryDecodeFunctionAddress(frame[5], frame[6], out var functionAddress, out var reason))
+        {
+            return Rejected($"LAN_X_GET_TURNOUT_INFO: {reason}");
+        }
+
+        var position = _turnouts.Get(functionAddress);
+        return Result(SimulatedZ21FrameOutcome.Accepted,
+            string.Create(CultureInfo.InvariantCulture, $"LAN_X_GET_TURNOUT_INFO {DescribeTurnout(functionAddress)}, ZZ={position:D2}"),
+            SimulatedZ21Replies.TurnoutInfo(functionAddress, position));
+    }
+
+    private static string ActionName(SimulatedZ21FunctionAction action) => action switch
+    {
+        SimulatedZ21FunctionAction.On => "on",
+        SimulatedZ21FunctionAction.Off => "off",
+        _ => "toggle"
+    };
+
+    private static bool TryDecodeFunctionAddress(byte msb, byte lsb, out int functionAddress, out string reason)
+    {
+        functionAddress = (msb << 8) | lsb;
+        reason = functionAddress > SimulatedZ21TurnoutStore.MaxFunctionAddress
+            ? string.Create(CultureInfo.InvariantCulture, $"FAdr {functionAddress} above {SimulatedZ21TurnoutStore.MaxFunctionAddress}")
+            : string.Empty;
+        return reason.Length == 0;
+    }
+
+    private static string DescribeTurnout(int functionAddress) =>
+        string.Create(CultureInfo.InvariantCulture, $"decoder address {functionAddress + 1} (FAdr {functionAddress})");
 
     private SimulatedZ21FrameResult GetLocoInfo(ReadOnlySpan<byte> frame)
     {

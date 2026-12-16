@@ -20,6 +20,8 @@ using System.Collections.Concurrent;
 [TestFixture]
 internal static class SimulatedZ21LocoFunctionTests
 {
+    private static readonly int[] Loco3 = [3];
+
     private const string Loco3Stopped = "0F 00 40 00 EF 00 03 04 80 00 00 00 00 00 68";
     private const string Loco3F0 = "0F 00 40 00 EF 00 03 04 80 10 00 00 00 00 78";
     private const string Loco3F1 = "0F 00 40 00 EF 00 03 04 80 01 00 00 00 00 69";
@@ -314,7 +316,7 @@ internal static class SimulatedZ21LocoFunctionTests
         device.Apply(Hex(FunctionF0On));
         device.Apply(Hex("0A 00 40 00 E4 F8 00 7F 40 23"));
 
-        Assert.That(device.SubscribedLocos, Is.EqualTo(new[] { 3 }));
+        Assert.That(device.SubscribedLocos, Is.EqualTo(Loco3));
     }
 
     // ---------------------------------------------------------------- 69 all functions off, through the real Z21
@@ -348,7 +350,7 @@ internal static class SimulatedZ21LocoFunctionTests
             await z21.SetAllLocoFunctionsOffAsync(3).ConfigureAwait(false);
             await WaitForAsync(signal, 3).ConfigureAwait(false);
 
-            var wireOff = transport.GetWireFrames().Select(frame => frame.Data.ToArray()).Where(frame => frame[4] == 0xE4 && frame[5] == 0xF8 && (frame[8] & 0xC0) == 0).ToArray();
+            var wireOff = transport.GetWireFrames().Select(frame => frame.Data.ToArray()).Where(frame => frame.Length == 10 && frame[4] == 0xE4 && frame[5] == 0xF8 && (frame[8] & 0xC0) == 0).ToArray();
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(wireOff, Has.Length.EqualTo(32), "One off frame for each of F0-F31.");

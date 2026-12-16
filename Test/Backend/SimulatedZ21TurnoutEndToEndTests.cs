@@ -113,7 +113,7 @@ internal static class SimulatedZ21TurnoutEndToEndTests
             await second.ConnectAsync().ConfigureAwait(false);
             await second.WaitUntilAsync(() => second.Observed >= 2).ConfigureAwait(false);
 
-            var queries = transport.GetWireFrames().Select(frame => frame.Data.ToArray()).Where(frame => frame[4] == 0x43).ToArray();
+            var queries = transport.GetWireFrames().Select(frame => frame.Data.ToArray()).Where(frame => frame.Length > 4 && frame[4] == 0x43).ToArray();
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(second.Runtime.Current.Turnouts[definition.Turnouts[0].Id].Lifecycle, Is.EqualTo(TurnoutLifecycle.Confirmed));

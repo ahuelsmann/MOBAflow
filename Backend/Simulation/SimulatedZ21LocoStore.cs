@@ -25,16 +25,43 @@ internal sealed class SimulatedZ21LocoStore
     public SimulatedZ21LocoState Get(int address) =>
         _locos.TryGetValue(address, out var loco) ? loco : new SimulatedZ21LocoState(address, DefaultForward, 0);
 
-    /// <summary>Stores a drive and returns whether it changed the loco (a first drive always does).</summary>
+    /// <summary>Stores a drive, keeping the functions, and returns whether it changed the loco (a first drive always does).</summary>
     public bool Set(int address, bool forward, byte rawSpeed)
     {
-        var next = new SimulatedZ21LocoState(address, forward, rawSpeed);
-        if (_locos.TryGetValue(address, out var current) && current == next)
+        var known = _locos.TryGetValue(address, out var current);
+        var next = new SimulatedZ21LocoState(address, forward, rawSpeed, current?.Functions ?? 0);
+        if (known && current == next)
         {
             return false;
         }
 
         _locos[address] = next;
+        return true;
+    }
+
+    /// <summary>
+    /// Applies a function command, keeping direction and speed (a never-driven loco is stored as forward, V = 0).
+    /// </summary>
+    /// <returns>
+    /// Whether the function bits changed. A command that changes nothing, for example off for a function that is
+    /// off, stores nothing, also for a loco the simulator does not know yet.
+    /// </returns>
+    public bool SetFunction(int address, int function, SimulatedZ21FunctionAction action)
+    {
+        var current = Get(address);
+        var bit = 1u << function;
+        var functions = action switch
+        {
+            SimulatedZ21FunctionAction.On => current.Functions | bit,
+            SimulatedZ21FunctionAction.Off => current.Functions & ~bit,
+            _ => current.Functions ^ bit
+        };
+        if (functions == current.Functions)
+        {
+            return false;
+        }
+
+        _locos[address] = current with { Functions = functions };
         return true;
     }
 
@@ -71,4 +98,12 @@ internal sealed class SimulatedZ21LocoStore
     public bool IsSubscribed(int address) => _subscriptions.Contains(address);
 
     public void ClearSubscriptions() => _subscriptions.Clear();
+}
+
+/// <summary>What a function command does with its function (the TT bits of <c>LAN_X_SET_LOCO_FUNCTION</c>).</summary>
+internal enum SimulatedZ21FunctionAction
+{
+    Off,
+    On,
+    Toggle
 }
