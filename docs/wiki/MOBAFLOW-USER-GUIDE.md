@@ -266,6 +266,19 @@ List order does not define the trigger sequence.
 Use **Event Manager** to edit a journey's events. **Journey Map** visualizes the
 route and progress.
 
+#### Modular feedback sources
+
+By default, projects with no explicit `FeedbackSources` configuration automatically
+map Z21 R-BUS feedback points 1:1 to logical InPorts. Projects can also configure
+explicit **Occupancy**, **RFID**, and **Camera** feedback sources with explicit
+channel-to-InPort mappings (`InPort >= 1`), optional shared-port opt-in
+(`AllowSharedInPort`), and vehicle bindings (`FeedbackVehicleBindings`) mapping tag
+or vision identifiers to locomotives. All sources feed the same per-project InPort
+counters, journey event filters (`RequiredSourceType`, `RequiredLocomotiveId`),
+track-plan highlights, platform announcements, and locomotive whistle rules, while
+live module connection/fault states (`Connected`, `Disconnected`, `Faulted`) surface
+in the runtime status snapshot.
+
 Stops change only through the **Change journey stop** workflow action. Advancing
 past the last stop leaves the journey there. To return to the first stop, use
 an action that selects that stop explicitly; there is no automatic wrap-around.

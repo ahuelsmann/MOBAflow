@@ -178,6 +178,19 @@ EventBus feedback, timers and railroad state belongs to `Backend/Service/TrackPl
 Shared projects hold platform-neutral contracts, null objects and coordination logic; platform-specific
 implementations belong in the host that uses the role.
 
+### Feedback dependency rule
+
+`Feedback.Base` owns the platform-neutral `IFeedbackSource`, `IFeedbackSourceProvider`, `FeedbackSourceConfig`,
+`FeedbackSourceHealth`, `FeedbackRawObservation`, `FeedbackCountedObservation`, `FeedbackVehicleIdentity`, and
+`NullFeedbackSource` contracts and references **`Domain` only** (zero dependencies on `Common`, Z21 UDP sockets,
+or UI frameworks). `Backend` hosts `Z21OccupancyFeedbackSource`, `SimulatedRfidFeedbackSource`,
+`SimulatedCameraFeedbackSource`, and `FeedbackSourceComposer`, while `InPortCounterService` remains the sole
+owner of `InPort` counter state, persistence, and host-UTC `TimeProvider.GetUtcNow()` timestamps.
+All downstream feedback consumers (`JourneyManager`, `PlatformManager`, `TrackPlanRailroadStateProjector`,
+`LocomotiveWhistleAutomationService`, `TrackPlanFeedbackHighlighter`, `CoreRecordingEventMappers`,
+`InterlockingRuntimeService`, and `SimulateFeedbackAsync`) consume the unified `InPortCounterService` stream
+rather than raw `IZ21.Received` or direct Z21 `EventBus` publications.
+
 - **Sound:** `Sound` contains `ISoundPlayer` and `NullSoundPlayer` and has no Windows API or package. MOBAflow
   plays WAV files through its internal `WindowsSoundPlayer`; MOBAsmart registers `NullSoundPlayer`. Every host
   registers a sound player and an `ISpeechOutput`: the shared `ActionExecutionContext` registration requires both.
@@ -943,14 +956,25 @@ MOBApi/
 ```mermaid
 flowchart TD
     Z21["Z21 UDP feedback, port 21105"] --> Pipeline["IZ21 / Z21EventPipeline"]
-    Pipeline --> Runtime["Project MobaRuntimeService"]
-    Runtime -->|"update journeys, counters and state"| Snapshot["Current snapshot / RuntimeSnapshotChangedEvent"]
-    Snapshot --> Bus["Project-scoped EventBus"]
+    Pipeline --> Sources["IFeedbackSource / FeedbackSourceComposer"]
+    Other["RFID / Camera / Custom IFeedbackSource"] --> Sources
+    Sources -->|"FeedbackRawObservation"| Counters["InPortCounterService (UTC + Counts)"]
+    Counters -->|"FeedbackCountedObservation"| Journeys["JourneyManager"]
+    Counters -->|"FeedbackReceivedEvent / FeedbackStateChangedEvent"| Bus["Project-scoped EventBus"]
+    Counters -->|"FeedbackSources + InPortCounters"| Snapshot["MobaRuntimeService Snapshot / RuntimeSnapshotChangedEvent"]
+    Snapshot --> Bus
     Bus --> Host["ProjectRuntimeHost: all-project snapshots"]
     Bus -->|"selected project only"| UI["Application EventBus / UiThreadEventBusDecorator"]
     UI --> Projection["ViewModel snapshot projection"]
-    Projection --> Views["Journey and status bindings"]
+    Projection --> Views["Journey, counter, and status bindings"]
 ```
+
+When a project leaves `Project.FeedbackSources` empty, `FeedbackSourceComposer` synthesizes a 1:1
+`Z21OccupancyFeedbackSource` bound to that project's `IZ21` connection lease. When explicit sources are configured,
+`InPortCounterService` reconciles active instances in place by `(SourceInstanceId, ConfigFingerprint)`, stamps
+`ObservedAtUtc` via `TimeProvider.GetUtcNow()`, enforces timer filtering and saturation, emits
+`FeedbackCountedObservation` and unified `EventBus` events, and projects `FeedbackSourceStatusSnapshot` health
+into `MobaRuntimeSnapshot.FeedbackSources`.
 
 `MobaRuntimeService` updates `IRuntimeSnapshotProvider.Current` and publishes
 `RuntimeSnapshotChangedEvent`; `IMobaRuntime` has no `SnapshotChanged` event.

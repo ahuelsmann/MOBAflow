@@ -17,6 +17,7 @@ persisted data, integrations and build entry points.
 
 ```text
 Domain/                 Persisted models, enums and JSON converters
+Feedback.Base/          Platform-neutral modular feedback contracts (referencing Domain only)
 Contracts/              Runtime, command, hub and discovery wire contracts
 Common/                 Configuration, events, validation, discovery and helpers
 Backend/                Z21 protocol, runtime, journey and workflow services
@@ -68,6 +69,7 @@ consumes queued remote commands.
 | Layer | Responsibility |
 | --- | --- |
 | `Domain` | Serializable models and workflow payloads without platform dependencies |
+| `Feedback.Base` | Platform-neutral feedback source, health, and observation contracts (`Domain`-only) |
 | `Contracts` | Runtime snapshots, remote commands, typed RuntimeHub roles and discovery wire contracts |
 | `Common` | Configuration, EventBus contracts, validation, discovery and platform-neutral helpers |
 | `Backend` | Runtime orchestration, Z21 communication, feedback, journeys and workflows |
@@ -144,6 +146,7 @@ each project can contain:
 - stations and platforms;
 - workflows;
 - journeys with ordered stations, an `IsActive` flag and a `JourneyEventPlan`;
+- modular `FeedbackSources` (`Occupancy`, `Rfid`, `Camera`) and `FeedbackVehicleBindings`;
 - a `TrackPlanDocument`;
 - a `SignalBoxPlan`;
 - dated timetable services and their project-wide turnaround policy; and
@@ -154,8 +157,8 @@ shared master data loaded through `MasterDataStore`.
 
 ### Journeys and feedback
 
-`InPortCounterService` counts accepted activations per configured InPort and
-persists counts through `IInPortCounterStore` / `FileInPortCounterStore`. The host states the storage with
+`InPortCounterService` subscribes to the project's composed `IFeedbackSource` instances (`FeedbackSourceComposer`), counts accepted activations per configured InPort, stamps authoritative UTC `ObservedAtUtc` via `TimeProvider.GetUtcNow()`, and
+persists counts through `IInPortCounterStore` / `FileInPortCounterStore`. Projects with no explicit `FeedbackSources` default to a 1:1 `Z21OccupancyFeedbackSource`; explicit `Rfid`/`Camera`/custom sources map technical channels to 1-based `InPort`s (sharing an `InPort` only when all mappings set `AllowSharedInPort = true`). The host states the storage with
 a required `InPortCounterPersistence`: WinUI gives each project runtime its own store
 (`%LOCALAPPDATA%/MOBAflow/inport-counters/{projectId:N}.json`), Android one counter service that switches to
 the selected project's file in its app-data directory, and a host that registers nothing keeps counts in
@@ -164,9 +167,9 @@ timing do not. Set/reset commands save corrections without publishing feedback
 activations. An unreadable store disables counting until a later load succeeds
 or an explicit reset replaces the saved counts. A journey's
 `EventPlan` holds independent `JourneyEvent` entries (InPort, count, optional
-workflow, enabled). For every accepted activation, `JourneyManager` evaluates all
+workflow, optional `RequiredSourceType` / `RequiredLocomotiveId`, enabled). For every accepted activation, `JourneyManager` evaluates all
 journeys marked `IsActive` and starts the workflow of each enabled event whose
-InPort counter has just reached its count. Virtual stops change only through the
+InPort counter has just reached its count and matches any required source type and `Known` locomotive identity, attaching `SourceFeedback` (`FeedbackCountedObservation`) to `ActionExecutionContext`. Virtual stops change only through the
 `ChangeJourneyStop` workflow action. Moving beyond the last stop leaves it unchanged.
 There is no automatic completion, restart or follow-up journey. Counts without a
 matching rule do nothing; the journey remains active. The current
@@ -182,12 +185,11 @@ departures remain manual dispatcher decisions.
 The high-level flow is:
 
 ```text
-Z21 feedback
-  -> InPortCounterService (session count per InPort)
-  -> JourneyManager (all active journeys)
-  -> events whose InPort count matches
-  -> workflow, optional ChangeJourneyStop
-  -> publish snapshot and progress
+Feedback sources (Z21 R-BUS fallback, RFID, Camera, custom IFeedbackSource)
+  -> FeedbackSourceComposer -> InPortCounterService (authoritative UTC + count per InPort)
+  -> FeedbackCountedObservation -> JourneyManager (all active journeys + optional SourceType/LocomotiveId filter)
+  -> FeedbackReceivedEvent / FeedbackStateChangedEvent -> PlatformManager, TrackPlan, Whistle, Recording, Interlocking
+  -> MobaRuntimeSnapshot (InPortCounters + FeedbackSources)
 ```
 
 ## Workflows
