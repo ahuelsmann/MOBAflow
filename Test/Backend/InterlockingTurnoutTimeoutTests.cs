@@ -292,6 +292,38 @@ internal static partial class InterlockingTurnoutTimeoutTests
     }
 
     [Test]
+    public static async Task DisconnectProcessedBeforeTheCompletion_ReturnsAndPublishesTheLiveState()
+    {
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Completes inline: the effect is sent and the coordinator is Pending when this returns.
+        var release = new TaskCompletionSource();
+        fixture.Z21.Setup(z21 => z21.SetTurnoutAsync(100, 0, true, false, It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                started.TrySetResult();
+                return release.Task;
+            });
+        var command = fixture.CommandAsync(fixture.TurnoutA);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await fixture.HoldReaderAsync().ConfigureAwait(false);
+        fixture.EventBus.Publish(new Z21ConnectionLostEvent());
+        release.SetResult();
+        fixture.ReleaseReader();
+        var result = await command.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        var completion = fixture.Snapshots.Last(item => item.CorrelationId == result.CorrelationId);
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(result.Status, Is.EqualTo(TurnoutCoordinatorStatus.Rejected));
+        Assert.That(result.Code, Is.EqualTo("turnout.disconnected"));
+        Assert.That(result.Message, Is.EqualTo("The connection was lost before the turnout confirmed the command."));
+        Assert.That(result.State.Turnouts[fixture.TurnoutA].Lifecycle, Is.EqualTo(TurnoutLifecycle.Unknown));
+        Assert.That(completion.Code, Is.EqualTo(result.Code));
+        Assert.That(completion.Snapshot.Turnouts[fixture.TurnoutA].Lifecycle, Is.EqualTo(TurnoutLifecycle.Unknown));
+    }
+
+    [Test]
     public static async Task WorkQueuedBeforeDispose_ChangesAndPublishesNothing()
     {
         var fixture = await CreateFixtureAsync().ConfigureAwait(false);
