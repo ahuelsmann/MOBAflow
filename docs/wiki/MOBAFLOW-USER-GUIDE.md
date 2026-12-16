@@ -118,8 +118,19 @@ and never sends anything to the network.
   stops every known locomotive until you drive it again; switching track power
   on ends the emergency stop. Locomotives keep their state while the connection
   reconnects, and start empty when the connection is rebuilt, for example after
-  the app restarts. Locomotive functions, turnouts and signals are not simulated yet:
-  their commands are recorded but change nothing.
+  the app restarts.
+- **Locomotive functions:** F0–F31 are kept per locomotive and reported with the
+  locomotive's state. Switching a function leaves speed and direction alone, and
+  driving or stopping leaves the functions alone. Functions above F31 are not
+  simulated; the command is recorded and changes nothing.
+- **Turnouts:** the simulated Z21 remembers the last position of every turnout
+  address (1–2048) you switched, also after the connection reconnects, and answers
+  position queries. A turnout that was never switched is reported as not switched.
+  Every switching command is confirmed, also when the turnout already stood in
+  that position, so a repeated command does not run into the confirmation timeout.
+  Not checked: whether a real Z21 confirms a turnout whose position did not
+  change. Signals with extended accessory commands are not simulated yet: their
+  commands are recorded but change nothing.
 
 ## Main areas
 
