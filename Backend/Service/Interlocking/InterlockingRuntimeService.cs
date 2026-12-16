@@ -195,6 +195,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         Guid correlationId)
     {
         TurnoutCoordinatorResult result;
+        string code;
         lock (_stateSync)
         {
             if (!ReferenceEquals(coordinator, _coordinator))
@@ -213,10 +214,29 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             }
             _deferredTurnoutObservations = null;
             RefreshState();
-            result = new TurnoutCoordinatorResult(
-                CommandStatus(transition), transition.Code, transition.Message, correlationId, _current);
+            // A queued disconnect can have been processed between the send and this completion. The captured
+            // transition then describes a command the coordinator no longer holds; report the live state instead.
+            var live = coordinator.Snapshot.GetValueOrDefault(turnoutId);
+            if (transition.Status == TurnoutRuntimeTransitionStatus.Accepted &&
+                transition.State.Lifecycle == TurnoutLifecycle.Pending &&
+                (live == null || live.Lifecycle == TurnoutLifecycle.Unknown || live.CommandCorrelationId != correlationId))
+            {
+                result = new TurnoutCoordinatorResult(
+                    TurnoutCoordinatorStatus.Rejected,
+                    "turnout.disconnected",
+                    "The connection was lost before the turnout confirmed the command.",
+                    correlationId,
+                    _current);
+                code = result.Code;
+            }
+            else
+            {
+                result = new TurnoutCoordinatorResult(
+                    CommandStatus(transition), transition.Code, transition.Message, correlationId, _current);
+                code = transition.Code;
+            }
         }
-        PublishSnapshot(correlationId, transition.Code);
+        PublishSnapshot(correlationId, code);
         return result;
     }
 
@@ -296,7 +316,9 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         if (coordinator == null || deadline == null)
             return;
         var remaining = _timeProvider.GetElapsedTime(_timeProvider.GetTimestamp(), deadline.Value);
-        // Round a positive remainder up, so the timer never fires before the deadline and spins on a sub-millisecond rest.
+        // The timer can still fire slightly before the deadline (its clock is not ours); the expiry pass then finds
+        // nothing due and the service re-arms here with at least 1 ms. A positive remainder is rounded up to a whole
+        // millisecond so that re-arming never spins on a sub-millisecond rest.
         var due = remaining <= TimeSpan.Zero
             ? TimeSpan.Zero
             : TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));

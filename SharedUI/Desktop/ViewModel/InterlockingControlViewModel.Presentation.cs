@@ -23,7 +23,7 @@ public sealed partial class InterlockingControlViewModel
     private bool _isProjectingSelection;
     private InterlockingRuntimeState _projectedState = InterlockingRuntimeState.Empty;
     private Guid? _lastCorrelationId;
-    private Guid? _shownCommandTurnoutId;
+    private ShownCommand? _shownCommand;
     private DateTime? _lastRuntimeUpdateUtc;
 
     [ObservableProperty]

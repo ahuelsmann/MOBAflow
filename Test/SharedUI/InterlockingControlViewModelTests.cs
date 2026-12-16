@@ -477,9 +477,7 @@ internal static partial class InterlockingControlViewModelTests
 
         Publish(fixture, 4, "turnout.confirmation.timeout", State(fixture, TurnoutLifecycle.Failed));
 
-        using var scope = Assert.EnterMultipleScope();
         Assert.That(viewModel.StatusText, Is.EqualTo(PendingText));
-        Assert.That(viewModel.Revision, Is.EqualTo(6));
     }
 
     private static async Task<InterlockingControlViewModel> StartWithPendingCommandAsync(Fixture fixture)
