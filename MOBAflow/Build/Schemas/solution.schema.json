@@ -240,6 +240,18 @@
             "items": { "$ref": "#/definitions/automationScenario" }
           },
 
+          "feedbackSources": {
+            "type": "array",
+            "description": "Optional modular feedback source definitions configured for this project",
+            "items": { "$ref": "#/definitions/feedbackSourceDefinition" }
+          },
+
+          "feedbackVehicleBindings": {
+            "type": "array",
+            "description": "Optional mappings from technical RFID tags or camera labels to project locomotives",
+            "items": { "$ref": "#/definitions/feedbackVehicleBinding" }
+          },
+
           "interlocking": {
             "$ref": "#/definitions/interlockingDefinition"
           }
@@ -681,6 +693,47 @@
           "type": "array",
           "minItems": 2,
           "items": { "type": "string", "format": "uuid" }
+        }
+      }
+    },
+    "feedbackSourceType": {
+      "enum": ["Occupancy", "Rfid", "Camera", 0, 1, 2]
+    },
+    "feedbackPortMapping": {
+      "type": "object",
+      "properties": {
+        "technicalChannel": { "type": "string" },
+        "inPort": { "type": "integer", "minimum": 1 },
+        "allowSharedInPort": { "type": "boolean" }
+      }
+    },
+    "feedbackSourceDefinition": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "sourceInstanceId": { "type": "string" },
+        "name": { "type": "string" },
+        "sourceType": { "$ref": "#/definitions/feedbackSourceType" },
+        "providerKey": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "coalescingWindowMilliseconds": { "type": "integer", "minimum": 0 },
+        "portMappings": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/feedbackPortMapping" }
+        }
+      }
+    },
+    "feedbackVehicleBinding": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "rawIdentifier": { "type": "string" },
+        "locomotiveId": { "type": "string", "format": "uuid" },
+        "sourceType": {
+          "oneOf": [
+            { "$ref": "#/definitions/feedbackSourceType" },
+            { "type": "null" }
+          ]
         }
       }
     }

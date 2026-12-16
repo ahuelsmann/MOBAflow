@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\Test\Backend\**\*.cs" Link="Backend\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\..\Test\Feedback\**\*.cs" Link="Feedback\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\..\Test\Integration\WorkflowExecutionEndToEndTests.cs" Link="Integration\WorkflowExecutionEndToEndTests.cs" />
     <!-- Shared fakes and builders of the main test project. -->
     <Compile Include="..\..\Test\GlobalUsings.cs" Link="GlobalUsings.cs" />

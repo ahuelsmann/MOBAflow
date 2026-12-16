@@ -21,6 +21,7 @@
   <Project Path="Common/Common.csproj" />
   <Project Path="Contracts/Contracts.csproj" />
   <Project Path="Domain/Domain.csproj" />
+  <Project Path="Feedback.Base/Feedback.Base.csproj" />
   <Project Path="MOBAdisplay/MOBAdisplay.csproj" />
   <Project Path="MOBAflow/MOBAflow.csproj" />
   <Project Path="MOBApi/MOBApi.csproj" />

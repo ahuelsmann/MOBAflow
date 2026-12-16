@@ -43,6 +43,7 @@ files for the actual direct references, including conditional entries.
 | Project | Root namespace | References |
 | --- | --- | --- |
 | `Domain` | `Moba.Domain` | none |
+| `Feedback.Base` | `Moba.Feedback.Base` | `Domain` |
 | `TrackLibrary.Base` | `Moba.TrackLibrary.Base` | none |
 | `Contracts` | `Moba.Contracts` | `Domain` |
 | `Common` | `Moba.Common` | `Contracts`, `Domain` |
@@ -51,7 +52,7 @@ files for the actual direct references, including conditional entries.
 | `Speech.Azure` | `Moba.Speech.Azure` | `Speech.Base` |
 | `Speech.Piper` | `Moba.Speech.Piper` | `Speech.Base` |
 | `Speech.SystemSpeech` | `Moba.Speech.SystemSpeech` | `Speech.Base` |
-| `Backend` | `Moba.Backend` | `Common`, `Domain`, `Sound`, `Speech.Base` |
+| `Backend` | `Moba.Backend` | `Common`, `Domain`, `Feedback.Base`, `Sound`, `Speech.Base` |
 | `TrackPlan.Renderer` | `Moba.TrackPlan.Renderer` | `TrackLibrary.Base` |
 | `TrackLibrary.PikoA` | `Moba.TrackLibrary.PikoA` | `TrackLibrary.Base` |
 | `TrackPlan.Editor` | `Moba.TrackPlan.Editor` | `Domain`, `TrackLibrary.Base`, `TrackPlan.Renderer` |
