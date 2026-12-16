@@ -34,7 +34,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private List<TurnoutInfoChangedEvent>? _deferredTurnoutObservations;
     private CancellationTokenSource _projectCancellation = new();
     private ITimer? _expiryTimer;
-    private DateTimeOffset? _armedDeadline;
+    private long? _armedDeadline;
     private InterlockingRuntimeState _current = InterlockingRuntimeState.Empty;
     private bool _isSynchronized;
     private int _disposeStarted;
@@ -282,48 +282,53 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         _disposeCancellation.Dispose();
     }
 
-    // Caller holds _stateSync. One one-shot timer follows the earliest pending deadline; it only enqueues a work item.
-    // A disposed timer can still deliver one late callback; the work item re-checks coordinator and deadlines.
-    private void RearmExpiryTimerLocked(bool force = false)
+    // Caller holds _stateSync. One one-shot timer follows the earliest pending monotonic deadline; it only enqueues a
+    // work item. A disposed timer can still deliver one late callback; the work item re-checks coordinator and deadline.
+    private void RearmExpiryTimerLocked()
     {
         var coordinator = _coordinator;
-        var deadline = Volatile.Read(ref _disposeStarted) == 0 ? coordinator?.EarliestPendingDeadlineUtc : null;
-        if (!force && deadline == _armedDeadline && (deadline == null || _expiryTimer != null))
+        var deadline = Volatile.Read(ref _disposeStarted) == 0 ? coordinator?.EarliestPendingDeadlineTimestamp : null;
+        if (deadline == _armedDeadline && (deadline == null || _expiryTimer != null))
             return;
         _expiryTimer?.Dispose();
         _expiryTimer = null;
         _armedDeadline = deadline;
         if (coordinator == null || deadline == null)
             return;
-        var due = deadline.Value - _timeProvider.GetUtcNow();
+        var remaining = _timeProvider.GetElapsedTime(_timeProvider.GetTimestamp(), deadline.Value);
+        // Round a positive remainder up, so the timer never fires before the deadline and spins on a sub-millisecond rest.
+        var due = remaining <= TimeSpan.Zero
+            ? TimeSpan.Zero
+            : TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
         _expiryTimer = _timeProvider.CreateTimer(
-            OnExpiryTimer, coordinator, due < TimeSpan.Zero ? TimeSpan.Zero : due, Timeout.InfiniteTimeSpan);
+            OnExpiryTimer, new ExpiryArm(coordinator, deadline.Value), due, Timeout.InfiniteTimeSpan);
     }
 
     private void OnExpiryTimer(object? state)
     {
         // Runs on a timer thread: enqueue only. A queue that closed meanwhile is a normal shutdown, not worth a log entry.
-        if (state is SemanticTurnoutRuntimeCoordinator coordinator && Volatile.Read(ref _disposeStarted) == 0)
-            _workItems.Writer.TryWrite(new RuntimeWorkItem(token => ExpirePendingTurnoutsAsync(coordinator, token), null));
+        if (state is ExpiryArm arm && Volatile.Read(ref _disposeStarted) == 0)
+            _workItems.Writer.TryWrite(new RuntimeWorkItem(_ => ExpirePendingTurnoutsAsync(arm), null));
     }
 
-    private Task ExpirePendingTurnoutsAsync(SemanticTurnoutRuntimeCoordinator coordinator, CancellationToken cancellationToken)
+    // Covers only the deadline the timer was armed for: a command with a later deadline is never failed by this pass,
+    // even when its deadline has been reached by the time the work item runs behind other work.
+    private Task ExpirePendingTurnoutsAsync(ExpiryArm arm)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var correlationId = Guid.NewGuid();
         var expired = false;
         lock (_stateSync)
         {
-            if (!ReferenceEquals(coordinator, _coordinator))
+            if (Volatile.Read(ref _disposeStarted) != 0 || !ReferenceEquals(arm.Coordinator, _coordinator))
                 return Task.CompletedTask;
-            // The timer may fire before the wall clock reaches the deadline (clock adjusted backwards): then only re-arm.
-            if (coordinator.EarliestPendingDeadlineUtc is { } earliest && earliest <= _timeProvider.GetUtcNow())
-            {
-                expired = coordinator.ExpirePending(correlationId).Count > 0;
+            // The timer that called us is spent; forget it so exactly one successor is armed below.
+            _expiryTimer?.Dispose();
+            _expiryTimer = null;
+            _armedDeadline = null;
+            expired = arm.Coordinator.ExpirePending(correlationId, arm.DeadlineTimestamp).Count > 0;
+            if (expired)
                 RefreshState();
-            }
-            // The one-shot timer that called us is spent; arm the next pending deadline, if any.
-            RearmExpiryTimerLocked(force: true);
+            RearmExpiryTimerLocked();
         }
         if (expired)
             PublishSnapshot(correlationId, "turnout.confirmation.timeout");
@@ -510,6 +515,8 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
 
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeStarted) != 0, this);
+
+    private sealed record ExpiryArm(SemanticTurnoutRuntimeCoordinator Coordinator, long DeadlineTimestamp);
 
     private sealed record RuntimeWorkItem(Func<CancellationToken, Task> Callback, TaskCompletionSource? Completion);
 }

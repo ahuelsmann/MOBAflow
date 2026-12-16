@@ -254,6 +254,8 @@ internal static partial class InterlockingControlViewModelTests
         // Act
         fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
             TurnoutSnapshot(fixture, 3, TurnoutLifecycle.Failed), false, Guid.NewGuid(), "turnout.confirmation.timeout"));
+        var stateAfterTimeout = viewModel.Turnouts.Single().State;
+        var canOperate = viewModel.CanOperateTurnout;
         var canExecute = viewModel.SetTurnoutStraightCommand.CanExecute(null);
         await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
 
@@ -261,8 +263,8 @@ internal static partial class InterlockingControlViewModelTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(whilePending, Is.False);
-            Assert.That(viewModel.Turnouts.Single().State, Is.EqualTo("Failed"));
-            Assert.That(viewModel.CanOperateTurnout, Is.True);
+            Assert.That(stateAfterTimeout, Is.EqualTo("Failed"));
+            Assert.That(canOperate, Is.True);
             Assert.That(canExecute, Is.True);
             fixture.Runtime.Verify(runtime => runtime.SetTurnoutAsync(
                 fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Exactly(2));

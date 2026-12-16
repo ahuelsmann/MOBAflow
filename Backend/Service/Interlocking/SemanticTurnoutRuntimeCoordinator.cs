@@ -16,6 +16,8 @@ public enum TurnoutRuntimeTransitionStatus
 
 /// <summary>
 /// Immutable lifecycle state for one semantic turnout command and its physical confirmation.
+/// <see cref="ConfirmationDeadlineUtc"/> is for display only; the deadline is decided on the monotonic
+/// <see cref="ConfirmationDeadlineTimestamp"/> (<see cref="TimeProvider.GetTimestamp"/>), so wall-clock jumps change nothing.
 /// </summary>
 public sealed record TurnoutCommandRuntimeState(
     Guid TurnoutId,
@@ -23,7 +25,8 @@ public sealed record TurnoutCommandRuntimeState(
     TurnoutPosition? RequestedPosition,
     TurnoutPosition? ConfirmedPosition,
     Guid? CommandCorrelationId,
-    DateTimeOffset? ConfirmationDeadlineUtc);
+    DateTimeOffset? ConfirmationDeadlineUtc,
+    long? ConfirmationDeadlineTimestamp = null);
 
 /// <summary>
 /// Structured, correlated outcome of one semantic turnout runtime transition.
@@ -45,6 +48,7 @@ public sealed class SemanticTurnoutRuntimeCoordinator
     private readonly SemanticTurnoutCommandService _commandService;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _confirmationTimeout;
+    private readonly long _confirmationTimeoutTicks;
     private readonly IReadOnlyDictionary<Guid, ConfirmationDefinition[]> _confirmations;
     private readonly Dictionary<Guid, TurnoutCommandRuntimeState> _states;
     private readonly Dictionary<int, bool> _feedback = [];
@@ -65,6 +69,7 @@ public sealed class SemanticTurnoutRuntimeCoordinator
         _commandService = commandService;
         _timeProvider = timeProvider;
         _confirmationTimeout = confirmationTimeout;
+        _confirmationTimeoutTicks = (long)Math.Ceiling(confirmationTimeout.TotalSeconds * timeProvider.TimestampFrequency);
         _confirmations = definition.Turnouts.ToFrozenDictionary(
             turnout => turnout.Id,
             turnout => turnout.Confirmations
@@ -91,20 +96,21 @@ public sealed class SemanticTurnoutRuntimeCoordinator
     }
 
     /// <summary>
-    /// Gets the earliest confirmation deadline of a pending turnout, or <see langword="null"/> when none is pending.
-    /// The owner of the clock arms its timer from this value; the coordinator itself never schedules anything.
+    /// Gets the earliest monotonic confirmation deadline (<see cref="TimeProvider.GetTimestamp"/> units) of a pending
+    /// turnout, or <see langword="null"/> when none is pending. The owner of the clock arms its timer from this value;
+    /// the coordinator itself never schedules anything.
     /// </summary>
-    public DateTimeOffset? EarliestPendingDeadlineUtc
+    public long? EarliestPendingDeadlineTimestamp
     {
         get
         {
             lock (_stateSync)
             {
-                DateTimeOffset? earliest = null;
+                long? earliest = null;
                 foreach (var state in _states.Values)
                 {
                     if (state.Lifecycle == TurnoutLifecycle.Pending
-                        && state.ConfirmationDeadlineUtc is { } deadline
+                        && state.ConfirmationDeadlineTimestamp is { } deadline
                         && (earliest == null || deadline < earliest))
                         earliest = deadline;
                 }
@@ -163,7 +169,8 @@ public sealed class SemanticTurnoutRuntimeCoordinator
                     RequestedPosition = position,
                     ConfirmedPosition = null,
                     CommandCorrelationId = correlationId,
-                    ConfirmationDeadlineUtc = null
+                    ConfirmationDeadlineUtc = null,
+                    ConfirmationDeadlineTimestamp = null
                 };
             }
 
@@ -192,19 +199,22 @@ public sealed class SemanticTurnoutRuntimeCoordinator
                     TurnoutCommandExecutionStatus.Succeeded => requested with
                     {
                         Lifecycle = TurnoutLifecycle.Pending,
-                        ConfirmationDeadlineUtc = _timeProvider.GetUtcNow() + _confirmationTimeout
+                        ConfirmationDeadlineUtc = _timeProvider.GetUtcNow() + _confirmationTimeout,
+                        ConfirmationDeadlineTimestamp = _timeProvider.GetTimestamp() + _confirmationTimeoutTicks
                     },
                     TurnoutCommandExecutionStatus.Offline => requested with
                     {
                         Lifecycle = TurnoutLifecycle.Unknown,
                         RequestedPosition = null,
                         CommandCorrelationId = null,
-                        ConfirmationDeadlineUtc = null
+                        ConfirmationDeadlineUtc = null,
+                        ConfirmationDeadlineTimestamp = null
                     },
                     _ => requested with
                     {
                         Lifecycle = TurnoutLifecycle.Failed,
-                        ConfirmationDeadlineUtc = null
+                        ConfirmationDeadlineUtc = null,
+                        ConfirmationDeadlineTimestamp = null
                     }
                 };
                 _states[turnoutId] = next;
@@ -329,24 +339,33 @@ public sealed class SemanticTurnoutRuntimeCoordinator
         }
     }
 
-    public IReadOnlyList<TurnoutRuntimeTransition> ExpirePending(Guid correlationId)
+    /// <summary>
+    /// Fails every pending turnout whose monotonic deadline has been reached and is not later than
+    /// <paramref name="armedDeadlineTimestamp"/>. A pass armed for one deadline therefore never fails a newer command.
+    /// </summary>
+    public IReadOnlyList<TurnoutRuntimeTransition> ExpirePending(
+        Guid correlationId,
+        long armedDeadlineTimestamp = long.MaxValue)
     {
         lock (_stateSync)
         {
             if (correlationId == Guid.Empty || !_processedCorrelationIds.Add(correlationId))
                 return [];
 
-            var now = _timeProvider.GetUtcNow();
+            var now = _timeProvider.GetTimestamp();
             var transitions = new List<TurnoutRuntimeTransition>();
             foreach (var current in _states.Values.Where(state =>
                          state.Lifecycle == TurnoutLifecycle.Pending
-                         && state.ConfirmationDeadlineUtc <= now).ToArray())
+                         && state.ConfirmationDeadlineTimestamp is { } deadline
+                         && deadline <= armedDeadlineTimestamp
+                         && deadline <= now).ToArray())
             {
                 var failed = current with
                 {
                     Lifecycle = TurnoutLifecycle.Failed,
                     ConfirmedPosition = null,
-                    ConfirmationDeadlineUtc = null
+                    ConfirmationDeadlineUtc = null,
+                    ConfirmationDeadlineTimestamp = null
                 };
                 _states[current.TurnoutId] = failed;
                 ClearFeedback(current.TurnoutId);
@@ -409,7 +428,8 @@ public sealed class SemanticTurnoutRuntimeCoordinator
             {
                 Lifecycle = TurnoutLifecycle.Failed,
                 ConfirmedPosition = null,
-                ConfirmationDeadlineUtc = null
+                ConfirmationDeadlineUtc = null,
+                ConfirmationDeadlineTimestamp = null
             };
             _states[turnoutId] = failed;
             ClearFeedback(turnoutId);
@@ -450,7 +470,8 @@ public sealed class SemanticTurnoutRuntimeCoordinator
             Lifecycle = TurnoutLifecycle.Confirmed,
             RequestedPosition = confirmedPosition,
             ConfirmedPosition = confirmedPosition,
-            ConfirmationDeadlineUtc = null
+            ConfirmationDeadlineUtc = null,
+            ConfirmationDeadlineTimestamp = null
         };
         _states[turnoutId] = confirmed;
         return Transition(

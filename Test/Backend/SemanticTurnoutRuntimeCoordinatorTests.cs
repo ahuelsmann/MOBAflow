@@ -299,7 +299,12 @@ internal sealed class SemanticTurnoutRuntimeCoordinatorTests
 
     private sealed class ManualTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
+        private readonly DateTimeOffset _start = utcNow;
         private DateTimeOffset _utcNow = utcNow;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => (_utcNow - _start).Ticks;
 
         public override DateTimeOffset GetUtcNow() => _utcNow;
 

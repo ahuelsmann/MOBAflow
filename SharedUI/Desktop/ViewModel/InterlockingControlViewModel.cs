@@ -19,6 +19,9 @@ using System.ComponentModel;
 public sealed partial class InterlockingControlViewModel : ObservableObject
 {
     private const string UnknownStateText = "Unknown";
+    private const string TurnoutTimeoutText =
+        "The turnout did not confirm the command within 5 seconds. Check the turnout, then try again.";
+    private const string TurnoutConfirmedText = "The turnout confirmed the command.";
     private const string NoRuntimeStateText = "No runtime state";
 
     private readonly IInterlockingRuntime _runtime;
@@ -177,6 +180,8 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
             selectedTurnoutId,
             position,
             correlationId).ConfigureAwait(false);
+        // While the "awaiting confirmation" message of this command is shown, a later timeout or confirmation replaces it.
+        _shownCommandTurnoutId = result.Code == "turnout.command.pending" ? selectedTurnoutId : null;
         await ApplyResultOnUiAsync(result.Code, result.Message, result.State, result.CorrelationId)
             .ConfigureAwait(false);
     }
@@ -223,6 +228,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
     private void ApplySnapshot(InterlockingRuntimeState state, bool isSynchronized, string code)
     {
         UpdateProjectedState(state);
+        var shownCommandText = ShownCommandOutcomeText(state, code);
         var definition = CurrentProject?.Interlocking;
         var selectedTurnoutId = SelectedTurnout?.Id;
         var selectedBlockId = SelectedBlock?.Id;
@@ -245,8 +251,30 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         IsSynchronized = isSynchronized;
         StatusCode = code;
         if (code is "interlocking.current" or "interlocking.project.changed")
+        {
             StatusText = isSynchronized ? "Layout observations synchronized." : "Layout observations are incomplete.";
+            _shownCommandTurnoutId = null;
+        }
+        else if (shownCommandText != null)
+        {
+            StatusText = shownCommandText;
+            _shownCommandTurnoutId = null;
+        }
         UpdateSelectedContextAfterSnapshot();
+    }
+
+    // Only the turnout of the command whose "awaiting confirmation" message is still shown is concerned;
+    // an unrelated message is never overwritten.
+    private string? ShownCommandOutcomeText(InterlockingRuntimeState state, string code)
+    {
+        if (_shownCommandTurnoutId is not { } turnoutId || !state.Turnouts.TryGetValue(turnoutId, out var turnout))
+            return null;
+        return (code, turnout.Lifecycle) switch
+        {
+            ("turnout.confirmation.timeout", TurnoutLifecycle.Failed) => TurnoutTimeoutText,
+            ("turnout.confirmed" or "turnout.observed", TurnoutLifecycle.Confirmed) => TurnoutConfirmedText,
+            _ => null
+        };
     }
 
     private Task ApplyResultOnUiAsync(
@@ -301,6 +329,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
 
     private void SetStatus(string code, string message)
     {
+        _shownCommandTurnoutId = null;
         StatusCode = code;
         StatusText = message;
     }

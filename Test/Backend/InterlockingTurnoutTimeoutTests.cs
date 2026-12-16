@@ -381,8 +381,10 @@ internal static partial class InterlockingTurnoutTimeoutTests
         }
     }
 
-    [Test]
-    public static async Task WallClockJumps_DoNotChangeAnyDeadlineOrBlockFeedback()
+    [TestCase(0, TestName = "{m}(last jump +1 h)")]
+    [TestCase(1, TestName = "{m}(last jump -1 h)")]
+    [TestCase(2, TestName = "{m}(last jump -60 days)")]
+    public static async Task WallClockJumps_DoNotChangeAnyDeadlineOrBlockFeedback(int rotation)
     {
         var fixture = await CreateFixtureAsync().ConfigureAwait(false);
         await using var fixtureLifetime = fixture.ConfigureAwait(false);
@@ -391,7 +393,8 @@ internal static partial class InterlockingTurnoutTimeoutTests
         await fixture.CommandAsync(fixture.TurnoutB).ConfigureAwait(false);
 
         var observed = new List<int>();
-        foreach (var jump in new[] { TimeSpan.FromHours(-1), TimeSpan.FromDays(-60), TimeSpan.FromHours(1) })
+        var jumps = new[] { TimeSpan.FromHours(-1), TimeSpan.FromDays(-60), TimeSpan.FromHours(1) };
+        foreach (var jump in jumps.Skip(rotation).Concat(jumps.Take(rotation)))
         {
             fixture.Clock.Skew = jump;
             fixture.Feedback(10, observed.Count % 2 == 0);
