@@ -246,6 +246,7 @@ internal static partial class InterlockingControlViewModelTests
     private const string DifferentPositionText = "Turnout West turnout reports a different position than commanded.";
     private const string EndedText =
         "The command for turnout West turnout ended without a confirmation. Its position is unknown.";
+    private const string RetryText = "The retry was dispatched and is awaiting confirmation.";
     private const string PendingText = "The semantic turnout command was dispatched and is awaiting confirmation.";
 
     [Test]
@@ -592,6 +593,83 @@ internal static partial class InterlockingControlViewModelTests
         using var scope = Assert.EnterMultipleScope();
         Assert.That(textAfterOlderResult, Is.EqualTo(PendingText));
         Assert.That(viewModel.StatusText, Does.Contain("did not confirm the command within 5 seconds"));
+    }
+
+    [Test]
+    public static async Task RetryInTheOtherPositionAfterATimeout_ShowsTheMessageOfTheRetry_EvenWhenASnapshotArrivesBeforeItsResult()
+    {
+        var fixture = CreateFixture();
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.DivergingLeft, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) => new TurnoutCoordinatorResult(
+                TurnoutCoordinatorStatus.Pending, "turnout.command.pending", PendingText, correlation,
+                State(fixture, TurnoutLifecycle.Pending, revision: 2, requested: TurnoutPosition.DivergingLeft)));
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) =>
+            {
+                // A feedback snapshot of the retry (revision 6) is shown before the result of its completion (revision 5).
+                Publish(fixture, 6, "turnout.observed", State(fixture, TurnoutLifecycle.Pending));
+                return Task.FromResult(new TurnoutCoordinatorResult(
+                    TurnoutCoordinatorStatus.Pending, "turnout.command.pending", RetryText, correlation,
+                    State(fixture, TurnoutLifecycle.Pending, revision: 5)));
+            });
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
+        await viewModel.SetTurnoutDivergingLeftCommand.ExecuteAsync(null).ConfigureAwait(false);
+        Publish(fixture, 4, "turnout.confirmation.timeout", State(fixture, TurnoutLifecycle.Failed, requested: TurnoutPosition.DivergingLeft));
+
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+        var textAfterRetry = viewModel.StatusText;
+        Publish(fixture, 7, "turnout.confirmed", State(fixture, TurnoutLifecycle.Confirmed, confirmed: TurnoutPosition.Straight));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(textAfterRetry, Is.EqualTo(RetryText));
+        Assert.That(viewModel.StatusText, Is.EqualTo(ConfirmedText));
+    }
+
+    [Test]
+    public static async Task CommandToAnotherTurnout_ShowsItsMessage_EvenWhenASnapshotArrivesBeforeItsResult()
+    {
+        var fixture = CreateFixture();
+        var east = new TurnoutDefinition { Name = "East turnout", DecoderAddress = 11 };
+        fixture.Project.Interlocking.Turnouts.Add(east);
+        TurnoutRuntimeState West(TurnoutLifecycle lifecycle) => new(fixture.Turnout.Id, lifecycle, TurnoutPosition.Straight, null);
+        TurnoutRuntimeState East(TurnoutLifecycle lifecycle, TurnoutPosition? confirmed = null) =>
+            new(east.Id, lifecycle, TurnoutPosition.Straight, confirmed);
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                fixture.Turnout.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) => new TurnoutCoordinatorResult(
+                TurnoutCoordinatorStatus.Pending, "turnout.command.pending", PendingText, correlation,
+                Snapshot(fixture, 2, West(TurnoutLifecycle.Pending))));
+        fixture.Runtime
+            .Setup(runtime => runtime.SetTurnoutAsync(
+                east.Id, TurnoutPosition.Straight, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, TurnoutPosition _, Guid correlation, CancellationToken _) =>
+            {
+                Publish(fixture, 6, "turnout.observed", Snapshot(fixture, 6, West(TurnoutLifecycle.Pending), East(TurnoutLifecycle.Pending)));
+                return Task.FromResult(new TurnoutCoordinatorResult(
+                    TurnoutCoordinatorStatus.Pending, "turnout.command.pending", RetryText, correlation,
+                    Snapshot(fixture, 5, West(TurnoutLifecycle.Pending), East(TurnoutLifecycle.Pending))));
+            });
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single(item => item.Id == fixture.Turnout.Id);
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single(item => item.Id == east.Id);
+
+        await viewModel.SetTurnoutStraightCommand.ExecuteAsync(null).ConfigureAwait(false);
+        var textAfterCommand = viewModel.StatusText;
+        Publish(fixture, 7, "turnout.confirmed", Snapshot(
+            fixture, 7, West(TurnoutLifecycle.Pending), East(TurnoutLifecycle.Confirmed, TurnoutPosition.Straight)));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(textAfterCommand, Is.EqualTo(RetryText));
+        Assert.That(viewModel.StatusText, Is.EqualTo("Turnout East turnout confirmed the command."));
     }
 
     private static async Task<InterlockingControlViewModel> StartWithPendingCommandAsync(Fixture fixture)
