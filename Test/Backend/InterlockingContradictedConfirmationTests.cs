@@ -267,6 +267,7 @@ internal static class InterlockingContradictedConfirmationTests
         Assert.That(withOldFeedbackOnly.Lifecycle, Is.EqualTo(TurnoutLifecycle.Pending));
         Assert.That(fixture.StateOf(turnout).Lifecycle, Is.EqualTo(TurnoutLifecycle.Confirmed));
         Assert.That(fixture.StateOf(turnout).ConfirmedPosition, Is.EqualTo(TurnoutPosition.DivergingLeft));
+        fixture.AssertCommandsSent(2);
     }
 
     [Test]
@@ -318,6 +319,173 @@ internal static class InterlockingContradictedConfirmationTests
         fixture.AssertCommandsSent(1);
     }
 
+    /// <summary>Id pairs from a fixed seed, so that both turnout orders of the coordinator (which follow the ids) occur.</summary>
+    public static IEnumerable<TestCaseData> IdPairs()
+    {
+        var random = new Random(591);
+        for (var index = 1; index <= 16; index++)
+        {
+            var first = new byte[16];
+            var second = new byte[16];
+            random.NextBytes(first);
+            random.NextBytes(second);
+            yield return new TestCaseData(new Guid(first), new Guid(second)).SetArgDisplayNames($"pair {index}");
+        }
+    }
+
+    [TestCaseSource(nameof(IdPairs))]
+    public static async Task ReportForAnotherPositionOfAPendingTurnout_StillContradictsAConfirmedTurnoutOnTheSameAddress(Guid idA, Guid idB)
+    {
+        // A is pending for Straight; 10=0 only matches its other position. B confirmed Straight on 10 and 12.
+        var a = TurnoutWithId(idA, 100, Map(TurnoutPosition.Straight, (10, true)), Map(TurnoutPosition.DivergingLeft, (10, false)));
+        var b = TurnoutWithId(idB, 101, Map(TurnoutPosition.Straight, (10, true), (12, true)), Map(TurnoutPosition.DivergingLeft, (10, false), (12, false)));
+        var fixture = await CreateFixtureAsync(a, b).ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.ReplyAsync(12, true).ConfigureAwait(false);
+        await fixture.ReplyAsync(10, true).ConfigureAwait(false);
+        Assert.That(fixture.StateOf(b).ConfirmedPosition, Is.EqualTo(TurnoutPosition.Straight));
+        await fixture.CommandAsync(a, TurnoutPosition.Straight).ConfigureAwait(false);
+        Assert.That(fixture.StateOf(a).Lifecycle, Is.EqualTo(TurnoutLifecycle.Pending));
+
+        await fixture.ReplyAsync(10, false).ConfigureAwait(false);
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(fixture.StateOf(b).Lifecycle, Is.EqualTo(TurnoutLifecycle.Unknown));
+        Assert.That(fixture.StateOf(a).Lifecycle, Is.EqualTo(TurnoutLifecycle.Pending));
+        Assert.That(fixture.StateOf(a).RequestedPosition, Is.EqualTo(TurnoutPosition.Straight));
+        fixture.AssertCommandsSent(1);
+    }
+
+    [TestCase(true, TestName = "{m}(own report confirms)")]
+    [TestCase(false, TestName = "{m}(deadline unchanged)")]
+    public static async Task PendingTurnoutAfterAReportForAnotherPosition_KeepsItsCommandAndDeadline(bool ownReportConfirms)
+    {
+        var a = Turnout(100, Map(TurnoutPosition.Straight, (10, true), (13, true)), Map(TurnoutPosition.DivergingLeft, (10, false)));
+        var fixture = await CreateFixtureAsync(a).ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(a, TurnoutPosition.Straight).ConfigureAwait(false);
+        await fixture.AdvanceAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+
+        await fixture.ReplyAsync(10, false).ConfigureAwait(false);
+        var afterOtherPosition = fixture.StateOf(a);
+        if (ownReportConfirms)
+        {
+            await fixture.ReplyAsync(10, true).ConfigureAwait(false);
+            await fixture.ReplyAsync(13, true).ConfigureAwait(false);
+        }
+        else
+        {
+            await fixture.AdvanceAsync(Deadline - TimeSpan.FromSeconds(2) - TimeSpan.FromMilliseconds(1)).ConfigureAwait(false);
+        }
+        var before = fixture.StateOf(a);
+        await fixture.AdvanceAsync(TimeSpan.FromMilliseconds(1)).ConfigureAwait(false);
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(afterOtherPosition.Lifecycle, Is.EqualTo(TurnoutLifecycle.Pending));
+        Assert.That(
+            fixture.StateOf(a).Lifecycle,
+            Is.EqualTo(ownReportConfirms ? TurnoutLifecycle.Confirmed : TurnoutLifecycle.Failed));
+        if (!ownReportConfirms)
+            Assert.That(before.Lifecycle, Is.EqualTo(TurnoutLifecycle.Pending));
+        fixture.AssertCommandsSent(1);
+    }
+
+    [TestCaseSource(nameof(IdPairs))]
+    public static async Task AmbiguousReportForOneTurnout_StillContradictsAConfirmedTurnoutOnTheSameAddress(Guid idA, Guid idB)
+    {
+        // 10=1 with 11=0 matches both positions of A (an overlapping definition the validator accepts).
+        var a = TurnoutWithId(idA, 100, Map(TurnoutPosition.Straight, (10, true)), Map(TurnoutPosition.DivergingLeft, (10, true), (11, false)));
+        var b = TurnoutWithId(idB, 101, Map(TurnoutPosition.Straight, (10, true), (12, true)), Map(TurnoutPosition.DivergingLeft, (10, false), (12, false)));
+        var fixture = await CreateFixtureAsync(a, b).ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.ReplyAsync(11, false).ConfigureAwait(false);
+        await fixture.ReplyAsync(12, false).ConfigureAwait(false);
+        await fixture.ReplyAsync(10, false).ConfigureAwait(false);
+        Assert.That(fixture.StateOf(b).ConfirmedPosition, Is.EqualTo(TurnoutPosition.DivergingLeft));
+
+        await fixture.ReplyAsync(10, true).ConfigureAwait(false);
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(fixture.StateOf(a).Lifecycle, Is.EqualTo(TurnoutLifecycle.Failed));
+        Assert.That(fixture.StateOf(b).Lifecycle, Is.EqualTo(TurnoutLifecycle.Unknown));
+        fixture.AssertCommandsSent(0);
+    }
+
+    [TestCase(1, TestName = "{m}(seed 1)")]
+    [TestCase(2, TestName = "{m}(seed 2)")]
+    [TestCase(3, TestName = "{m}(seed 3)")]
+    [TestCase(4, TestName = "{m}(seed 4)")]
+    public static async Task RandomSequences_NeverLeaveAConfirmedPositionThatContradictsTheLatestReports(int seed)
+    {
+        var random = new Random(seed);
+        var turnouts = new[]
+        {
+            TurnoutWithId(RandomId(random), 100, Map(TurnoutPosition.Straight, (10, true), (11, false)), Map(TurnoutPosition.DivergingLeft, (10, false), (11, true))),
+            TurnoutWithId(RandomId(random), 101, Map(TurnoutPosition.Straight, (10, true)), Map(TurnoutPosition.DivergingLeft, (10, false))),
+            TurnoutWithId(RandomId(random), 102, Map(TurnoutPosition.Straight, (11, true), (12, true)), Map(TurnoutPosition.DivergingRight, (11, false), (12, false))),
+            TurnoutWithId(RandomId(random), 103, Map(TurnoutPosition.Straight, (12, true)), Map(TurnoutPosition.DivergingLeft, (12, true), (13, false)))
+        };
+        var fixture = await CreateFixtureAsync(turnouts).ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        // The reports received since the last command on the turnout, withdrawal or connection loss.
+        var known = new Dictionary<int, bool>();
+        var addresses = new[] { 10, 11, 12, 13 };
+        var positions = new[] { TurnoutPosition.Straight, TurnoutPosition.DivergingLeft, TurnoutPosition.DivergingRight };
+
+        for (var step = 0; step < 250; step++)
+        {
+            var turnout = turnouts[random.Next(turnouts.Length)];
+            switch (random.Next(10))
+            {
+                case < 5:
+                    var address = addresses[random.Next(addresses.Length)];
+                    var value = random.Next(2) == 0;
+                    known[address] = value;
+                    await fixture.ReplyAsync(address, value).ConfigureAwait(false);
+                    break;
+                case 5:
+                    var withdrawn = addresses[random.Next(addresses.Length)];
+                    known.Remove(withdrawn);
+                    await fixture.NotSwitchedAsync(withdrawn).ConfigureAwait(false);
+                    break;
+                case < 8:
+                    foreach (var condition in turnout.Confirmations.SelectMany(mapping => mapping.Conditions))
+                        known.Remove(condition.FunctionAddress);
+                    await fixture.CommandAsync(turnout, positions[random.Next(positions.Length)]).ConfigureAwait(false);
+                    break;
+                case 8:
+                    await fixture.AdvanceAsync(TimeSpan.FromMilliseconds(random.Next(1, 3000))).ConfigureAwait(false);
+                    break;
+                default:
+                    known.Clear();
+                    fixture.EventBus.Publish(new Z21ConnectionLostEvent());
+                    await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
+                    break;
+            }
+
+            foreach (var item in turnouts)
+            {
+                var state = fixture.StateOf(item);
+                if (state.Lifecycle != TurnoutLifecycle.Confirmed)
+                    continue;
+                var contradicted = item.Confirmations
+                    .Single(mapping => mapping.Position == state.ConfirmedPosition)
+                    .Conditions
+                    .Where(condition => known.TryGetValue(condition.FunctionAddress, out var reported)
+                                        && reported != condition.OutputPosition)
+                    .ToArray();
+                Assert.That(contradicted, Is.Empty, $"seed {seed}, step {step}: {item.Name} is confirmed as {state.ConfirmedPosition}.");
+            }
+        }
+    }
+
+    private static Guid RandomId(Random random)
+    {
+        var bytes = new byte[16];
+        random.NextBytes(bytes);
+        return new Guid(bytes);
+    }
+
     private static TurnoutConfirmationMapping Map(TurnoutPosition position, params (int Address, bool Output)[] conditions) => new()
     {
         Position = position,
@@ -328,9 +496,12 @@ internal static class InterlockingContradictedConfirmationTests
         })]
     };
 
-    private static TurnoutDefinition Turnout(int decoderAddress, params TurnoutConfirmationMapping[] confirmations) => new()
+    private static TurnoutDefinition Turnout(int decoderAddress, params TurnoutConfirmationMapping[] confirmations) =>
+        TurnoutWithId(Guid.NewGuid(), decoderAddress, confirmations);
+
+    private static TurnoutDefinition TurnoutWithId(Guid id, int decoderAddress, params TurnoutConfirmationMapping[] confirmations) => new()
     {
-        Id = Guid.NewGuid(),
+        Id = id,
         Name = $"W{decoderAddress}",
         DecoderAddress = decoderAddress,
         Commands =
