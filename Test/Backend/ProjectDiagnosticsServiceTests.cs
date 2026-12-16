@@ -3,6 +3,7 @@
 namespace Moba.Test.Backend;
 
 using global::Moba.Backend.Service.Validation;
+using global::Moba.Common.Configuration;
 using global::Moba.Common.Multiplex;
 using global::Moba.Domain;
 
@@ -10,7 +11,9 @@ internal sealed class ProjectDiagnosticsServiceTests
 {
     private readonly ProjectDiagnosticsService _service = new(
         new DigitalAddressConflictDetector(new DefaultMultiplexerProvider()),
-        new InterlockingDefinitionValidator(), new LocomotiveTrainReferenceAnalyzer());
+        new InterlockingDefinitionValidator(),
+        new LocomotiveTrainReferenceAnalyzer(),
+        new AppSettings());
 
     [Test]
     public void Analyze_MissingLocomotiveEntry_IsError_AndRepairRemovesIt()

@@ -1,0 +1,292 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+namespace Moba.Backend.Service.Feedback;
+
+using Domain;
+using Moba.Feedback.Base;
+
+/// <summary>
+/// Shared deterministic base for simulated non-Z21 <see cref="IFeedbackSource"/> implementations (RFID, Camera).
+/// Handles port mapping, TimeProvider-driven pass coalescing, channel sequence filtering, reconnect suppression,
+/// in-place vehicle binding updates, and health transitions.
+/// </summary>
+public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
+{
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _coalescingWindow;
+    private readonly Lock _sync = new();
+    private readonly Dictionary<string, uint[]> _channelToInPorts;
+    private readonly Dictionary<string, ChannelDeduplicationState> _channelStates = new(StringComparer.OrdinalIgnoreCase);
+
+    private FeedbackVehicleBinding[] _vehicleBindings;
+    private FeedbackSourceHealth _currentHealth;
+    private bool _disposed;
+
+    protected SimulatedFeedbackSourceBase(
+        FeedbackSourceConfig config,
+        TimeProvider timeProvider,
+        FeedbackSourceCapabilities capabilities)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(capabilities);
+
+        _timeProvider = timeProvider;
+        _coalescingWindow = config.CoalescingWindow < TimeSpan.Zero ? TimeSpan.Zero : config.CoalescingWindow;
+        _vehicleBindings = [.. config.VehicleBindings];
+
+        SourceInstanceId = config.SourceInstanceId;
+        SourceType = config.SourceType;
+        Capabilities = capabilities;
+        _currentHealth = new FeedbackSourceHealth(config.DisplayName, FeedbackSourceConnectionState.Connected);
+
+        _channelToInPorts = config.PortMappings
+            .Where(mapping => mapping.InPort > 0 && !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
+            .GroupBy(mapping => mapping.TechnicalChannel.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(mapping => mapping.InPort).Distinct().ToArray(),
+                StringComparer.OrdinalIgnoreCase);
+    }
+
+    public string SourceInstanceId { get; }
+
+    public FeedbackSourceType SourceType { get; }
+
+    public FeedbackSourceCapabilities Capabilities { get; }
+
+    public FeedbackSourceHealth CurrentHealth
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _currentHealth;
+            }
+        }
+    }
+
+    public event Action<FeedbackRawObservation>? ObservationProduced;
+
+    public event Action<FeedbackOccupancyChanged>? OccupancyChanged;
+
+    public event Action<FeedbackSourceHealth>? HealthChanged;
+
+    public void UpdateVehicleBindings(IReadOnlyList<FeedbackVehicleBinding> bindings)
+    {
+        ArgumentNullException.ThrowIfNull(bindings);
+
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _vehicleBindings = [.. bindings];
+        }
+    }
+
+    public void SetHealth(FeedbackSourceConnectionState state, string? errorCode = null, string? errorMessage = null)
+    {
+        FeedbackSourceHealth? updated = null;
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var candidate = new FeedbackSourceHealth(_currentHealth.DisplayName, state, errorCode, errorMessage);
+            if (_currentHealth == candidate)
+            {
+                return;
+            }
+
+            _currentHealth = candidate;
+            updated = candidate;
+        }
+
+        HealthChanged?.Invoke(updated);
+    }
+
+    /// <summary>
+    /// Marks a channel as cleared after a vehicle departs so a subsequent pass of the same tag counts fresh.
+    /// </summary>
+    public void ReportDeparture(string technicalChannel, Guid? correlationId = null)
+    {
+        if (string.IsNullOrWhiteSpace(technicalChannel))
+        {
+            return;
+        }
+
+        var channelKey = technicalChannel.Trim();
+        uint[]? mappedPorts = null;
+        lock (_sync)
+        {
+            if (_disposed || !_channelToInPorts.TryGetValue(channelKey, out mappedPorts))
+            {
+                return;
+            }
+
+            if (_channelStates.TryGetValue(channelKey, out var state))
+            {
+                state.StationarySignature = null;
+            }
+        }
+
+        if (Capabilities.SupportsOccupancyState && mappedPorts is not null)
+        {
+            var correlation = NormalizeCorrelation(correlationId);
+            foreach (var inPort in mappedPorts)
+            {
+                OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
+                    SourceInstanceId,
+                    inPort,
+                    IsOccupied: false,
+                    correlation));
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _disposed = true;
+        }
+    }
+
+    protected void SubmitFrame(
+        string technicalChannel,
+        long sequence,
+        string signature,
+        Func<IReadOnlyList<FeedbackVehicleBinding>, FeedbackVehicleIdentity> resolveIdentity,
+        bool isPresent = true,
+        bool isReconnectSnapshot = false,
+        Guid? correlationId = null)
+    {
+        ArgumentNullException.ThrowIfNull(resolveIdentity);
+
+        if (string.IsNullOrWhiteSpace(technicalChannel))
+        {
+            return;
+        }
+
+        var channelKey = technicalChannel.Trim();
+        uint[] mappedPorts;
+        FeedbackVehicleIdentity identity;
+        var emitObservation = false;
+        var emitOccupancy = false;
+        var occupancyValue = false;
+
+        lock (_sync)
+        {
+            if (_disposed ||
+                _currentHealth.State != FeedbackSourceConnectionState.Connected ||
+                !_channelToInPorts.TryGetValue(channelKey, out var ports))
+            {
+                return;
+            }
+
+            if (!_channelStates.TryGetValue(channelKey, out var state))
+            {
+                state = new ChannelDeduplicationState();
+                _channelStates[channelKey] = state;
+            }
+
+            if (sequence <= state.LastAcceptedSequence)
+            {
+                return;
+            }
+
+            if (!isPresent)
+            {
+                state.LastAcceptedSequence = sequence;
+                state.StationarySignature = null;
+                if (!Capabilities.SupportsOccupancyState)
+                {
+                    return;
+                }
+
+                mappedPorts = ports;
+                identity = FeedbackVehicleIdentity.None;
+                emitOccupancy = true;
+                occupancyValue = false;
+            }
+            else if (isReconnectSnapshot && string.Equals(state.StationarySignature, signature, StringComparison.Ordinal))
+            {
+                state.LastAcceptedSequence = sequence;
+                return;
+            }
+            else
+            {
+                var nowUtc = _timeProvider.GetUtcNow();
+                if (!isReconnectSnapshot &&
+                    _coalescingWindow > TimeSpan.Zero &&
+                    state.LastAcceptedAtUtc is { } lastAccepted &&
+                    (nowUtc - lastAccepted) < _coalescingWindow &&
+                    string.Equals(state.StationarySignature, signature, StringComparison.Ordinal))
+                {
+                    state.LastAcceptedSequence = sequence;
+                    return;
+                }
+
+                state.LastAcceptedSequence = sequence;
+                state.LastAcceptedAtUtc = nowUtc;
+                state.StationarySignature = signature;
+
+                mappedPorts = ports;
+                identity = resolveIdentity(_vehicleBindings);
+                emitObservation = true;
+                emitOccupancy = Capabilities.SupportsOccupancyState;
+                occupancyValue = true;
+            }
+        }
+
+        var resolvedCorrelation = NormalizeCorrelation(correlationId);
+        foreach (var inPort in mappedPorts)
+        {
+            if (emitObservation)
+            {
+                ObservationProduced?.Invoke(new FeedbackRawObservation(
+                    SourceInstanceId,
+                    SourceType,
+                    inPort,
+                    identity,
+                    resolvedCorrelation));
+            }
+
+            if (emitOccupancy)
+            {
+                OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
+                    SourceInstanceId,
+                    inPort,
+                    occupancyValue,
+                    resolvedCorrelation));
+            }
+        }
+    }
+
+    private static Guid NormalizeCorrelation(Guid? correlationId) =>
+        correlationId is { } value && value != Guid.Empty ? value : Guid.NewGuid();
+
+    private sealed class ChannelDeduplicationState
+    {
+        public long LastAcceptedSequence { get; set; } = long.MinValue;
+
+        public DateTimeOffset? LastAcceptedAtUtc { get; set; }
+
+        public string? StationarySignature { get; set; }
+    }
+}

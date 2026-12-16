@@ -3,6 +3,7 @@ namespace Moba.Test.SharedUI;
 
 using Moba.Backend.Interface;
 using Moba.Backend.Service.Validation;
+using Moba.Common.Configuration;
 using Moba.Common.Multiplex;
 using Moba.Contracts.Runtime;
 using Moba.Domain;
@@ -311,7 +312,9 @@ internal sealed partial class ProjectDiagnosticsViewModelTests : IDisposable
 
     private static ProjectDiagnosticsService CreateService() =>
         new(new DigitalAddressConflictDetector(new DefaultMultiplexerProvider()),
-            new InterlockingDefinitionValidator(), new LocomotiveTrainReferenceAnalyzer());
+            new InterlockingDefinitionValidator(),
+            new LocomotiveTrainReferenceAnalyzer(),
+            new AppSettings());
 
     private static SolutionSession CreateSession(Solution solution)
     {

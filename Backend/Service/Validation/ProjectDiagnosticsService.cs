@@ -2,8 +2,11 @@
 
 namespace Moba.Backend.Service.Validation;
 
+using Common.Configuration;
 using Domain;
+using Feedback;
 using Interface;
+using Moba.Feedback.Base;
 
 public enum ProjectDiagnosticSeverity
 {
@@ -55,7 +58,9 @@ public interface IProjectDiagnosticsService
 public sealed class ProjectDiagnosticsService(
     IDigitalAddressConflictDetector addressDetector,
     IInterlockingDefinitionValidator interlockingValidator,
-    ILocomotiveTrainReferenceAnalyzer locomotiveTrainReferences)
+    ILocomotiveTrainReferenceAnalyzer locomotiveTrainReferences,
+    AppSettings settings,
+    IEnumerable<IFeedbackSourceProvider>? feedbackProviders = null)
     : IProjectDiagnosticsService
 {
     private readonly IDigitalAddressConflictDetector _addressDetector =
@@ -64,6 +69,10 @@ public sealed class ProjectDiagnosticsService(
         interlockingValidator ?? throw new ArgumentNullException(nameof(interlockingValidator));
     private readonly ILocomotiveTrainReferenceAnalyzer _locomotiveTrainReferences =
         locomotiveTrainReferences ?? throw new ArgumentNullException(nameof(locomotiveTrainReferences));
+    private readonly AppSettings _settings =
+        settings ?? throw new ArgumentNullException(nameof(settings));
+    private readonly Dictionary<string, FeedbackSourceType> _knownProviders =
+        BuildKnownProviders(feedbackProviders);
 
     public IReadOnlyList<ProjectDiagnostic> Analyze(Project? project)
     {
@@ -74,6 +83,7 @@ public sealed class ProjectDiagnosticsService(
         AddAddressDiagnostics(project, diagnostics);
         AddInterlockingDiagnostics(project, diagnostics);
         AddTrackPlanFeedbackDiagnostics(project, diagnostics);
+        AddFeedbackSourceDiagnostics(project, diagnostics);
         var references = _locomotiveTrainReferences.Analyze(project, LocomotiveTrainSource.EditedProjectData);
         diagnostics.AddRange(references.Findings.Where(finding => finding.IsMissingReference)
             .Select(finding => FromLocomotiveTrainReference(finding)));
@@ -182,6 +192,207 @@ public sealed class ProjectDiagnosticsService(
                 $"InPort {group.Key} is assigned to {ids.Length} feedback points. Each feedback point needs a unique InPort.",
                 ids));
         }
+    }
+
+    private void AddFeedbackSourceDiagnostics(
+        Project project,
+        List<ProjectDiagnostic> diagnostics)
+    {
+        foreach (var duplicateSourceGroup in project.FeedbackSources
+                     .GroupBy(source => source.ResolveSourceInstanceId(), StringComparer.Ordinal)
+                     .Where(group => group.Count() > 1)
+                     .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            var ids = duplicateSourceGroup.Select(source => source.Id).Distinct().Order().ToArray();
+            diagnostics.Add(new ProjectDiagnostic(
+                $"feedback:source:duplicate:{duplicateSourceGroup.Key}",
+                ProjectDiagnosticSeverity.Error,
+                "Feedback",
+                $"Feedback source instance ID '{duplicateSourceGroup.Key}' is configured {duplicateSourceGroup.Count()} times.",
+                ids)
+            {
+                RuleCode = "FB009"
+            });
+        }
+
+        var channelEntries = new List<(string InstanceId, string Channel, FeedbackSourceDefinition Source)>();
+        var configuredLimit = Math.Max(0, _settings.Counter.CountOfFeedbackPoints);
+
+        foreach (var source in project.FeedbackSources)
+        {
+            var instanceId = source.ResolveSourceInstanceId();
+            var displayName = string.IsNullOrWhiteSpace(source.Name) ? instanceId : source.Name.Trim();
+            var providerKey = source.ProviderKey?.Trim() ?? string.Empty;
+
+            if (string.IsNullOrWhiteSpace(providerKey) || !_knownProviders.TryGetValue(providerKey, out var expectedType))
+            {
+                diagnostics.Add(new ProjectDiagnostic(
+                    $"feedback:provider:unknown:{source.Id:N}",
+                    ProjectDiagnosticSeverity.Error,
+                    "Feedback",
+                    $"Feedback source '{displayName}' references unknown provider '{providerKey}'.",
+                    [source.Id])
+                {
+                    RuleCode = "FB004"
+                });
+            }
+            else if (expectedType != source.SourceType)
+            {
+                diagnostics.Add(new ProjectDiagnostic(
+                    $"feedback:provider:type-mismatch:{source.Id:N}",
+                    ProjectDiagnosticSeverity.Error,
+                    "Feedback",
+                    $"Feedback source '{displayName}' uses provider '{providerKey}' ({expectedType}), which does not match configured type '{source.SourceType}'.",
+                    [source.Id])
+                {
+                    RuleCode = "FB005"
+                });
+            }
+
+            for (var index = 0; index < source.PortMappings.Count; index++)
+            {
+                var mapping = source.PortMappings[index];
+                if (string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
+                {
+                    diagnostics.Add(new ProjectDiagnostic(
+                        $"feedback:channel:empty:{source.Id:N}:{index}",
+                        ProjectDiagnosticSeverity.Error,
+                        "Feedback",
+                        $"Feedback source '{displayName}' has a port mapping without a technical channel.",
+                        [source.Id])
+                    {
+                        RuleCode = "FB006"
+                    });
+                }
+                else
+                {
+                    channelEntries.Add((instanceId, mapping.TechnicalChannel.Trim(), source));
+                }
+
+                if (mapping.InPort == 0)
+                {
+                    diagnostics.Add(new ProjectDiagnostic(
+                        $"feedback:port:invalid:{source.Id:N}:{index}",
+                        ProjectDiagnosticSeverity.Error,
+                        "Feedback",
+                        $"Feedback source '{displayName}' maps technical channel '{mapping.TechnicalChannel}' to InPort 0. InPort must be >= 1.",
+                        [source.Id])
+                    {
+                        RuleCode = "FB001"
+                    });
+                }
+                else if (mapping.InPort > configuredLimit)
+                {
+                    diagnostics.Add(new ProjectDiagnostic(
+                        $"feedback:port:exceeds-host-limit:{source.Id:N}:{mapping.InPort}:{index}",
+                        ProjectDiagnosticSeverity.Warning,
+                        "Feedback",
+                        $"InPort {mapping.InPort} on feedback source '{displayName}' exceeds this host's configured limit of {configuredLimit} feedback points (Counter.CountOfFeedbackPoints).",
+                        [source.Id])
+                    {
+                        RuleCode = "FB007"
+                    });
+                }
+            }
+        }
+
+        foreach (var group in channelEntries
+                     .GroupBy(entry => (entry.InstanceId, ChannelUpper: entry.Channel.ToUpperInvariant()))
+                     .Where(group => group.Count() > 1)
+                     .OrderBy(group => group.Key.InstanceId, StringComparer.Ordinal)
+                     .ThenBy(group => group.Key.ChannelUpper, StringComparer.Ordinal))
+        {
+            var ids = group.Select(entry => entry.Source.Id).Distinct().Order().ToArray();
+            var sampleChannel = group.First().Channel;
+            diagnostics.Add(new ProjectDiagnostic(
+                $"feedback:channel:duplicate:{group.Key.InstanceId}:{group.Key.ChannelUpper}",
+                ProjectDiagnosticSeverity.Error,
+                "Feedback",
+                $"Technical channel '{sampleChannel}' is mapped {group.Count()} times on feedback source '{group.Key.InstanceId}'. Each (SourceInstanceId, TechnicalChannel) key must be unique.",
+                ids)
+            {
+                RuleCode = "FB002"
+            });
+        }
+
+        foreach (var group in project.FeedbackSources
+                     .Where(source => source.IsEnabled)
+                     .SelectMany(source => source.PortMappings
+                         .Where(mapping => mapping.InPort > 0)
+                         .Select(mapping => (Source: source, Mapping: mapping)))
+                     .GroupBy(item => item.Mapping.InPort)
+                     .Where(group => group.Count() > 1 && group.Any(item => !item.Mapping.AllowSharedInPort))
+                     .OrderBy(group => group.Key))
+        {
+            var ids = group.Select(item => item.Source.Id).Distinct().Order().ToArray();
+            var sourceNames = string.Join(", ", group
+                .Select(item => string.IsNullOrWhiteSpace(item.Source.Name)
+                    ? item.Source.ResolveSourceInstanceId()
+                    : item.Source.Name.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal));
+
+            diagnostics.Add(new ProjectDiagnostic(
+                $"feedback:port:shared-collision:{group.Key}:{string.Join(",", ids.Select(id => id.ToString("N")))}",
+                ProjectDiagnosticSeverity.Error,
+                "Feedback",
+                $"InPort {group.Key} is mapped by multiple feedback entries ({sourceNames}) without AllowSharedInPort=true on every mapping.",
+                ids)
+            {
+                RuleCode = "FB003"
+            });
+        }
+
+        var knownLocomotives = project.Locomotives.Select(locomotive => locomotive.Id).ToHashSet();
+        foreach (var binding in project.FeedbackVehicleBindings)
+        {
+            if (binding.LocomotiveId != Guid.Empty && knownLocomotives.Contains(binding.LocomotiveId))
+            {
+                continue;
+            }
+
+            Guid[] targets = binding.LocomotiveId == Guid.Empty
+                ? [binding.Id]
+                : new[] { binding.Id, binding.LocomotiveId }.Distinct().Order().ToArray();
+
+            diagnostics.Add(new ProjectDiagnostic(
+                $"feedback:binding:missing-locomotive:{binding.Id:N}",
+                ProjectDiagnosticSeverity.Error,
+                "Feedback",
+                $"Feedback vehicle binding '{binding.RawIdentifier}' references missing locomotive {binding.LocomotiveId:D}.",
+                targets)
+            {
+                RuleCode = "FB008"
+            });
+        }
+    }
+
+    private static Dictionary<string, FeedbackSourceType> BuildKnownProviders(
+        IEnumerable<IFeedbackSourceProvider>? feedbackProviders)
+    {
+        var providers = new Dictionary<string, FeedbackSourceType>(StringComparer.OrdinalIgnoreCase)
+        {
+            [Z21OccupancyFeedbackSource.ProviderKeyName] = FeedbackSourceType.Occupancy,
+            [SimulatedRfidFeedbackSource.ProviderKeyName] = FeedbackSourceType.Rfid,
+            [SimulatedCameraFeedbackSource.ProviderKeyName] = FeedbackSourceType.Camera
+        };
+
+        if (feedbackProviders is null)
+        {
+            return providers;
+        }
+
+        foreach (var provider in feedbackProviders)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderKey))
+            {
+                continue;
+            }
+
+            providers[provider.ProviderKey.Trim()] = provider.SourceType;
+        }
+
+        return providers;
     }
 
     private static string SourceFor(DigitalAddressDomain domain) => domain switch

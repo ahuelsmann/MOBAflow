@@ -42,6 +42,8 @@ public static class MobaBackendServiceCollectionExtensions
         services.TryAddSingleton<IMultiplexerProvider, DefaultMultiplexerProvider>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(InPortCounterPersistence.InMemory);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFeedbackSourceProvider, SimulatedRfidFeedbackSourceProvider>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFeedbackSourceProvider, SimulatedCameraFeedbackSourceProvider>());
         services.TryAddSingleton<IFeedbackSourceComposer, FeedbackSourceComposer>();
         services.TryAddSingleton<InPortCounterService>();
         services.TryAddSingleton<IDecoderCvService, DecoderCvService>();
