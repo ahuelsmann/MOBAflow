@@ -28,7 +28,7 @@ internal sealed partial class MonitorPage
     private const double TrafficMinWidth = 350;
     private const double LogMinWidth = 400;
     private const double CollapsedWidth = 40;
-    private const double SplitterWidth = 4;
+    private const double SplitterWidth = 8;
 
     public MonitorPageViewModel ViewModel { get; }
 
@@ -36,9 +36,9 @@ internal sealed partial class MonitorPage
 
     // The star values the page gave the expanded columns; other values come from the splitter.
     private readonly Dictionary<ColumnDefinition, double> _appliedWidths = [];
-    private double _simulatorExpandedStarValue = 1;
-    private double _trafficExpandedStarValue = 1;
-    private double _activityLogExpandedStarValue = 2;
+
+    // The share of each column while it is expanded.
+    private readonly Dictionary<ColumnDefinition, double> _starValues;
 
     public MonitorPage(
         MonitorPageViewModel viewModel,
@@ -51,6 +51,7 @@ internal sealed partial class MonitorPage
         _layout = layout;
         _logger = logger;
         InitializeComponent();
+        _starValues = new Dictionary<ColumnDefinition, double> { [ColSimulator] = 1, [ColTraffic] = 1, [ColLog] = 2 };
         if (simulator.IsAvailable)
         {
             SimulatorColumn.PanelContent = new SimulatedZ21Panel(simulator);
@@ -89,25 +90,17 @@ internal sealed partial class MonitorPage
     private void RememberSplitterPosition()
     {
         var columns = _appliedWidths.Keys.ToList();
-        if (columns.TrueForAll(column => Math.Abs(column.Width.Value - _appliedWidths[column]) < 0.5))
+        if (columns.TrueForAll(column => Math.Abs(column.Width.Value - _appliedWidths[column]) < 0.5)
+            || columns.Exists(column => column.Width is not { IsStar: true, Value: > 0 }))
         {
             return;
         }
 
-        foreach (var column in columns.Where(column => column.Width is { IsStar: true, Value: > 0 }))
+        var starValues = StarColumnWidths.ToStarValues(
+            columns.ConvertAll(column => column.Width.Value), columns.ConvertAll(column => _starValues[column]));
+        for (var index = 0; index < columns.Count; index++)
         {
-            if (column == ColSimulator)
-            {
-                _simulatorExpandedStarValue = column.Width.Value;
-            }
-            else if (column == ColTraffic)
-            {
-                _trafficExpandedStarValue = column.Width.Value;
-            }
-            else
-            {
-                _activityLogExpandedStarValue = column.Width.Value;
-            }
+            _starValues[columns[index]] = starValues[index];
         }
     }
 
@@ -119,12 +112,12 @@ internal sealed partial class MonitorPage
     {
         var expanded = new List<(ColumnDefinition Column, StarColumn Share)>();
         var fixedWidth = SplitterWidth;
-        Add(ColTraffic, ViewModel.IsMonitorTrafficExpanded, _trafficExpandedStarValue, TrafficMinWidth);
-        Add(ColLog, ViewModel.IsMonitorActivityLogExpanded, _activityLogExpandedStarValue, LogMinWidth);
+        Add(ColTraffic, ViewModel.IsMonitorTrafficExpanded, _starValues[ColTraffic], TrafficMinWidth);
+        Add(ColLog, ViewModel.IsMonitorActivityLogExpanded, _starValues[ColLog], LogMinWidth);
         if (Simulator.IsAvailable)
         {
             fixedWidth += SplitterWidth;
-            Add(ColSimulator, Simulator.IsExpanded, _simulatorExpandedStarValue, SimulatorMinWidth);
+            Add(ColSimulator, Simulator.IsExpanded, _starValues[ColSimulator], SimulatorMinWidth);
         }
 
         _appliedWidths.Clear();
@@ -192,18 +185,20 @@ internal sealed partial class MonitorPage
     {
         var layout = _layout.Layout.MonitorPage;
 
+        // The saved layout replaces a splitter position of the last visit, also after a layout reset.
+        _appliedWidths.Clear();
         if (layout.TrafficColumnStarValue > 0)
         {
-            _trafficExpandedStarValue = layout.TrafficColumnStarValue;
+            _starValues[ColTraffic] = layout.TrafficColumnStarValue;
         }
         if (layout.ActivityLogColumnStarValue > 0)
         {
-            _activityLogExpandedStarValue = layout.ActivityLogColumnStarValue;
+            _starValues[ColLog] = layout.ActivityLogColumnStarValue;
         }
 
         if (layout.SimulatedZ21ColumnStarValue > 0)
         {
-            _simulatorExpandedStarValue = layout.SimulatedZ21ColumnStarValue;
+            _starValues[ColSimulator] = layout.SimulatedZ21ColumnStarValue;
         }
 
         if (ViewModel.IsMonitorTrafficExpanded != layout.IsTrafficExpanded)
@@ -213,6 +208,10 @@ internal sealed partial class MonitorPage
         if (ViewModel.IsMonitorActivityLogExpanded != layout.IsActivityLogExpanded)
         {
             ViewModel.IsMonitorActivityLogExpanded = layout.IsActivityLogExpanded;
+        }
+        if (Simulator.IsExpanded != layout.IsSimulatedZ21Expanded)
+        {
+            Simulator.IsExpanded = layout.IsSimulatedZ21Expanded;
         }
 
         ApplyColumns();
@@ -226,9 +225,9 @@ internal sealed partial class MonitorPage
         layout.IsActivityLogExpanded = ViewModel.IsMonitorActivityLogExpanded;
 
         RememberSplitterPosition();
-        layout.TrafficColumnStarValue = _trafficExpandedStarValue;
-        layout.ActivityLogColumnStarValue = _activityLogExpandedStarValue;
-        layout.SimulatedZ21ColumnStarValue = _simulatorExpandedStarValue;
+        layout.TrafficColumnStarValue = _starValues[ColTraffic];
+        layout.ActivityLogColumnStarValue = _starValues[ColLog];
+        layout.SimulatedZ21ColumnStarValue = _starValues[ColSimulator];
     }
 
     private void OnTrafficPacketsChanged(object? sender, NotifyCollectionChangedEventArgs e)

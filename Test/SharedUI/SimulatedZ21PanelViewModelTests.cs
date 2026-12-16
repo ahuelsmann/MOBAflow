@@ -215,6 +215,23 @@ internal static partial class SimulatedZ21PanelViewModelTests
     }
 
     [Test]
+    public static void ClearedRows_StayCleared_AfterSwitchingProjectsAndBack()
+    {
+        using var rig = new Rig();
+        rig.Simulator.Receive("first");
+        rig.Panel.Activate();
+        rig.Panel.ClearLogCommand.Execute(null);
+
+        rig.Selected.Current = new FakeSimulator();
+        rig.Bus.Publish(new SelectedRuntimeChangedEvent());
+        rig.Simulator.Receive("second");
+        rig.Selected.Current = rig.Simulator;
+        rig.Bus.Publish(new SelectedRuntimeChangedEvent());
+
+        Assert.That(Descriptions(rig), Is.EqualTo(["second"]));
+    }
+
+    [Test]
     public static void TheLog_KeepsOnlyTheNewestRows_NewestFirst()
     {
         using var rig = new Rig();

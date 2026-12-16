@@ -18,6 +18,7 @@ using Moba.SharedUI.Desktop.Service;
 
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 /// <summary>
 /// The "Simulated Z21" panel of the Monitor page: shows what the simulated Z21 of the selected project keeps and
@@ -50,6 +51,9 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     private readonly CancellationTokenSource _disposal = new();
     private ISimulatedZ21? _shown;
     private long _lastSequence;
+
+    // The log position of the last Clear per simulated Z21, so a project switch does not bring cleared rows back.
+    private readonly ConditionalWeakTable<ISimulatedZ21, StrongBox<long>> _cleared = [];
     private bool _isExpanded;
     private bool _isActive;
     private bool _isRefreshPending;
@@ -200,6 +204,10 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     {
         LogRows.Clear();
         IsLogEmpty = true;
+        if (_shown is not null)
+        {
+            _cleared.AddOrUpdate(_shown, new StrongBox<long>(_lastSequence));
+        }
     }
 
     private void Inject(bool occupied)
@@ -291,7 +299,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         if (!ReferenceEquals(simulator, _shown))
         {
             _shown = simulator;
-            _lastSequence = 0;
+            _lastSequence = simulator is not null && _cleared.TryGetValue(simulator, out var cleared) ? cleared.Value : 0;
             LogRows.Clear();
         }
 

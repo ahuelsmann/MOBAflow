@@ -166,8 +166,8 @@ third column, **Simulated Z21**. It shows the simulated Z21 of the selected proj
   was reported, or why nothing was sent. Nothing ever reaches a real Z21.
 - **Active State:** locomotives, switched turnouts and occupied inputs. Track
   power and emergency stop are shown at the top.
-- **Decoded Log:** every command the simulated Z21 received, newest first, with
-  the reason if it refused one. **Clear** empties only this view.
+- **Decoded Log:** the newest 200 commands the simulated Z21 received, newest
+  first, with the reason if it refused one. **Clear** empties only this view.
 
 In a narrow window the columns scroll sideways; each one can also be collapsed.
 

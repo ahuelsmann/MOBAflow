@@ -13,6 +13,10 @@ internal static class StarColumnWidthsTests
     private static readonly double[] OneMinimum = [283, 350, 566];
     private static readonly double[] TwoMinimums = [280, 350, 500];
     private static readonly double[] OnlyMinimums = [280, 350, 400];
+    private static readonly double[] DraggedWidths = [600, 900];
+    private static readonly double[] SharesBeforeTheDrag = [1, 2];
+    private static readonly double[] SharesAfterTheDrag = [1.2, 1.8];
+    private static readonly double[] ReopenedWidths = [400, 480, 720];
 
     [Test]
     public static void WideEnough_FollowsTheStarValues() =>
@@ -31,6 +35,20 @@ internal static class StarColumnWidthsTests
     [TestCase(-8)]
     public static void TooNarrow_KeepsEveryMinimum(double availableWidth) =>
         Assert.That(StarColumnWidths.Resolve(availableWidth, MonitorColumns), Is.EqualTo(OnlyMinimums).Within(0.001));
+
+    [Test]
+    public static void AColumnCollapsedDuringASplitterDrag_KeepsItsShare()
+    {
+        var shares = StarColumnWidths.ToStarValues(DraggedWidths, SharesBeforeTheDrag);
+
+        var reopened = StarColumnWidths.Resolve(1600, (StarColumn[])[new(1, 280), new(shares[0], 350), new(shares[1], 400)]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(shares, Is.EqualTo(SharesAfterTheDrag).Within(0.001));
+            Assert.That(reopened, Is.EqualTo(ReopenedWidths).Within(0.001));
+        }
+    }
 
     [Test]
     public static void WithoutExpandedColumns_ThereIsNothingToShare() =>

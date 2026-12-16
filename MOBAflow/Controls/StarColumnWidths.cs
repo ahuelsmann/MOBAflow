@@ -43,4 +43,16 @@ internal static class StarColumnWidths
 
         return widths;
     }
+
+    /// <summary>
+    /// Turns widths the user set with a splitter into star values with the same total as before, so they still fit
+    /// the share of a column that was collapsed meanwhile.
+    /// </summary>
+    public static double[] ToStarValues(IReadOnlyList<double> widths, IReadOnlyList<double> previousStarValues)
+    {
+        ArgumentNullException.ThrowIfNull(widths);
+        ArgumentNullException.ThrowIfNull(previousStarValues);
+        var factor = previousStarValues.Sum() / widths.Sum();
+        return [.. widths.Select(width => width * factor)];
+    }
 }
