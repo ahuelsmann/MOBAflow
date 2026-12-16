@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Backend.Service;
 
+using Common.Events;
 using Contracts.Runtime;
 using Interface;
 using Microsoft.Extensions.Logging;
@@ -9,7 +10,7 @@ using Moba.Feedback.Base;
 public sealed partial class InPortCounterService
 {
     private IInPortCounterStore? _store;
-    private readonly Queue<(FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision)> _feedbackBeforeLoad = new();
+    private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision)> _feedbackBeforeLoad = new();
     private Task<bool>? _loadTask;
     private bool _initialized;
     private bool _loadFailed;
@@ -96,9 +97,14 @@ public sealed partial class InPortCounterService
             _persistenceError = null;
             while (_feedbackBeforeLoad.TryDequeue(out var pending))
             {
+                if (pending.Registration is { IsDetached: true })
+                {
+                    continue;
+                }
+
                 // Removing (and re-adding) the input while loading invalidates its buffered activations.
                 if (_inputRevisions.GetValueOrDefault(pending.Observation.InPort) == pending.InputRevision)
-                    AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc);
+                    AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc, pending.Registration?.EnqueueBusDispatch);
             }
             QueueSaveLocked();
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
@@ -120,11 +126,22 @@ public sealed partial class InPortCounterService
 
     private void OnFeedbackPointsChanged(object? sender, EventArgs args)
     {
+        bool startPublishing;
         lock (_sync)
         {
             if (_disposed) return;
             ReconcileInputsLocked();
             if (_initialized && !_switchingProject) QueueSaveLocked();
+            startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
+            if (startPublishing)
+            {
+                _publishingCounts = true;
+            }
+        }
+
+        if (startPublishing)
+        {
+            PublishPendingCounts();
         }
 
         PublishSnapshotChanged();
@@ -135,11 +152,19 @@ public sealed partial class InPortCounterService
         var count = _settings.Counter.CountOfFeedbackPoints;
         foreach (var inPort in _counters.Keys.Where(inPort => inPort > count).ToArray())
         {
+            var hadOccupancy = !_switchingProject && (_occupiedMappingsByPort.ContainsKey(inPort) || _clearMappingsByPort.ContainsKey(inPort));
             _counters.Remove(inPort);
+            _configuredOccupancyContributorsByPort.Remove(inPort);
             _occupiedMappingsByPort.Remove(inPort);
             _clearMappingsByPort.Remove(inPort);
             // Keep the revision after removal so re-adding cannot revive an old activation.
             _inputRevisions[inPort] = _inputRevisions.GetValueOrDefault(inPort) + 1;
+            if (hadOccupancy && inPort <= int.MaxValue)
+            {
+                _pendingCounts.Enqueue(new PendingPublication(
+                    null,
+                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true)));
+            }
         }
 
         for (uint inPort = 1; inPort <= count; inPort++)

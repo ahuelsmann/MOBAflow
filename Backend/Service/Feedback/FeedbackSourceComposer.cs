@@ -18,7 +18,9 @@ public sealed record FeedbackSourceBindingPlan(
     FeedbackSourceType SourceType,
     string ConfigFingerprint,
     IReadOnlyList<FeedbackVehicleBinding> VehicleBindings,
-    Func<IFeedbackSource> CreateSource);
+    Func<IFeedbackSource> CreateSource,
+    IReadOnlyList<FeedbackPortMapping>? PortMappings = null,
+    Func<Action, bool>? EnqueueBusDispatch = null);
 
 /// <summary>
 /// Resolves active <see cref="IFeedbackSource"/> plans for a project from registered providers or the default Z21 fallback.
@@ -71,6 +73,20 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             .Where(binding => binding is not null)
             .ToArray();
 
+        if (project is not null && project.FeedbackSources is null)
+        {
+            return
+            [
+                CreateFaultedPlan(
+                    "feedback-sources#null",
+                    "Feedback Sources",
+                    FeedbackSourceType.Occupancy,
+                    vehicleBindings,
+                    "feedback.invalid_configuration",
+                    "Project feedback source list must not be null.")
+            ];
+        }
+
         if (project is null || project.FeedbackSources.Count == 0)
         {
             return [ComposeDefaultZ21Plan(vehicleBindings)];
@@ -88,6 +104,18 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             var instanceId = definition.ResolveSourceInstanceId();
             var displayName = string.IsNullOrWhiteSpace(definition.Name) ? instanceId : definition.Name.Trim();
 
+            if (!seenInstanceIds.Add(instanceId))
+            {
+                plans.Add(CreateFaultedPlan(
+                    $"{instanceId}#duplicate-{plans.Count}",
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.duplicate_source_instance",
+                    $"Duplicate feedback source instance '{instanceId}'."));
+                continue;
+            }
+
             if (string.Equals(instanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal) ||
                 string.Equals(instanceId, "__simulated__", StringComparison.Ordinal))
             {
@@ -98,18 +126,6 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     vehicleBindings,
                     "feedback.reserved_source_instance_id",
                     $"Feedback source instance ID '{instanceId}' is reserved for internal runtime use."));
-                continue;
-            }
-
-            if (!seenInstanceIds.Add(instanceId))
-            {
-                plans.Add(CreateFaultedPlan(
-                    $"{instanceId}#duplicate-{plans.Count}",
-                    displayName,
-                    definition.SourceType,
-                    vehicleBindings,
-                    "feedback.duplicate_source_instance",
-                    $"Duplicate feedback source instance '{instanceId}'."));
                 continue;
             }
 
@@ -210,13 +226,20 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 coalescing,
                 fingerprint);
 
+            Func<Action, bool>? enqueueBusDispatch = _z21 is Z21 concreteZ21
+                && string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase)
+                ? concreteZ21.TryEnqueueRBusDispatch
+                : null;
+
             plans.Add(new FeedbackSourceBindingPlan(
                 instanceId,
                 displayName,
                 definition.SourceType,
                 fingerprint,
                 vehicleBindings,
-                () => provider.Create(config)));
+                () => provider.Create(config),
+                mappings,
+                enqueueBusDispatch));
         }
 
         return plans;
@@ -247,13 +270,19 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             TimeSpan.Zero,
             fingerprint);
 
+        Func<Action, bool>? enqueueBusDispatch = _z21 is Z21 concreteZ21
+            ? concreteZ21.TryEnqueueRBusDispatch
+            : null;
+
         return new FeedbackSourceBindingPlan(
             Z21OccupancyFeedbackSource.DefaultSourceInstanceId,
             Z21OccupancyFeedbackSource.DefaultDisplayName,
             FeedbackSourceType.Occupancy,
             fingerprint,
             vehicleBindings,
-            () => new Z21OccupancyFeedbackSource(_z21, config, isDefaultOneToOne: true));
+            () => new Z21OccupancyFeedbackSource(_z21, config, isDefaultOneToOne: true),
+            mappings,
+            enqueueBusDispatch);
     }
 
     private static HashSet<uint> FindUnapprovedSharedInPorts(FeedbackSourceDefinition[] enabledSources)

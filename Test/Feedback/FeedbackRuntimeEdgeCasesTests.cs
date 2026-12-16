@@ -477,14 +477,362 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         udp.RaiseReceived([0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45]);
         await turnoutStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-        // R-BUS arriving behind the blocked turnout consumer must not overtake it on the EventBus.
+        // R-BUS arriving behind the blocked turnout consumer must not overtake it on the EventBus,
+        // while the counter and host arrival timestamp are captured immediately at packet receipt.
         udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
-        Assert.That(eventOrder, Is.EqualTo((string[])["Turnout"]));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 5).Count, Is.EqualTo(1UL));
+            Assert.That(eventOrder, Is.EqualTo((string[])["Turnout"]));
+        }
 
         releaseTurnout.Set();
         await z21.DisposeAsync().ConfigureAwait(false);
 
         Assert.That(eventOrder, Is.EqualTo((string[])["Turnout", "Feedback"]));
+    }
+
+    [Test]
+    public static async Task SharedOccupancy_BecomesUnknownWhenOccupiedSensorFaults_EvenIfSiblingIsClear()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.IsConnected).Returns(true);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var occClear = new ControllableSource("occ-clear", FeedbackSourceType.Occupancy);
+        using var camOccupied = new ControllableSource("cam-occ", FeedbackSourceType.Camera);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("p1", FeedbackSourceType.Occupancy, occClear), new SingleSourceProvider("p2", FeedbackSourceType.Camera, camOccupied)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "SharedFailSafe",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var project = new Project
+        {
+            Name = "SharedFailSafeProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition { SourceInstanceId = "occ-clear", Name = "Occ", SourceType = FeedbackSourceType.Occupancy, ProviderKey = "p1", PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Zone1", InPort = 2, AllowSharedInPort = true }] },
+                new FeedbackSourceDefinition { SourceInstanceId = "cam-occ", Name = "Cam", SourceType = FeedbackSourceType.Camera, ProviderKey = "p2", PortMappings = [new FeedbackPortMapping { TechnicalChannel = "zone2", InPort = 2, AllowSharedInPort = true }] }
+            ],
+            Interlocking = new InterlockingDefinition { Blocks = [block] }
+        };
+
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        var interlocking = new InterlockingRuntimeService(z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
+
+        occClear.EmitOccupancy(2, isOccupied: false, channel: "zone1");
+        camOccupied.EmitOccupancy(2, isOccupied: true, channel: "zone2");
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+
+        // Camera drops out while occupied: configured sensor unavailable must yield Unknown, NEVER Free.
+        camOccupied.SetHealth(FeedbackSourceConnectionState.Faulted, "cam.lost", "Disconnected");
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+    }
+
+    [Test]
+    public static async Task TwoExplicitZ21Sources_OnSameRawChannel_UpdateBothLogicalBlocks_AndSeedOnRemap()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var blockA = new BlockDefinition { Name = "B2", FeedbackInputs = [new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied }] };
+        var blockB = new BlockDefinition { Name = "B3", FeedbackInputs = [new BlockFeedbackInput { InPort = 3, Role = BlockFeedbackRole.Occupied }] };
+        var project = new Project
+        {
+            Name = "DualMappedZ21",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition { SourceInstanceId = "z21-a", Name = "Z21 A", SourceType = FeedbackSourceType.Occupancy, ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName, PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 2 }] },
+                new FeedbackSourceDefinition { SourceInstanceId = "z21-b", Name = "Z21 B", SourceType = FeedbackSourceType.Occupancy, ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName, PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 3 }] }
+            ],
+            Interlocking = new InterlockingDefinition { Blocks = [blockA, blockB] }
+        };
+
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        var interlocking = new InterlockingRuntimeService(z21, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
+
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+        await WaitUntilAsync(() =>
+            interlocking.Current.Blocks[blockA.Id].Occupancy == BlockOccupancy.Occupied
+            && interlocking.Current.Blocks[blockB.Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(interlocking.Current.Blocks[blockA.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+            Assert.That(interlocking.Current.Blocks[blockB.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+        }
+
+        // Remapping z21-a from channel 5 -> InPort 4 while Z21 raw channel 5 is already active seeds InPort 4 without incrementing counts.
+        var blockC = new BlockDefinition { Name = "B4", FeedbackInputs = [new BlockFeedbackInput { InPort = 4, Role = BlockFeedbackRole.Occupied }] };
+        project.FeedbackSources[0].PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 4 }];
+        project.Interlocking.Blocks.Add(blockC);
+        await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        await WaitUntilAsync(() => interlocking.Current.Blocks[blockC.Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        await z21.DisposeAsync().ConfigureAwait(false);
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 4).Count, Is.Zero, "Seeding occupancy on remap must not count as a new pass.");
+            Assert.That(interlocking.Current.Blocks[blockC.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+        }
+    }
+
+    [Test]
+    public static async Task ShrinkingFeedbackPoints_InvalidatesRemovedPortInInterlocking()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var cam = new ControllableSource("cam", FeedbackSourceType.Camera);
+        var composer = new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[new SingleSourceProvider("cam-p", FeedbackSourceType.Camera, cam)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "B4",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 4, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 4, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var project = new Project
+        {
+            Name = "ShrinkPoints",
+            FeedbackSources = [new FeedbackSourceDefinition { SourceInstanceId = "cam", Name = "Cam", SourceType = FeedbackSourceType.Camera, ProviderKey = "cam-p", PortMappings = [new FeedbackPortMapping { TechnicalChannel = "z4", InPort = 4 }] }],
+            Interlocking = new InterlockingDefinition { Blocks = [block] }
+        };
+
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        var interlocking = new InterlockingRuntimeService(z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
+
+        cam.EmitOccupancy(4, isOccupied: false, channel: "z4");
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Free));
+
+        settings.Counter.CountOfFeedbackPoints = 2;
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+    }
+
+    [Test]
+    public static async Task FailedStoreLoad_StillPublishesRawFeedback_WhileBufferedRetiredSourceIsDropped()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var sourceA = new ControllableSource("src-a", FeedbackSourceType.Rfid, ignoreDispose: true);
+        using var sourceB = new ControllableSource("src-b", FeedbackSourceType.Rfid);
+        var loadGate = new TaskCompletionSource<IReadOnlyDictionary<uint, ulong>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new Mock<IInPortCounterStore>();
+        store.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>())).Returns(loadGate.Task);
+
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("pa", FeedbackSourceType.Rfid, sourceA), new SingleSourceProvider("pb", FeedbackSourceType.Rfid, sourceB)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InStore(store.Object), eventBus);
+
+        var rawEvents = new List<int>();
+        var countedCount = 0;
+        eventBus.Subscribe<FeedbackReceivedEvent>(e => rawEvents.Add(e.InPort));
+        counters.Counted += (_, _) => countedCount++;
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "BeforeSwitch",
+            FeedbackSources = [new FeedbackSourceDefinition { SourceInstanceId = "src-a", Name = "A", SourceType = FeedbackSourceType.Rfid, ProviderKey = "pa" }]
+        }).ConfigureAwait(false);
+
+        var initTask = counters.TryInitializeAsync();
+        // Buffer observation on A while store is still loading, then replace A with B before load completes.
+        sourceA.EmitObservation(1);
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "AfterSwitch",
+            FeedbackSources = [new FeedbackSourceDefinition { SourceInstanceId = "src-b", Name = "B", SourceType = FeedbackSourceType.Rfid, ProviderKey = "pb" }]
+        }).ConfigureAwait(false);
+
+        loadGate.SetResult(new Dictionary<uint, ulong> { [1] = 0 });
+        await initTask.ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero, "Buffered observation from retired sourceA must be discarded.");
+            Assert.That(rawEvents, Is.Empty);
+        }
+
+        // Now verify failed store keeps raw FeedbackReceivedEvent flowing without counting.
+        var failingStore = new Mock<IInPortCounterStore>();
+        failingStore.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidDataException("corrupt"));
+        using var brokenSource = new ControllableSource("src-broken", FeedbackSourceType.Rfid);
+        var brokenComposer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("p-broken", FeedbackSourceType.Rfid, brokenSource)]);
+        using var brokenCounters = new InPortCounterService(
+            brokenComposer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InStore(failingStore.Object), eventBus);
+        brokenCounters.Counted += (_, _) => countedCount++;
+        await brokenCounters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "BrokenStore",
+            FeedbackSources = [new FeedbackSourceDefinition { SourceInstanceId = "src-broken", Name = "Broken", SourceType = FeedbackSourceType.Rfid, ProviderKey = "p-broken" }]
+        }).ConfigureAwait(false);
+        Assert.That(await brokenCounters.TryInitializeAsync().ConfigureAwait(false), Is.False);
+
+        brokenSource.EmitObservation(2);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rawEvents, Is.EqualTo((int[])[2]), "Raw whistle/highlighter activations must keep flowing when store load failed.");
+            Assert.That(countedCount, Is.Zero);
+            Assert.That(brokenCounters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.Zero);
+        }
+    }
+
+    [Test]
+    public static async Task StationaryReconnectSnapshot_AndCaseInsensitiveChannel_AndResetPreservingOccupancy_AndDuplicateReservedIds()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero));
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        var composer = new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[camProvider]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "CamBlock",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var project = new Project
+        {
+            Name = "CamAndValidation",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = Z21OccupancyFeedbackSource.DefaultSourceInstanceId,
+                    Name = "DupReserved1",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = Z21OccupancyFeedbackSource.DefaultSourceInstanceId,
+                    Name = "DupReserved2",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName
+                }
+            ],
+            Interlocking = new InterlockingDefinition { Blocks = [block] }
+        };
+
+        // Reconciling twice with duplicate reserved IDs must succeed with unique placeholder keys.
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        Assert.That(counters.GetSourceStatuses(), Has.Count.EqualTo(2));
+
+        // Validate null FeedbackSources rejection.
+        Assert.Throws<ArgumentNullException>(() => project.FeedbackSources = null!);
+
+        // Switch to camera source and verify stationary reconnect occupancy restoration + case-insensitive channel clear.
+        var cameraDef = new FeedbackSourceDefinition
+        {
+            SourceInstanceId = "cam-1",
+            Name = "Camera 1",
+            SourceType = FeedbackSourceType.Camera,
+            ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Zone1", InPort = 1 }]
+        };
+        using var cam = (SimulatedCameraFeedbackSource)camProvider.Create(new FeedbackSourceConfig(
+            "cam-1", "Camera 1", FeedbackSourceType.Camera, SimulatedCameraFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "Zone1", InPort = 1 }],
+            Array.Empty<FeedbackVehicleBinding>(), TimeSpan.Zero, "fp"));
+        var singleComposer = new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[new SingleSourceProvider(SimulatedCameraFeedbackSource.ProviderKeyName, FeedbackSourceType.Camera, cam)]);
+        using var camCounters = new InPortCounterService(
+            singleComposer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+        await camCounters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "CamSingle",
+            FeedbackSources = [cameraDef],
+            Interlocking = project.Interlocking
+        }).ConfigureAwait(false);
+
+        var interlocking = new InterlockingRuntimeService(z21.Object, eventBus, timeProvider, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
+
+        cam.SubmitDetection("Zone1", (string[])["ICE 1"], sequence: 1);
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+
+        // Disconnect invalidates occupancy, reconnect with stationary snapshot restores Occupied without recounting.
+        cam.SetHealth(FeedbackSourceConnectionState.Disconnected, "lost", "Disconnected");
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+
+        cam.SetHealth(FeedbackSourceConnectionState.Connected);
+        cam.SubmitDetection("Zone1", (string[])["ICE 1"], sequence: 2, isReconnectSnapshot: true);
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(camCounters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+            Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+        }
+
+        // Case-insensitive departure ("zone1" vs "Zone1") + concurrent ResetAll still clears interlocking to Free.
+        camCounters.Counted += (_, _) => camCounters.ResetAll();
+        cam.SubmitDetection("zone1", Array.Empty<string>(), sequence: 3, isPresent: false);
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Free));
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                Assert.Fail("Condition did not become true within 5 seconds.");
+            }
+
+            await Task.Delay(10).ConfigureAwait(false);
+        }
     }
 
     private static void RaiseZ21Received(Mock<IZ21> z21, FeedbackResult feedback) =>

@@ -192,15 +192,18 @@ public partial class Z21
 
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
-            _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
-            previousState ??= [];
-
-            var changedInPorts = activeInPorts
-                .Union(previousState)
-                .Where(inPort => activeInPorts.Contains(inPort) != previousState.Contains(inPort))
-                .Order()
-                .ToArray();
-            _feedbackStatesByGroup[groupNumber] = activeInPorts;
+            int[] changedInPorts;
+            lock (_feedbackStateSync)
+            {
+                _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
+                previousState ??= [];
+                changedInPorts = activeInPorts
+                    .Union(previousState)
+                    .Where(inPort => activeInPorts.Contains(inPort) != previousState.Contains(inPort))
+                    .Order()
+                    .ToArray();
+                _feedbackStatesByGroup[groupNumber] = activeInPorts;
+            }
 
             foreach (var inPort in changedInPorts)
             {
@@ -209,11 +212,11 @@ public partial class Z21
                 if (isActive)
                 {
                     var feedback = new FeedbackResult(content, inPort);
-                    _eventPipeline.TryEnqueueDispatch(nameof(FeedbackResult), () => Received?.Invoke(feedback));
+                    Received?.Invoke(feedback);
                 }
                 else
                 {
-                    _eventPipeline.TryEnqueueDispatch("FeedbackReleased", () => FeedbackReleased?.Invoke(inPort, correlationId));
+                    FeedbackReleased?.Invoke(inPort, correlationId);
                 }
 
                 _logger.LogDebug(

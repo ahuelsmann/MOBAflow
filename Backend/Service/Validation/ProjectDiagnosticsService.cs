@@ -198,7 +198,21 @@ public sealed class ProjectDiagnosticsService(
         Project project,
         List<ProjectDiagnostic> diagnostics)
     {
-        var nonNullSources = (project.FeedbackSources ?? [])
+        if (project.FeedbackSources is null)
+        {
+            diagnostics.Add(new ProjectDiagnostic(
+                "feedback:sources:null",
+                ProjectDiagnosticSeverity.Error,
+                "Feedback",
+                "Project feedback source list must not be null.",
+                [project.Id])
+            {
+                RuleCode = "FB009"
+            });
+            return;
+        }
+
+        var nonNullSources = project.FeedbackSources
             .Where(source => source is not null)
             .ToArray();
 

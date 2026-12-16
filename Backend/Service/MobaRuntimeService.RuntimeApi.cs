@@ -169,6 +169,16 @@ public sealed partial class MobaRuntimeService
     /// <summary>Creates an isolated runtime copy using the canonical JSON serialization with preserved entity Ids.</summary>
     private static Project CloneForRuntime(Project editableProject)
     {
+        if (editableProject.FeedbackSources is null)
+        {
+            throw new ArgumentException("Project.FeedbackSources must not be null.", nameof(editableProject));
+        }
+
+        if (editableProject.FeedbackVehicleBindings is null)
+        {
+            throw new ArgumentException("Project.FeedbackVehicleBindings must not be null.", nameof(editableProject));
+        }
+
         var json = JsonSerializer.Serialize(editableProject, JsonOptions.Compact);
         var clone = JsonSerializer.Deserialize<Project>(json, JsonOptions.Compact);
         return clone ?? throw new InvalidOperationException("Failed to create an isolated runtime copy of the project.");

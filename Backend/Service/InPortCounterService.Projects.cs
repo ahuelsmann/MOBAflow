@@ -13,8 +13,9 @@ public sealed partial class InPortCounterService
 {
     private readonly Func<Guid, IInPortCounterStore>? _projectStoreFactory;
     private readonly List<ActiveSourceRegistration> _activeSources = [];
-    private readonly Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> _occupiedMappingsByPort = [];
-    private readonly Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> _clearMappingsByPort = [];
+    private readonly Dictionary<uint, HashSet<OccupancyContributor>> _configuredOccupancyContributorsByPort = [];
+    private readonly Dictionary<uint, HashSet<OccupancyContributor>> _occupiedMappingsByPort = [];
+    private readonly Dictionary<uint, HashSet<OccupancyContributor>> _clearMappingsByPort = [];
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
     private bool _switchingProject;
@@ -54,6 +55,7 @@ public sealed partial class InPortCounterService
             {
                 sourcesToDispose = DetachAllSourcesLocked();
                 _configuredProjectId = null;
+                _configuredOccupancyContributorsByPort.Clear();
                 _occupiedMappingsByPort.Clear();
                 _clearMappingsByPort.Clear();
                 _store = store;
@@ -102,12 +104,13 @@ public sealed partial class InPortCounterService
 
         List<IFeedbackSource> toDispose;
         List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> toUpdateBindings;
+        List<Z21OccupancyFeedbackSource> toSeedOccupancy;
         bool changed;
         bool startPublishing;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            (toDispose, toUpdateBindings, changed) = ReconcileSourcesLocked(project);
+            (toDispose, toUpdateBindings, toSeedOccupancy, changed) = ReconcileSourcesLocked(project);
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing)
             {
@@ -123,6 +126,11 @@ public sealed partial class InPortCounterService
         foreach (var (source, bindings) in toUpdateBindings)
         {
             source.UpdateVehicleBindings(bindings);
+        }
+
+        foreach (var z21Source in toSeedOccupancy)
+        {
+            z21Source.SeedInitialOccupancy();
         }
 
         if (startPublishing)
@@ -164,11 +172,13 @@ public sealed partial class InPortCounterService
     private (
         List<IFeedbackSource> ToDispose,
         List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> ToUpdateBindings,
+        List<Z21OccupancyFeedbackSource> ToSeedOccupancy,
         bool Changed) ReconcileSourcesLocked(Project? project)
     {
         var plans = _sourceComposer.Compose(project);
         var toDispose = new List<IFeedbackSource>();
         var toUpdateBindings = new List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)>();
+        var toSeedOccupancy = new List<Z21OccupancyFeedbackSource>();
 
         var isProjectSwitch = project is not null
             && _configuredProjectId is { } previousProjectId
@@ -177,6 +187,7 @@ public sealed partial class InPortCounterService
         if (isProjectSwitch)
         {
             toDispose.AddRange(DetachAllSourcesLocked());
+            _configuredOccupancyContributorsByPort.Clear();
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
         }
@@ -199,7 +210,26 @@ public sealed partial class InPortCounterService
             }
 
             var source = CreateSourceIsolated(plan);
-            var entry = AttachSourceLocked(source, plan.SourceInstanceId, plan.ConfigFingerprint);
+            var entry = AttachSourceLocked(source, plan);
+            if (source.Capabilities.SupportsOccupancyState && plan.PortMappings is not null)
+            {
+                foreach (var mapping in plan.PortMappings)
+                {
+                    if (mapping is not null && mapping.InPort > 0)
+                    {
+                        AddContributor(
+                            _configuredOccupancyContributorsByPort,
+                            mapping.InPort,
+                            CreateContributor(plan.SourceInstanceId, mapping.TechnicalChannel));
+                    }
+                }
+            }
+
+            if (source is Z21OccupancyFeedbackSource z21Source)
+            {
+                toSeedOccupancy.Add(z21Source);
+            }
+
             nextEntries.Add(entry);
             changed = true;
         }
@@ -212,7 +242,7 @@ public sealed partial class InPortCounterService
                 existing.IsDetached = true;
                 UnsubscribeSource(existing);
                 toDispose.Add(existing.Source);
-                InvalidateSourceOccupancyLocked(existing.SourceInstanceId);
+                RemoveConfiguredSourceOccupancyLocked(existing.SourceInstanceId);
                 changed = true;
             }
         }
@@ -220,7 +250,7 @@ public sealed partial class InPortCounterService
         _activeSources.Clear();
         _activeSources.AddRange(nextEntries);
         _configuredProjectId = project?.Id;
-        return (toDispose, toUpdateBindings, changed);
+        return (toDispose, toUpdateBindings, toSeedOccupancy, changed);
     }
 
     private IFeedbackSource CreateSourceIsolated(FeedbackSourceBindingPlan plan)
@@ -243,8 +273,7 @@ public sealed partial class InPortCounterService
 
     private ActiveSourceRegistration AttachSourceLocked(
         IFeedbackSource source,
-        string sourceInstanceId,
-        string configFingerprint)
+        FeedbackSourceBindingPlan plan)
     {
         ActiveSourceRegistration? registration = null;
         void OnObservation(FeedbackRawObservation observation) => OnObservationProducedCore(registration!, observation);
@@ -252,9 +281,10 @@ public sealed partial class InPortCounterService
         void OnHealth(FeedbackSourceHealth health) => OnSourceHealthChanged(registration!, health);
 
         registration = new ActiveSourceRegistration(
-            sourceInstanceId,
-            configFingerprint,
+            plan.SourceInstanceId,
+            plan.ConfigFingerprint,
             source,
+            plan.EnqueueBusDispatch,
             OnObservation,
             OnOccupancy,
             OnHealth);
@@ -305,8 +335,9 @@ public sealed partial class InPortCounterService
             }
 
             var inPort = occupancy.InPort;
-            var contributor = (occupancy.SourceInstanceId, occupancy.TechnicalChannel?.Trim() ?? string.Empty);
+            var contributor = CreateContributor(occupancy.SourceInstanceId, occupancy.TechnicalChannel);
             var correlationId = occupancy.CorrelationId == Guid.Empty ? Guid.NewGuid() : occupancy.CorrelationId;
+            AddContributor(_configuredOccupancyContributorsByPort, inPort, contributor);
 
             if (occupancy.IsOccupied)
             {
@@ -314,7 +345,8 @@ public sealed partial class InPortCounterService
                 AddContributor(_occupiedMappingsByPort, inPort, contributor);
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
-                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: true, correlationId)));
+                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: true, correlationId),
+                    EnqueueBusDispatch: registration.EnqueueBusDispatch));
             }
             else
             {
@@ -325,9 +357,15 @@ public sealed partial class InPortCounterService
                     return;
                 }
 
+                var allConfiguredClear = _configuredOccupancyContributorsByPort.TryGetValue(inPort, out var configured)
+                    && _clearMappingsByPort.TryGetValue(inPort, out var clearSet)
+                    && configured.IsSubsetOf(clearSet);
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
-                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, correlationId)));
+                    allConfiguredClear
+                        ? new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, correlationId)
+                        : new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, correlationId, IsInvalidated: true),
+                    EnqueueBusDispatch: registration.EnqueueBusDispatch));
             }
 
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
@@ -355,7 +393,7 @@ public sealed partial class InPortCounterService
 
             if (health.State is FeedbackSourceConnectionState.Disconnected or FeedbackSourceConnectionState.Faulted)
             {
-                InvalidateSourceOccupancyLocked(registration.SourceInstanceId);
+                InvalidateSourceOccupancyLocked(registration.SourceInstanceId, registration.EnqueueBusDispatch);
             }
 
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
@@ -373,58 +411,97 @@ public sealed partial class InPortCounterService
         PublishSnapshotChanged();
     }
 
-    private void InvalidateSourceOccupancyLocked(string sourceInstanceId)
+    private void InvalidateSourceOccupancyLocked(string sourceInstanceId, Func<Action, bool>? enqueueBusDispatch)
     {
-        var affectedPorts = new HashSet<uint>();
-        foreach (var (inPort, contributors) in _occupiedMappingsByPort)
-        {
-            if (contributors.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal)))
-            {
-                affectedPorts.Add(inPort);
-            }
-        }
-
-        foreach (var (inPort, contributors) in _clearMappingsByPort)
-        {
-            if (contributors.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal)))
-            {
-                affectedPorts.Add(inPort);
-            }
-        }
-
-        foreach (var inPort in affectedPorts.Order())
+        var affectedPorts = CollectSourcePorts(sourceInstanceId, includeConfigured: false);
+        foreach (var inPort in affectedPorts)
         {
             RemoveSourceContributors(_occupiedMappingsByPort, inPort, sourceInstanceId);
             RemoveSourceContributors(_clearMappingsByPort, inPort, sourceInstanceId);
-
-            if (!_counters.ContainsKey(inPort))
-            {
-                continue;
-            }
-
-            if (_occupiedMappingsByPort.TryGetValue(inPort, out var remainingOccupied) && remainingOccupied.Count > 0)
-            {
-                continue;
-            }
-
-            if (_clearMappingsByPort.TryGetValue(inPort, out var remainingClear) && remainingClear.Count > 0)
-            {
-                _pendingCounts.Enqueue(new PendingPublication(
-                    null,
-                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid())));
-                continue;
-            }
-
-            _pendingCounts.Enqueue(new PendingPublication(
-                null,
-                new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true)));
+            EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch);
         }
     }
 
+    private void RemoveConfiguredSourceOccupancyLocked(string sourceInstanceId)
+    {
+        var affectedPorts = CollectSourcePorts(sourceInstanceId, includeConfigured: true);
+        foreach (var inPort in affectedPorts)
+        {
+            var hadObservedState = _occupiedMappingsByPort.TryGetValue(inPort, out var occ)
+                && occ.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal))
+                || _clearMappingsByPort.TryGetValue(inPort, out var clr)
+                && clr.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal));
+
+            RemoveSourceContributors(_configuredOccupancyContributorsByPort, inPort, sourceInstanceId);
+            RemoveSourceContributors(_occupiedMappingsByPort, inPort, sourceInstanceId);
+            RemoveSourceContributors(_clearMappingsByPort, inPort, sourceInstanceId);
+
+            if (hadObservedState)
+            {
+                EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
+            }
+        }
+    }
+
+    private uint[] CollectSourcePorts(string sourceInstanceId, bool includeConfigured)
+    {
+        var affectedPorts = new HashSet<uint>();
+        CollectMatchingPorts(_occupiedMappingsByPort, sourceInstanceId, affectedPorts);
+        CollectMatchingPorts(_clearMappingsByPort, sourceInstanceId, affectedPorts);
+        if (includeConfigured)
+        {
+            CollectMatchingPorts(_configuredOccupancyContributorsByPort, sourceInstanceId, affectedPorts);
+        }
+
+        return [.. affectedPorts.Order()];
+    }
+
+    private void EnqueueReconciledPortOccupancyLocked(uint inPort, Func<Action, bool>? enqueueBusDispatch)
+    {
+        if (!_counters.ContainsKey(inPort) || inPort > int.MaxValue)
+        {
+            return;
+        }
+
+        if (_occupiedMappingsByPort.TryGetValue(inPort, out var remainingOccupied) && remainingOccupied.Count > 0)
+        {
+            return;
+        }
+
+        var allRemainingConfiguredClear = _configuredOccupancyContributorsByPort.TryGetValue(inPort, out var configured)
+            && configured.Count > 0
+            && _clearMappingsByPort.TryGetValue(inPort, out var remainingClear)
+            && configured.IsSubsetOf(remainingClear);
+
+        _pendingCounts.Enqueue(new PendingPublication(
+            null,
+            allRemainingConfiguredClear
+                ? new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid())
+                : new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true),
+            EnqueueBusDispatch: enqueueBusDispatch));
+    }
+
+    private static void CollectMatchingPorts(
+        Dictionary<uint, HashSet<OccupancyContributor>> map,
+        string sourceInstanceId,
+        HashSet<uint> target)
+    {
+        foreach (var (inPort, contributors) in map)
+        {
+            if (contributors.Any(c => string.Equals(c.SourceInstanceId, sourceInstanceId, StringComparison.Ordinal)))
+            {
+                target.Add(inPort);
+            }
+        }
+    }
+
+    private static OccupancyContributor CreateContributor(string sourceInstanceId, string? channel) =>
+        new(sourceInstanceId, channel?.Trim().ToUpperInvariant() ?? string.Empty);
+
     private static void AddContributor(
-        Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> map,
+        Dictionary<uint, HashSet<OccupancyContributor>> map,
         uint inPort,
-        (string SourceInstanceId, string TechnicalChannel) contributor)
+        OccupancyContributor contributor)
     {
         if (!map.TryGetValue(inPort, out var set))
         {
@@ -436,9 +513,9 @@ public sealed partial class InPortCounterService
     }
 
     private static void RemoveContributor(
-        Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> map,
+        Dictionary<uint, HashSet<OccupancyContributor>> map,
         uint inPort,
-        (string SourceInstanceId, string TechnicalChannel) contributor)
+        OccupancyContributor contributor)
     {
         if (!map.TryGetValue(inPort, out var set))
         {
@@ -453,7 +530,7 @@ public sealed partial class InPortCounterService
     }
 
     private static void RemoveSourceContributors(
-        Dictionary<uint, HashSet<(string SourceInstanceId, string TechnicalChannel)>> map,
+        Dictionary<uint, HashSet<OccupancyContributor>> map,
         uint inPort,
         string sourceInstanceId)
     {
@@ -472,10 +549,13 @@ public sealed partial class InPortCounterService
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to initialize feedback source '{SourceInstanceId}'")]
     private static partial void LogFeedbackProviderCreateFailed(ILogger logger, Exception exception, string sourceInstanceId);
 
+    private readonly record struct OccupancyContributor(string SourceInstanceId, string ChannelKey);
+
     private sealed class ActiveSourceRegistration(
         string sourceInstanceId,
         string configFingerprint,
         IFeedbackSource source,
+        Func<Action, bool>? enqueueBusDispatch,
         Action<FeedbackRawObservation> onObservation,
         Action<FeedbackOccupancyChanged> onOccupancy,
         Action<FeedbackSourceHealth> onHealth)
@@ -483,6 +563,7 @@ public sealed partial class InPortCounterService
         public string SourceInstanceId { get; } = sourceInstanceId;
         public string ConfigFingerprint { get; } = configFingerprint;
         public IFeedbackSource Source { get; } = source;
+        public Func<Action, bool>? EnqueueBusDispatch { get; } = enqueueBusDispatch;
         public Action<FeedbackRawObservation> OnObservation { get; } = onObservation;
         public Action<FeedbackOccupancyChanged> OnOccupancy { get; } = onOccupancy;
         public Action<FeedbackSourceHealth> OnHealth { get; } = onHealth;

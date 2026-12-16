@@ -28,6 +28,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private readonly Task _consumerTask;
     private readonly Dictionary<int, bool> _feedbackStates = [];
     private readonly HashSet<Guid> _processedObservations = [];
+    private readonly HashSet<(int InPort, Guid CorrelationId)> _processedFeedbackObservations = [];
 
     private InterlockingDefinition? _definition;
     private SemanticTurnoutRuntimeCoordinator? _coordinator;
@@ -97,6 +98,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 _deferredTurnoutObservations = null;
                 _feedbackStates.Clear();
                 _processedObservations.Clear();
+                _processedFeedbackObservations.Clear();
                 _isSynchronized = false;
                 _current = InterlockingRuntimeState.Create(
                     _current.Revision + 1,
@@ -397,8 +399,9 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         lock (_stateSync)
         {
             if (_definition == null || observation.CorrelationId == Guid.Empty ||
-                !_processedObservations.Add(observation.CorrelationId))
+                !_processedFeedbackObservations.Add((observation.InPort, observation.CorrelationId)))
                 return Task.CompletedTask;
+            _processedObservations.Add(observation.CorrelationId);
             if (observation.IsInvalidated)
             {
                 _feedbackStates.Remove(observation.InPort);

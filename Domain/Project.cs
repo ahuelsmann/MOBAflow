@@ -108,12 +108,20 @@ public class Project
     /// Optional modular feedback source definitions configured for this project.
     /// When empty, the runtime synthesizes the default 1:1 Z21 R-BUS occupancy source.
     /// </summary>
-    public List<FeedbackSourceDefinition> FeedbackSources { get; set; }
+    public List<FeedbackSourceDefinition> FeedbackSources
+    {
+        get;
+        set => field = value ?? throw new ArgumentNullException(nameof(value));
+    }
 
     /// <summary>
     /// Optional bindings from technical tag/camera identifiers to project locomotives.
     /// </summary>
-    public List<FeedbackVehicleBinding> FeedbackVehicleBindings { get; set; }
+    public List<FeedbackVehicleBinding> FeedbackVehicleBindings
+    {
+        get;
+        set => field = value ?? throw new ArgumentNullException(nameof(value));
+    }
 
     /// <summary>
     /// Gets or sets the shared operational definitions for turnout and signal control and block observations.

@@ -228,7 +228,16 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             else if (isReconnectSnapshot && string.Equals(state.StationarySignature, signature, StringComparison.Ordinal))
             {
                 state.LastAcceptedSequence = sequence;
-                return;
+                if (!Capabilities.SupportsOccupancyState)
+                {
+                    return;
+                }
+
+                mappedPorts = ports;
+                identity = FeedbackVehicleIdentity.None;
+                emitObservation = false;
+                emitOccupancy = true;
+                occupancyValue = true;
             }
             else
             {

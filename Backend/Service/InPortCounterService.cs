@@ -61,9 +61,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         _settings.Counter.FeedbackPointsChanged += OnFeedbackPointsChanged;
         if (_projectStoreFactory is null)
         {
+            List<Z21OccupancyFeedbackSource> toSeed;
             lock (_sync)
             {
-                (_, _, _) = ReconcileSourcesLocked(null);
+                (_, _, toSeed, _) = ReconcileSourcesLocked(null);
+            }
+
+            foreach (var z21Source in toSeed)
+            {
+                z21Source.SeedInitialOccupancy();
             }
         }
     }
@@ -176,11 +182,26 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             }
 
             _generation++;
-            _pendingCounts.Clear();
+            RetainOccupancyNotificationsLocked();
             QueueSaveLocked();
         }
 
         PublishSnapshotChanged();
+    }
+
+    private void RetainOccupancyNotificationsLocked()
+    {
+        if (_pendingCounts.Count == 0)
+        {
+            return;
+        }
+
+        var retained = _pendingCounts.Where(item => item.BusEvent is FeedbackStateChangedEvent).ToArray();
+        _pendingCounts.Clear();
+        foreach (var item in retained)
+        {
+            _pendingCounts.Enqueue(item);
+        }
     }
 
     /// <summary>
@@ -223,19 +244,32 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
             if (!_initialized)
             {
-                // After a failed load, activations cannot be counted against unknown saved values.
-                // The captured revision lets removing the input during loading invalidate the activation.
                 var inPort = observation.InPort;
-                if (!_loadFailed && _counters.ContainsKey(inPort))
+                if (!_counters.ContainsKey(inPort))
                 {
-                    _feedbackBeforeLoad.Enqueue((observation, nowUtc,
-                        _inputRevisions.GetValueOrDefault(inPort)));
+                    return;
                 }
 
-                return;
+                if (!_loadFailed)
+                {
+                    _feedbackBeforeLoad.Enqueue((registration, observation, nowUtc,
+                        _inputRevisions.GetValueOrDefault(inPort)));
+                    return;
+                }
+
+                // Persistence counting stays disabled on load failure, while raw whistle/track-plan activations keep flowing.
+                var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
+                _pendingCounts.Enqueue(new PendingPublication(
+                    null,
+                    CreateReceivedEvent(observation, inPort),
+                    guard,
+                    registration?.EnqueueBusDispatch));
+            }
+            else
+            {
+                AcceptObservationLocked(observation, nowUtc, registration?.EnqueueBusDispatch);
             }
 
-            AcceptObservationLocked(observation, nowUtc);
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing) _publishingCounts = true;
         }
@@ -246,17 +280,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
     }
 
-    private void AcceptObservationLocked(FeedbackRawObservation observation, DateTimeOffset nowUtc)
+    private void AcceptObservationLocked(
+        FeedbackRawObservation observation,
+        DateTimeOffset nowUtc,
+        Func<Action, bool>? enqueueBusDispatch = null)
     {
         var inPort = observation.InPort;
         if (!_counters.TryGetValue(inPort, out var previous)) return;
 
-        var receivedEvent = new FeedbackReceivedEvent(
-            checked((int)inPort),
-            observation.CorrelationId,
-            observation.SourceType,
-            observation.VehicleIdentity.LocomotiveId);
-
+        var receivedEvent = CreateReceivedEvent(observation, inPort);
         var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
             ? nowUtc - lastFeedbackTime
@@ -265,7 +297,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             && elapsed.HasValue
             && elapsed.Value.TotalSeconds < _settings.Counter.TimerIntervalSeconds)
         {
-            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard));
+            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard, enqueueBusDispatch));
             return;
         }
 
@@ -273,7 +305,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         if (previous.Count == ulong.MaxValue)
         {
             LogCounterSaturated(_logger, inPort);
-            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard));
+            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard, enqueueBusDispatch));
             return;
         }
 
@@ -297,8 +329,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             observation.VehicleIdentity,
             guard.Generation,
             guard.InputRevision);
-        _pendingCounts.Enqueue(new PendingPublication(counted, receivedEvent, guard));
+        _pendingCounts.Enqueue(new PendingPublication(counted, receivedEvent, guard, enqueueBusDispatch));
     }
+
+    private static FeedbackReceivedEvent CreateReceivedEvent(FeedbackRawObservation observation, uint inPort) =>
+        new(
+            checked((int)inPort),
+            observation.CorrelationId,
+            observation.SourceType,
+            observation.VehicleIdentity.LocomotiveId);
 
     private void PublishPendingCounts()
     {
@@ -337,8 +376,30 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
             if (shouldPublishBusEvent && next.BusEvent is { } busEvent)
             {
-                PublishBusEvent(busEvent);
+                if (next.EnqueueBusDispatch is { } enqueue)
+                {
+                    var guardToCheck = next.Guard;
+                    enqueue(() =>
+                    {
+                        if (guardToCheck is not { } g || IsGuardCurrent(g))
+                        {
+                            PublishBusEvent(busEvent);
+                        }
+                    });
+                }
+                else
+                {
+                    PublishBusEvent(busEvent);
+                }
             }
+        }
+    }
+
+    private bool IsGuardCurrent(ObservationGuard guard)
+    {
+        lock (_sync)
+        {
+            return IsGuardCurrentLocked(guard);
         }
     }
 
@@ -424,6 +485,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _disposed = true;
             _pendingCounts.Clear();
             _feedbackBeforeLoad.Clear();
+            _configuredOccupancyContributorsByPort.Clear();
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
             _journeyFeedbackHandler = null;
@@ -442,7 +504,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private sealed record PendingPublication(
         FeedbackCountedObservation? Counted,
         IEvent? BusEvent,
-        ObservationGuard? Guard = null);
+        ObservationGuard? Guard = null,
+        Func<Action, bool>? EnqueueBusDispatch = null);
 
     private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);
 }

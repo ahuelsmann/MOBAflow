@@ -87,7 +87,23 @@ public partial class Z21 : IZ21, IAsyncDisposable
     // 2. _sendLock (protects individual UDP send operations)
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
+    private readonly Lock _feedbackStateSync = new();
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
+
+    internal bool TryEnqueueRBusDispatch(Action publish) =>
+        _eventPipeline.TryEnqueueDispatch("RBusFeedback", publish);
+
+    internal int[] GetActiveRBusInPorts()
+    {
+        lock (_feedbackStateSync)
+        {
+            return _feedbackStatesByGroup.Values
+                .SelectMany(ports => ports)
+                .Distinct()
+                .Order()
+                .ToArray();
+        }
+    }
 
     private bool _disposed;
     private bool _isConnected;
@@ -241,6 +257,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
             var wasConnected = _isConnected;
             _isConnected = false;
             _keepAliveFailures = 0;
+            lock (_feedbackStateSync)
+            {
+                _feedbackStatesByGroup.Clear();
+            }
 
             if (wasConnected)
             {

@@ -80,6 +80,33 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         ArgumentNullException.ThrowIfNull(bindings);
     }
 
+    internal void SeedInitialOccupancy()
+    {
+        if (IsDisposed() || _z21 is not Z21 concreteZ21)
+        {
+            return;
+        }
+
+        foreach (var rawInPort in concreteZ21.GetActiveRBusInPorts())
+        {
+            if (rawInPort <= 0 || IsDisposed())
+            {
+                continue;
+            }
+
+            var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
+            foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
+            {
+                OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
+                    SourceInstanceId,
+                    mappedInPort,
+                    IsOccupied: true,
+                    Guid.NewGuid(),
+                    channel));
+            }
+        }
+    }
+
     public void Dispose()
     {
         lock (_sync)
