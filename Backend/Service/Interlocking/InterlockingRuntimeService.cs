@@ -32,6 +32,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private readonly HashSet<(int InPort, Guid CorrelationId)> _processedFeedbackObservations = [];
 
     private InterlockingDefinition? _definition;
+    private Guid? _activeProjectId;
     private SemanticTurnoutRuntimeCoordinator? _coordinator;
     private List<TurnoutInfoChangedEvent>? _deferredTurnoutObservations;
     private CancellationTokenSource _projectCancellation = new();
@@ -78,7 +79,13 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         get { lock (_stateSync) return _isSynchronized; }
     }
 
-    public async Task ActivateAsync(InterlockingDefinition definition, CancellationToken cancellationToken = default)
+    public Task ActivateAsync(InterlockingDefinition definition, CancellationToken cancellationToken = default) =>
+        ActivateAsyncCore(definition, projectId: null, cancellationToken);
+
+    public Task ActivateAsync(InterlockingDefinition definition, Guid projectId, CancellationToken cancellationToken = default) =>
+        ActivateAsyncCore(definition, projectId, cancellationToken);
+
+    private async Task ActivateAsyncCore(InterlockingDefinition definition, Guid? projectId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(definition);
         var coordinator = new SemanticTurnoutRuntimeCoordinator(
@@ -94,6 +101,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 previous = _projectCancellation;
                 _projectCancellation = new CancellationTokenSource();
                 _definition = definition;
+                _activeProjectId = projectId;
                 _coordinator = coordinator;
                 RearmExpiryTimerLocked();
                 _deferredTurnoutObservations = null;
@@ -401,6 +409,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         lock (_stateSync)
         {
             if (_definition == null || observation.CorrelationId == Guid.Empty ||
+                (_activeProjectId is { } activeProjectId && observation.ProjectId is { } eventProjectId && activeProjectId != eventProjectId) ||
                 !_processedFeedbackObservations.Add((observation.InPort, observation.CorrelationId)))
                 return Task.CompletedTask;
             _processedObservations.Add(observation.CorrelationId);

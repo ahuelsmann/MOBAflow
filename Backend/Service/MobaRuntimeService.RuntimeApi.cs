@@ -109,7 +109,14 @@ public sealed partial class MobaRuntimeService
         var nextContext = new ActiveProjectContext(activeProject, journeyManager);
         ReplaceActiveProjectContext(nextContext);
 
-        await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, cancellationToken).ConfigureAwait(false);
+        if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
+        {
+            await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, cancellationToken).ConfigureAwait(false);
+        }
         // Activate interlocking before configuring/seeding sources so cached R-BUS occupancy seeds
         // into the live interlocking state (including retained Z21 sources).
         await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, publishSnapshot: false, seedRetainedOccupancy: true, CancellationToken.None).ConfigureAwait(false);

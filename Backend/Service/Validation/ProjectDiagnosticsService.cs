@@ -7,6 +7,7 @@ using Domain;
 using Feedback;
 using Interface;
 using Moba.Feedback.Base;
+using System.Globalization;
 
 public enum ProjectDiagnosticSeverity
 {
@@ -302,10 +303,29 @@ public sealed class ProjectDiagnosticsService(
                 }
                 else
                 {
-                    var normalizedChannel = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase)
-                        ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
-                        : mapping.TechnicalChannel.Trim();
-                    channelEntries.Add((instanceId, normalizedChannel, source));
+                    var trimmedChannel = mapping.TechnicalChannel.Trim();
+                    var isZ21RBus = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase);
+                    if (isZ21RBus
+                        && (!int.TryParse(trimmedChannel, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rawChannel)
+                            || rawChannel < 1))
+                    {
+                        diagnostics.Add(new ProjectDiagnostic(
+                            $"feedback:channel:invalid-z21:{source.Id:N}:{index}",
+                            ProjectDiagnosticSeverity.Error,
+                            "Feedback",
+                            $"Feedback source '{displayName}' maps invalid Z21 R-BUS channel '{mapping.TechnicalChannel}'. Technical channels for '{Z21OccupancyFeedbackSource.ProviderKeyName}' must be positive integers (>= 1).",
+                            [source.Id])
+                        {
+                            RuleCode = "FB009"
+                        });
+                    }
+                    else
+                    {
+                        var normalizedChannel = isZ21RBus
+                            ? Z21OccupancyFeedbackSource.NormalizeChannelKey(trimmedChannel)
+                            : trimmedChannel;
+                        channelEntries.Add((instanceId, normalizedChannel, source));
+                    }
                 }
 
                 if (mapping.InPort == 0)

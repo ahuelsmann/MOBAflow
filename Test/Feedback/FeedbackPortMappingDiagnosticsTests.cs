@@ -210,6 +210,37 @@ internal sealed class FeedbackPortMappingDiagnosticsTests
         }
     }
 
+    [TestCase("zone-1", TestName = "{m}(non_numeric_channel)")]
+    [TestCase("0", TestName = "{m}(zero_channel)")]
+    public void Analyze_InvalidZ21RBusChannel_EmitsError(string invalidChannel)
+    {
+        var project = new Project
+        {
+            Name = "Invalid Z21 Channel",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-bad",
+                    Name = "Bad Z21",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = invalidChannel, InPort = 1 }]
+                }
+            ]
+        };
+
+        var service = CreateDiagnosticsService(countOfFeedbackPoints: 16);
+        var diagnostics = service.Analyze(project);
+        var error = diagnostics.Single(d => d.RuleCode == "FB009");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(error.Severity, Is.EqualTo(ProjectDiagnosticSeverity.Error));
+            Assert.That(error.Message, Does.Contain(invalidChannel));
+        }
+    }
+
     private static ProjectDiagnosticsService CreateDiagnosticsService(int countOfFeedbackPoints)
     {
         var settings = new AppSettings();

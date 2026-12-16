@@ -16,10 +16,11 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
     private readonly Lock _sync = new();
     private readonly Dictionary<string, uint[]> _channelToInPorts;
     private readonly Dictionary<string, ChannelDeduplicationState> _channelStates = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Queue<(FeedbackRawObservation? Observation, FeedbackOccupancyChanged? Occupancy)> _pendingNotifications = new();
+    private readonly Queue<(FeedbackRawObservation? Observation, FeedbackOccupancyChanged? Occupancy, FeedbackSourceHealth? Health, long ConnectionEpoch)> _pendingNotifications = new();
 
     private FeedbackVehicleBinding[] _vehicleBindings;
     private FeedbackSourceHealth _currentHealth;
+    private long _connectionEpoch;
     private bool _disposed;
     private bool _drainingNotifications;
 
@@ -90,7 +91,6 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
 
     public void SetHealth(FeedbackSourceConnectionState state, string? errorCode = null, string? errorMessage = null)
     {
-        FeedbackSourceHealth updated;
         lock (_sync)
         {
             if (_disposed)
@@ -105,10 +105,24 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             }
 
             _currentHealth = candidate;
-            updated = candidate;
+            _connectionEpoch++;
+
+            // Discard queued observations/clear edges from the previous connection state so a
+            // buffered frame can never re-establish occupancy after a fault or disconnect.
+            if (state != FeedbackSourceConnectionState.Connected && _pendingNotifications.Count > 0)
+            {
+                var retainedHealth = _pendingNotifications.Where(item => item.Health is not null).ToArray();
+                _pendingNotifications.Clear();
+                foreach (var item in retainedHealth)
+                {
+                    _pendingNotifications.Enqueue(item);
+                }
+            }
+
+            _pendingNotifications.Enqueue((null, null, candidate, _connectionEpoch));
         }
 
-        HealthChanged?.Invoke(updated);
+        DrainNotifications();
     }
 
     /// <summary>
@@ -149,7 +163,9 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                             inPort,
                             IsOccupied: false,
                             correlation,
-                            channelKey)));
+                            channelKey),
+                        Health: null,
+                        ConnectionEpoch: _connectionEpoch));
                     shouldDrain = true;
                 }
             }
@@ -297,7 +313,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                     : null;
                 if (observation is not null || occupancy is not null)
                 {
-                    _pendingNotifications.Enqueue((observation, occupancy));
+                    _pendingNotifications.Enqueue((observation, occupancy, null, _connectionEpoch));
                 }
             }
         }
@@ -317,29 +333,42 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             _drainingNotifications = true;
         }
 
+        var releasedOwnership = false;
         try
         {
             while (true)
             {
                 FeedbackRawObservation? observation;
                 FeedbackOccupancyChanged? occupancy;
+                FeedbackSourceHealth? health;
+                long epoch;
                 lock (_sync)
                 {
                     if (_disposed || !_pendingNotifications.TryDequeue(out var next))
                     {
+                        _drainingNotifications = false;
+                        releasedOwnership = true;
                         return;
                     }
 
                     observation = next.Observation;
                     occupancy = next.Occupancy;
+                    health = next.Health;
+                    epoch = next.ConnectionEpoch;
                 }
 
-                if (observation is not null)
+                if (health is not null)
+                {
+                    HealthChanged?.Invoke(health);
+                    continue;
+                }
+
+                if (observation is not null && IsFrameEpochCurrent(epoch))
                 {
                     ObservationProduced?.Invoke(observation);
                 }
 
-                if (occupancy is not null)
+                if (occupancy is not null && IsFrameEpochCurrent(epoch))
                 {
                     OccupancyChanged?.Invoke(occupancy);
                 }
@@ -347,10 +376,23 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         }
         finally
         {
-            lock (_sync)
+            if (!releasedOwnership)
             {
-                _drainingNotifications = false;
+                lock (_sync)
+                {
+                    _drainingNotifications = false;
+                }
             }
+        }
+    }
+
+    private bool IsFrameEpochCurrent(long epoch)
+    {
+        lock (_sync)
+        {
+            return !_disposed
+                && _currentHealth.State == FeedbackSourceConnectionState.Connected
+                && epoch == _connectionEpoch;
         }
     }
 

@@ -79,7 +79,14 @@ public sealed partial class InPortCounterService
 
             foreach (var source in sourcesToDispose)
             {
-                source.Dispose();
+                try
+                {
+                    source.Dispose();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    LogFeedbackProviderLifecycleFailed(_logger, ex, source.SourceInstanceId, "dispose");
+                }
             }
 
             // The store swap is committed. Finish its load so the runtime can activate the same project,
@@ -281,27 +288,7 @@ public sealed partial class InPortCounterService
         // added sources never race with retired entries sharing the same SourceInstanceId.
         // Failed occupancy/camera sources wrapped in NullFeedbackSource retain their configured
         // ports so healthy sibling detectors on shared InPorts cannot report Free unconfirmed.
-        _configuredOccupancyContributorsByPort.Clear();
-        foreach (var entry in _activeSources)
-        {
-            var participatesInOccupancy = entry.Source.Capabilities.SupportsOccupancyState
-                || (entry.Source is NullFeedbackSource && entry.ConfiguredSourceType != FeedbackSourceType.Rfid);
-            if (!participatesInOccupancy || entry.PortMappings is null)
-            {
-                continue;
-            }
-
-            foreach (var mapping in entry.PortMappings)
-            {
-                if (mapping is not null && mapping.InPort > 0)
-                {
-                    AddContributor(
-                        _configuredOccupancyContributorsByPort,
-                        mapping.InPort,
-                        CreateContributor(entry.SourceInstanceId, NormalizeSourceChannel(entry.Source, mapping.TechnicalChannel)));
-                }
-            }
-        }
+        RebuildConfiguredOccupancyContributorsLocked();
 
         var portsToReconcile = isProjectSwitch
             ? observedPorts.Order()
@@ -434,7 +421,13 @@ public sealed partial class InPortCounterService
                 var isZ21Backed = IsPortZ21BackedLocked(inPort, registration.Source is Z21OccupancyFeedbackSource);
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
-                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: true, correlationId, SourceType: sourceType, IsZ21Backed: isZ21Backed),
+                    new FeedbackStateChangedEvent(
+                        checked((int)inPort),
+                        IsActive: true,
+                        correlationId,
+                        SourceType: sourceType,
+                        IsZ21Backed: isZ21Backed,
+                        ProjectId: ResolveCurrentProjectIdLocked()),
                     EnqueueBusDispatch: enqueue,
                     OccupancyGuard: orderGuard));
             }
@@ -460,8 +453,21 @@ public sealed partial class InPortCounterService
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
                     allConfiguredClear
-                        ? new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, correlationId, SourceType: sourceType, IsZ21Backed: isZ21Backed)
-                        : new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, correlationId, IsInvalidated: true, SourceType: sourceType, IsZ21Backed: isZ21Backed),
+                        ? new FeedbackStateChangedEvent(
+                            checked((int)inPort),
+                            IsActive: false,
+                            correlationId,
+                            SourceType: sourceType,
+                            IsZ21Backed: isZ21Backed,
+                            ProjectId: ResolveCurrentProjectIdLocked())
+                        : new FeedbackStateChangedEvent(
+                            checked((int)inPort),
+                            IsActive: false,
+                            correlationId,
+                            IsInvalidated: true,
+                            SourceType: sourceType,
+                            IsZ21Backed: isZ21Backed,
+                            ProjectId: ResolveCurrentProjectIdLocked()),
                     EnqueueBusDispatch: enqueue,
                     OccupancyGuard: orderGuard));
             }
@@ -555,7 +561,13 @@ public sealed partial class InPortCounterService
             var isZ21Backed = IsPortZ21BackedLocked(inPort, fallback: false);
             _pendingCounts.Enqueue(new PendingPublication(
                 null,
-                new FeedbackStateChangedEvent(checked((int)inPort), IsActive: true, Guid.NewGuid(), SourceType: occType, IsZ21Backed: isZ21Backed),
+                new FeedbackStateChangedEvent(
+                    checked((int)inPort),
+                    IsActive: true,
+                    Guid.NewGuid(),
+                    SourceType: occType,
+                    IsZ21Backed: isZ21Backed,
+                    ProjectId: ResolveCurrentProjectIdLocked()),
                 EnqueueBusDispatch: enqueueBusDispatch,
                 OccupancyGuard: orderGuard));
             return;
@@ -571,10 +583,51 @@ public sealed partial class InPortCounterService
         _pendingCounts.Enqueue(new PendingPublication(
             null,
             allRemainingConfiguredClear
-                ? new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), SourceType: clearType, IsZ21Backed: clearZ21Backed)
-                : new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true, SourceType: clearType, IsZ21Backed: clearZ21Backed),
+                ? new FeedbackStateChangedEvent(
+                    checked((int)inPort),
+                    IsActive: false,
+                    Guid.NewGuid(),
+                    SourceType: clearType,
+                    IsZ21Backed: clearZ21Backed,
+                    ProjectId: ResolveCurrentProjectIdLocked())
+                : new FeedbackStateChangedEvent(
+                    checked((int)inPort),
+                    IsActive: false,
+                    Guid.NewGuid(),
+                    IsInvalidated: true,
+                    SourceType: clearType,
+                    IsZ21Backed: clearZ21Backed,
+                    ProjectId: ResolveCurrentProjectIdLocked()),
             EnqueueBusDispatch: enqueueBusDispatch,
             OccupancyGuard: orderGuard));
+    }
+
+    private Guid? ResolveCurrentProjectIdLocked() =>
+        _counterProjectId ?? _configuredProjectId;
+
+    private void RebuildConfiguredOccupancyContributorsLocked()
+    {
+        _configuredOccupancyContributorsByPort.Clear();
+        foreach (var entry in _activeSources)
+        {
+            var participatesInOccupancy = entry.Source.Capabilities.SupportsOccupancyState
+                || (entry.Source is NullFeedbackSource && entry.ConfiguredSourceType != FeedbackSourceType.Rfid);
+            if (!participatesInOccupancy || entry.PortMappings is null)
+            {
+                continue;
+            }
+
+            foreach (var mapping in entry.PortMappings)
+            {
+                if (mapping is not null && mapping.InPort > 0)
+                {
+                    AddContributor(
+                        _configuredOccupancyContributorsByPort,
+                        mapping.InPort,
+                        CreateContributor(entry.SourceInstanceId, NormalizeSourceChannel(entry.Source, mapping.TechnicalChannel)));
+                }
+            }
+        }
     }
 
     private static bool TryResolveOccupancyContributorLocked(

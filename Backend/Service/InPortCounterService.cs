@@ -231,7 +231,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private void OnObservationProducedCore(ActiveSourceRegistration? registration, FeedbackRawObservation observation)
     {
         ArgumentNullException.ThrowIfNull(observation);
-        var nowUtc = _timeProvider.GetUtcNow();
+        DateTimeOffset nowUtc;
         bool startPublishing;
         lock (_sync)
         {
@@ -243,6 +243,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             {
                 return;
             }
+
+            nowUtc = _timeProvider.GetUtcNow();
 
             if (!_initialized)
             {
@@ -343,6 +345,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
     private void PublishPendingCounts()
     {
+        var releasedOwnership = false;
         try
         {
             while (true)
@@ -356,6 +359,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                     if (!_pendingCounts.TryDequeue(out next))
                     {
                         _publishingCounts = false;
+                        releasedOwnership = true;
                         return;
                     }
 
@@ -403,9 +407,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
         finally
         {
-            lock (_sync)
+            if (!releasedOwnership)
             {
-                _publishingCounts = false;
+                lock (_sync)
+                {
+                    _publishingCounts = false;
+                }
             }
         }
     }

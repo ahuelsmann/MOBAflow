@@ -155,6 +155,28 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 })
                 .ToArray();
 
+            if (isZ21RBus)
+            {
+                var invalidZ21Channel = definition.PortMappings
+                    .Where(mapping => !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
+                    .Select(mapping => mapping.TechnicalChannel.Trim())
+                    .FirstOrDefault(channel =>
+                        !int.TryParse(channel, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                        || parsed < 1);
+                if (invalidZ21Channel is not null)
+                {
+                    plans.Add(CreateFaultedPlan(
+                        instanceId,
+                        displayName,
+                        definition.SourceType,
+                        vehicleBindings,
+                        "feedback.invalid_technical_channel",
+                        $"Z21 R-BUS technical channel '{invalidZ21Channel}' on '{displayName}' must be a positive integer (>= 1).",
+                        validMappings));
+                    continue;
+                }
+            }
+
             var duplicateChannel = definition.PortMappings
                 .Where(mapping => !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
                 .Select(mapping => isZ21RBus
@@ -354,7 +376,13 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         string errorMessage,
         IReadOnlyList<FeedbackPortMapping>? portMappings = null)
     {
-        var fingerprint = $"fault:{errorCode}:{errorMessage}";
+        var mappingSignature = portMappings is null
+            ? string.Empty
+            : string.Join('|', portMappings
+                .OrderBy(m => m.InPort)
+                .ThenBy(m => m.TechnicalChannel, StringComparer.Ordinal)
+                .Select(m => $"{m.TechnicalChannel?.Trim() ?? string.Empty}->{m.InPort}:{(m.AllowSharedInPort ? 'S' : 'E')}"));
+        var fingerprint = $"fault:{(int)sourceType}:{errorCode}:{errorMessage}:{mappingSignature}";
         var health = new FeedbackSourceHealth(displayName, FeedbackSourceConnectionState.Faulted, errorCode, errorMessage);
         return new FeedbackSourceBindingPlan(
             instanceId,

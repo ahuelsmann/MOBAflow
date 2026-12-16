@@ -20,6 +20,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
     private readonly bool _isDefaultOneToOne;
     private readonly Dictionary<string, uint[]> _channelToInPorts;
     private readonly (int RawInPort, string Channel, uint LogicalInPort)[] _sharedExplicitMappings;
+    private readonly Dictionary<int, long> _liveSequenceByGroup = [];
     private FeedbackSourceHealth _currentHealth;
     private bool _disposed;
 
@@ -109,19 +110,38 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
-        foreach (var (groupNumber, activePorts) in concreteZ21.GetReportedRBusGroups())
+        Dictionary<int, long> baselineSequences;
+        lock (_sync)
         {
-            if (IsDisposed())
+            if (_disposed)
             {
                 return;
             }
 
+            baselineSequences = new Dictionary<int, long>(_liveSequenceByGroup);
+        }
+
+        foreach (var (groupNumber, activePorts) in concreteZ21.GetReportedRBusGroups())
+        {
+            if (IsDisposed() || !IsSeedGroupCurrent(groupNumber, baselineSequences))
+            {
+                continue;
+            }
+
             foreach (var rawInPort in activePorts)
             {
+                if (!IsSeedGroupCurrent(groupNumber, baselineSequences))
+                {
+                    break;
+                }
+
                 EmitOccupiedSnapshotOnly(rawInPort, Guid.NewGuid());
             }
 
-            EmitSharedClearSnapshotsForGroup(groupNumber, activePorts.ToHashSet());
+            if (IsSeedGroupCurrent(groupNumber, baselineSequences))
+            {
+                EmitSharedClearSnapshotsForGroup(groupNumber, activePorts.ToHashSet());
+            }
         }
     }
 
@@ -155,6 +175,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        RecordLiveGroupActivity((rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup);
         EmitOccupiedSnapshotOnly(rawInPort, correlationId == Guid.Empty ? Guid.NewGuid() : correlationId);
     }
 
@@ -165,6 +186,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        RecordLiveGroupActivity(groupNumber);
         EmitSharedClearSnapshotsForGroup(groupNumber, activeRawPorts);
     }
 
@@ -213,6 +235,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        RecordLiveGroupActivity((feedback.InPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup);
         var channel = feedback.InPort.ToString(CultureInfo.InvariantCulture);
         foreach (var mappedInPort in ResolveMappedPorts(feedback.InPort))
         {
@@ -239,6 +262,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        RecordLiveGroupActivity((rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup);
         var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
         var resolvedCorrelation = correlationId == Guid.Empty ? Guid.NewGuid() : correlationId;
         foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
@@ -249,6 +273,23 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 IsOccupied: false,
                 resolvedCorrelation,
                 channel));
+        }
+    }
+
+    private void RecordLiveGroupActivity(int groupNumber)
+    {
+        lock (_sync)
+        {
+            _liveSequenceByGroup[groupNumber] = _liveSequenceByGroup.GetValueOrDefault(groupNumber) + 1;
+        }
+    }
+
+    private bool IsSeedGroupCurrent(int groupNumber, IReadOnlyDictionary<int, long> baselineSequences)
+    {
+        lock (_sync)
+        {
+            return !_disposed
+                && _liveSequenceByGroup.GetValueOrDefault(groupNumber) == baselineSequences.GetValueOrDefault(groupNumber);
         }
     }
 

@@ -164,12 +164,19 @@ public sealed partial class InPortCounterService
                 _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
-                    new FeedbackStateChangedEvent(checked((int)inPort), IsActive: false, Guid.NewGuid(), IsInvalidated: true)));
+                    new FeedbackStateChangedEvent(
+                        checked((int)inPort),
+                        IsActive: false,
+                        Guid.NewGuid(),
+                        IsInvalidated: true,
+                        ProjectId: ResolveCurrentProjectIdLocked())));
             }
         }
 
         for (uint inPort = 1; inPort <= count; inPort++)
             _counters.TryAdd(inPort, new InPortCounterSnapshot(inPort, 0, null, null));
+
+        RebuildConfiguredOccupancyContributorsLocked();
     }
 
     // Only one writer runs. While it is busy, retain the latest complete snapshot.
