@@ -81,11 +81,11 @@ internal class Z21UnitTests
         fakeUdp.RaiseReceived(CreateRBusPacket(0x00));
         await z21.DisposeAsync();
 
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(observations, Is.EqualTo(new[] { (1, true), (1, false) }));
             Assert.That(busStateEvents, Is.Empty, "Raw Z21 R-BUS packets must route through InPortCounterService.");
-        });
+        }
     }
 
     [Test]

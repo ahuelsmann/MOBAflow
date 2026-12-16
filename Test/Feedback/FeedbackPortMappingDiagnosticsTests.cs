@@ -2,7 +2,6 @@
 namespace Moba.Test.Feedback;
 
 using Moba.Backend.Service.Feedback;
-using Moba.Backend.Service.Interlocking;
 using Moba.Backend.Service.Validation;
 using Moba.Common.Configuration;
 using Moba.Common.Multiplex;

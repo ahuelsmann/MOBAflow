@@ -55,7 +55,14 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1003",
       "path": "Backend/Interface/IZ21.cs",
-      "count": 7
+      "count": 8
+    },
+    {
+      "project": "Backend",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1003",
+      "path": "Backend/Service/InPortCounterService.cs",
+      "count": 1
     },
     {
       "project": "Backend",
@@ -97,7 +104,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1031",
       "path": "Backend/Service/InPortCounterService.cs",
-      "count": 2
+      "count": 3
     },
     {
       "project": "Backend",
@@ -216,13 +223,6 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1062",
       "path": "Backend/FeedbackResult.cs",
-      "count": 1
-    },
-    {
-      "project": "Backend",
-      "targetFramework": "net10.0",
-      "ruleId": "CA1062",
-      "path": "Backend/Manager/PlatformManager.cs",
       "count": 1
     },
     {
@@ -495,6 +495,13 @@
       "project": "Backend",
       "targetFramework": "net10.0",
       "ruleId": "CA1716",
+      "path": "Backend/Interface/IZ21.cs",
+      "count": 1
+    },
+    {
+      "project": "Backend",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1724",
       "path": "Backend/Interface/IZ21.cs",
       "count": 1
     },
@@ -1384,6 +1391,13 @@
       "project": "Domain",
       "targetFramework": "net10.0",
       "ruleId": "CA1002",
+      "path": "Domain/FeedbackSourceDefinition.cs",
+      "count": 1
+    },
+    {
+      "project": "Domain",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1002",
       "path": "Domain/Interlocking/InterlockingDefinition.cs",
       "count": 13
     },
@@ -1434,7 +1448,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1002",
       "path": "Domain/Project.cs",
-      "count": 11
+      "count": 13
     },
     {
       "project": "Domain",
@@ -1552,6 +1566,13 @@
       "project": "Domain",
       "targetFramework": "net10.0",
       "ruleId": "CA2227",
+      "path": "Domain/FeedbackSourceDefinition.cs",
+      "count": 1
+    },
+    {
+      "project": "Domain",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2227",
       "path": "Domain/Interlocking/InterlockingDefinition.cs",
       "count": 13
     },
@@ -1602,7 +1623,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2227",
       "path": "Domain/Project.cs",
-      "count": 11
+      "count": 13
     },
     {
       "project": "Domain",
@@ -1679,6 +1700,20 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE2002",
       "path": "Domain/City.cs",
+      "count": 1
+    },
+    {
+      "project": "Feedback.Base",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1003",
+      "path": "Feedback.Base/IFeedbackSource.cs",
+      "count": 3
+    },
+    {
+      "project": "Feedback.Base",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1014",
+      "path": "<no-location>",
       "count": 1
     },
     {
@@ -4339,6 +4374,48 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1812",
       "path": "Test/Domain/WorkflowTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/FeedbackContractsTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/FeedbackPortMappingDiagnosticsTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/InPortCounterNormalizationTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/ModularFeedbackAcceptanceTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/SimulatedFeedbackSourcesTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/UnifiedFeedbackConsumersTests.cs",
       "count": 1
     },
     {

@@ -2,8 +2,6 @@
 
 namespace Moba.Backend;
 
-using Common.Events;
-
 using Microsoft.Extensions.Logging;
 
 using Protocol;

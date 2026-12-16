@@ -140,7 +140,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         }
     }
 
-    private IEnumerable<uint> ResolveMappedPorts(int rawInPort)
+    private uint[] ResolveMappedPorts(int rawInPort)
     {
         var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
         if (_channelToInPorts.TryGetValue(channel, out var mapped))
@@ -163,7 +163,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
     private void UpdateHealth(bool isConnected)
     {
-        FeedbackSourceHealth? updated = null;
+        FeedbackSourceHealth updated;
         lock (_sync)
         {
             if (_disposed)

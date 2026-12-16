@@ -4,7 +4,6 @@ namespace Moba.Test.Feedback;
 using Moba.Backend;
 using Moba.Backend.Interface;
 using Moba.Backend.Manager;
-using Moba.Backend.Network;
 using Moba.Backend.Service;
 using Moba.Backend.Service.Feedback;
 using Moba.Backend.Service.ProjectRuntimes;
@@ -30,8 +29,8 @@ internal sealed class InPortCounterNormalizationTests
             Z21OccupancyFeedbackSource.DefaultDisplayName,
             FeedbackSourceType.Occupancy,
             Z21OccupancyFeedbackSource.ProviderKeyName,
-            [new FeedbackPortMapping { TechnicalChannel = "2", InPort = 2 }],
-            [],
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "2", InPort = 2 }],
+            Array.Empty<FeedbackVehicleBinding>(),
             TimeSpan.Zero,
             "fp");
 
@@ -77,6 +76,7 @@ internal sealed class InPortCounterNormalizationTests
                 new EventBus(NullLogger<EventBus>.Instance),
                 action => action()),
             _ => created++ == 0 ? z21A.Object : z21B.Object);
+        await using var registryLifetime = registry.ConfigureAwait(false);
 
         var services = new ProjectRuntimeServices
         {
@@ -100,18 +100,20 @@ internal sealed class InPortCounterNormalizationTests
         };
 
         var factory = new ProjectRuntimeFactory(registry, services);
-        await using var runtimeA = factory.Create(projectA);
-        await using var runtimeB = factory.Create(projectB);
+        var runtimeA = factory.Create(projectA);
+        await using var runtimeALifetime = runtimeA.ConfigureAwait(false);
+        var runtimeB = factory.Create(projectB);
+        await using var runtimeBLifetime = runtimeB.ConfigureAwait(false);
 
-        await runtimeA.StartAsync();
-        await runtimeB.StartAsync();
+        await runtimeA.StartAsync().ConfigureAwait(false);
+        await runtimeB.StartAsync().ConfigureAwait(false);
 
-        z21A.Raise(x => x.Received += null, new FeedbackResult(CreateRBusPacket(1)));
+        RaiseZ21RBus(z21A, 1);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(runtimeA.Runtime.Current.InPortCounters.Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
-            Assert.That(runtimeB.Runtime.Current.InPortCounters.Single(c => c.InPort == 1).Count, Is.EqualTo(0UL));
+            Assert.That(runtimeB.Runtime.Current.InPortCounters.Single(c => c.InPort == 1).Count, Is.Zero);
         }
     }
 
@@ -131,7 +133,7 @@ internal sealed class InPortCounterNormalizationTests
             });
 
         var settings = new AppSettings { Counter = { CountOfFeedbackPoints = 4, UseTimerFilter = false } };
-        using var counters = TestRuntimes.Counters(Mock.Of<IZ21>(), settings, providers: [provider.Object]);
+        using var counters = TestRuntimes.Counters(Mock.Of<IZ21>(), settings, providers: (IFeedbackSourceProvider[])[provider.Object]);
 
         var projectA = new Project
         {
@@ -149,12 +151,12 @@ internal sealed class InPortCounterNormalizationTests
             ]
         };
 
-        await counters.ConfigureProjectSourcesAsync(projectA);
+        await counters.ConfigureProjectSourcesAsync(projectA).ConfigureAwait(false);
         Assert.That(created, Has.Count.EqualTo(1));
 
         // Routine update: add vehicle binding without changing source definition.
         projectA.FeedbackVehicleBindings.Add(new FeedbackVehicleBinding { RawIdentifier = "TAG-1", LocomotiveId = Guid.NewGuid() });
-        await counters.ConfigureProjectSourcesAsync(projectA);
+        await counters.ConfigureProjectSourcesAsync(projectA).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -180,7 +182,7 @@ internal sealed class InPortCounterNormalizationTests
             ]
         };
 
-        await counters.ConfigureProjectSourcesAsync(projectB);
+        await counters.ConfigureProjectSourcesAsync(projectB).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -199,22 +201,23 @@ internal sealed class InPortCounterNormalizationTests
         var store = new DeferredInPortCounterStore();
         var z21 = new Mock<IZ21>();
         var settings = new AppSettings { Counter = { CountOfFeedbackPoints = 2, UseTimerFilter = false } };
-        await using var counters = TestRuntimes.Counters(z21.Object, settings, clock, projectStoreFactory: _ => store);
+        var counters = TestRuntimes.Counters(z21.Object, settings, clock, projectStoreFactory: _ => store);
+        await using var countersLifetime = counters.ConfigureAwait(false);
 
         // Before project selection, mobile PerProject counters must not count incoming Z21 signals.
-        z21.Raise(x => x.Received += null, new FeedbackResult(CreateRBusPacket(1)));
+        RaiseZ21RBus(z21, 1);
         Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
 
         var projectId = Guid.NewGuid();
         var selectTask = counters.SelectProjectAsync(projectId);
-        await store.LoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await counters.ConfigureProjectSourcesAsync(new Project { Id = projectId });
+        await store.LoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        await counters.ConfigureProjectSourcesAsync(new Project { Id = projectId }).ConfigureAwait(false);
 
         // Observation arriving while store is still loading must be buffered with UTC intake time.
-        z21.Raise(x => x.Received += null, new FeedbackResult(CreateRBusPacket(1)));
+        RaiseZ21RBus(z21, 1);
         clock.Advance(TimeSpan.FromSeconds(30));
         store.CompleteLoad(new Dictionary<uint, ulong> { [1] = 5 });
-        await selectTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await selectTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         var snapshot = counters.GetSnapshot().Single(c => c.InPort == 1);
         using (Assert.EnterMultipleScope())
@@ -253,8 +256,8 @@ internal sealed class InPortCounterNormalizationTests
         var updated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         manager.FeedbackReceived += (_, _) => updated.TrySetResult();
 
-        z21.Raise(x => x.Received += null, new FeedbackResult(CreateRBusPacket(1)));
-        await updated.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        RaiseZ21RBus(z21, 1);
+        await updated.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         var state = manager.GetState(journey.Id);
         Assert.That(state?.LastFeedbackTime, Is.EqualTo(new DateTime(2026, 7, 1, 15, 0, 0)));
@@ -279,14 +282,17 @@ internal sealed class InPortCounterNormalizationTests
         }
     }
 
+    private static void RaiseZ21RBus(Mock<IZ21> z21, int inPort) =>
+        z21.Raise(x => x.Received += null, new FeedbackResult(CreateRBusPacket(inPort)));
+
     private static byte[] CreateRBusPacket(int inPort)
     {
         var offset = inPort - 1;
         var packet = new byte[15];
         packet[0] = 0x0F;
         packet[2] = 0x80;
-        packet[4] = (byte)(offset / 64);
-        packet[5 + (offset % 64 / 8)] = (byte)(1 << (offset % 8));
+        packet[4] = (byte)(offset / 80);
+        packet[5 + (offset % 80 / 8)] = (byte)(1 << (offset % 8));
         return packet;
     }
 

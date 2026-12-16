@@ -2,7 +2,6 @@
 namespace Moba.Test.Feedback;
 
 using Microsoft.Extensions.Logging.Abstractions;
-using Moba.Backend;
 using Moba.Backend.Interface;
 using Moba.Backend.Manager;
 using Moba.Backend.Service;
@@ -30,14 +29,14 @@ internal sealed class UnifiedFeedbackConsumersTests
         var z21 = TestRuntimes.CreateZ21(udp, eventBus);
         try
         {
-            var customSource = new ManualFeedbackSource("rfid-only", FeedbackSourceType.Rfid);
+            using var customSource = new ManualFeedbackSource("rfid-only", FeedbackSourceType.Rfid);
             var provider = new Mock<IFeedbackSourceProvider>();
             provider.SetupGet(p => p.ProviderKey).Returns("rfid-only");
             provider.SetupGet(p => p.SourceType).Returns(FeedbackSourceType.Rfid);
             provider.Setup(p => p.Create(It.IsAny<FeedbackSourceConfig>())).Returns(customSource);
 
             var settings = new AppSettings { Counter = { CountOfFeedbackPoints = 6, UseTimerFilter = false } };
-            using var counters = TestRuntimes.Counters(z21, settings, eventBus: eventBus, providers: [provider.Object]);
+            using var counters = TestRuntimes.Counters(z21, settings, eventBus: eventBus, providers: (IFeedbackSourceProvider[])[provider.Object]);
 
             var workflow = new Workflow { Name = "PlatformAnnouncement" };
             var station = new Station
@@ -84,12 +83,12 @@ internal sealed class UnifiedFeedbackConsumersTests
                 }
             };
 
-            await counters.ConfigureProjectSourcesAsync(project);
+            await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
 
             var trackId = Guid.NewGuid();
             var lookup = new Mock<ITrackFeedbackLookup>();
-            lookup.Setup(l => l.GetTrackIdsByFeedbackInPort(2)).Returns([trackId]);
-            lookup.Setup(l => l.GetTrackIdsByFeedbackInPort(5)).Returns([]);
+            lookup.Setup(l => l.GetTrackIdsByFeedbackInPort(2)).Returns((Guid[])[trackId]);
+            lookup.Setup(l => l.GetTrackIdsByFeedbackInPort(5)).Returns(Array.Empty<Guid>());
 
             var railroadState = new RailroadState();
             using var projector = new TrackPlanRailroadStateProjector(eventBus, lookup.Object, railroadState);
@@ -122,12 +121,13 @@ internal sealed class UnifiedFeedbackConsumersTests
                 TimeProvider.System);
             whistles.Activate(project);
 
-            await using var interlocking = new InterlockingRuntimeService(
+            var interlocking = new InterlockingRuntimeService(
                 z21,
                 eventBus,
                 TimeProvider.System,
                 NullLogger<InterlockingRuntimeService>.Instance);
-            await interlocking.ActivateAsync(project.Interlocking);
+            await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+            await interlocking.ActivateAsync(project.Interlocking).ConfigureAwait(false);
 
             var receivedEvents = new List<FeedbackReceivedEvent>();
             var stateEvents = new List<FeedbackStateChangedEvent>();
@@ -151,7 +151,7 @@ internal sealed class UnifiedFeedbackConsumersTests
             var correlationId = Guid.NewGuid();
             customSource.Emit(2, FeedbackVehicleIdentity.Known(locoId, "TAG-07"), correlationId);
             customSource.EmitOccupancy(2, isOccupied: true, correlationId);
-            await whistleFired.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await whistleFired.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
             var mapper = new Z21RecordingEventMapper();
             var recorded = mapper.Map(receivedEvents.Single());
@@ -176,7 +176,7 @@ internal sealed class UnifiedFeedbackConsumersTests
         }
         finally
         {
-            await z21.DisposeAsync();
+            await z21.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -204,7 +204,7 @@ internal sealed class UnifiedFeedbackConsumersTests
                 }
             ]
         };
-        await runtime.ActivateProjectAsync(project);
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
 
         var counted = new List<FeedbackCountedObservation>();
         var received = new List<FeedbackReceivedEvent>();
@@ -213,7 +213,7 @@ internal sealed class UnifiedFeedbackConsumersTests
         bus.Subscribe<FeedbackReceivedEvent>(received.Add);
         bus.Subscribe<FeedbackStateChangedEvent>(states.Add);
 
-        await runtime.SimulateFeedbackAsync(3);
+        await runtime.SimulateFeedbackAsync(3).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {

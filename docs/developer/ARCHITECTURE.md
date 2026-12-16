@@ -970,7 +970,10 @@ flowchart TD
 ```
 
 When a project leaves `Project.FeedbackSources` empty, `FeedbackSourceComposer` synthesizes a 1:1
-`Z21OccupancyFeedbackSource` bound to that project's `IZ21` connection lease. When explicit sources are configured,
+`Z21OccupancyFeedbackSource` over `1..AppSettings.Counter.CountOfFeedbackPoints` bound to that project's `IZ21`
+connection lease (forwarding decoded `FeedbackResult.InPort` values dynamically — any `1..160` R-BUS cap lives
+strictly in the Z21 R-BUS adapter, while `Feedback.Base` and `InPortCounterService` keep `uint InPort` open
+for larger address spaces such as CAN-BUS, LocoNet, and BiDiB). When explicit sources are configured,
 `InPortCounterService` reconciles active instances in place by `(SourceInstanceId, ConfigFingerprint)`, stamps
 `ObservedAtUtc` via `TimeProvider.GetUtcNow()`, enforces timer filtering and saturation, emits
 `FeedbackCountedObservation` and unified `EventBus` events, and projects `FeedbackSourceStatusSnapshot` health

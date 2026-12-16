@@ -76,10 +76,10 @@ public partial class InPortStatistic(IRuntimeCommandGateway commands) : Observab
     private bool _hasReceivedFirstLap;
 
     [ObservableProperty]
-    private FeedbackSourceType? _lastSourceType;
+    public partial FeedbackSourceType? LastSourceType { get; set; }
 
     [ObservableProperty]
-    private Guid? _lastLocomotiveId;
+    public partial Guid? LastLocomotiveId { get; set; }
 
     /// <summary>
     /// Progress as percentage (0.0 to 1.0) for ProgressBar binding.

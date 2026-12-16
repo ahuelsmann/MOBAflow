@@ -20,6 +20,9 @@ using Mocks;
 [TestFixture]
 internal sealed class Z21ReceiveTests
 {
+    private static readonly bool[] InitialExpectedOutput = [true];
+    private static readonly bool[] RepeatedExpectedOutputs = [false, true];
+
     private static readonly byte[] LocoInfoAddress3 =
     [
         0x0B, 0x00, 0x40, 0x00, 0xEF,
@@ -306,8 +309,8 @@ internal sealed class Z21ReceiveTests
         await harness.Z21.DisposeAsync().ConfigureAwait(false);
 
         var acceptedPairs = Z21EventPipeline.DefaultCapacity / 2;
-        var expectedOutputs = new[] { true }
-            .Concat(Enumerable.Repeat(new[] { false, true }, acceptedPairs).SelectMany(outputs => outputs));
+        var expectedOutputs = InitialExpectedOutput
+            .Concat(Enumerable.Repeat(RepeatedExpectedOutputs, acceptedPairs).SelectMany(outputs => outputs));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(duringOverload.QueueDepth, Is.EqualTo(Z21EventPipeline.DefaultCapacity));

@@ -57,14 +57,14 @@ internal sealed class SimulatedFeedbackSourcesTests
         var settings = CreateSettings(countOfFeedbackPoints: 8, useTimerFilter: false);
         var z21 = new Mock<IZ21>();
         var trackingProvider = new TrackingProvider(rfidProvider);
-        var trackingComposer = new FeedbackSourceComposer(z21.Object, settings, [trackingProvider]);
+        var trackingComposer = new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[trackingProvider]);
         var bus = new EventBus(NullLogger<EventBus>.Instance);
         using var trackedCounter = new InPortCounterService(
             trackingComposer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
         var observations = new List<FeedbackCountedObservation>();
         trackedCounter.Counted += (_, observation) => observations.Add(observation);
 
-        await trackedCounter.ConfigureProjectSourcesAsync(project);
+        await trackedCounter.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
         var source = (SimulatedRfidFeedbackSource)trackingProvider.CreatedSources.Single();
 
         // First read -> Count 1, Known identity
@@ -77,9 +77,12 @@ internal sealed class SimulatedFeedbackSourcesTests
         // Out-of-order older sequence -> dropped
         source.SubmitTagRead("ANT-1", "E0040150", sequence: 9);
 
-        Assert.That(CountFor(trackedCounter, 2), Is.EqualTo(1UL));
-        Assert.That(observations, Has.Count.EqualTo(1));
-        Assert.That(observations[0].VehicleIdentity, Is.EqualTo(FeedbackVehicleIdentity.Known(locomotive.Id, "E0040150")));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CountFor(trackedCounter, 2), Is.EqualTo(1UL));
+            Assert.That(observations, Has.Count.EqualTo(1));
+            Assert.That(observations[0].VehicleIdentity, Is.EqualTo(FeedbackVehicleIdentity.Known(locomotive.Id, "E0040150")));
+        }
 
         // Advance past coalescing window -> delayed genuinely new frame accepted in host arrival order
         timeProvider.Advance(TimeSpan.FromMilliseconds(700));
@@ -134,33 +137,42 @@ internal sealed class SimulatedFeedbackSourcesTests
         };
 
         using var counterService = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [cameraProvider]),
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[cameraProvider]),
             settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
         var counted = new List<FeedbackCountedObservation>();
         counterService.Counted += (_, obs) => counted.Add(obs);
 
-        await counterService.ConfigureProjectSourcesAsync(project);
+        await counterService.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
         var camera = (SimulatedCameraFeedbackSource)cameraProvider.CreatedSources.Single();
 
         // Multi-frame pass coalesces into 1 observation
-        camera.SubmitDetection("zone-a", ["BR 218"], sequence: 1);
+        camera.SubmitDetection("zone-a", (string[])["BR 218"], sequence: 1);
         timeProvider.Advance(TimeSpan.FromMilliseconds(300));
-        camera.SubmitDetection("zone-a", ["BR 218"], sequence: 2);
+        camera.SubmitDetection("zone-a", (string[])["BR 218"], sequence: 2);
         timeProvider.Advance(TimeSpan.FromMilliseconds(300));
-        camera.SubmitDetection("zone-a", ["BR 218"], sequence: 3);
+        camera.SubmitDetection("zone-a", (string[])["BR 218"], sequence: 3);
 
-        Assert.That(CountFor(counterService, 3), Is.EqualTo(1UL));
-        Assert.That(counted.Single().VehicleIdentity, Is.EqualTo(FeedbackVehicleIdentity.Known(loco.Id, "BR 218")));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CountFor(counterService, 3), Is.EqualTo(1UL));
+            Assert.That(counted.Single().VehicleIdentity, Is.EqualTo(FeedbackVehicleIdentity.Known(loco.Id, "BR 218")));
+        }
 
         // Clear zone (isPresent: false) emits unoccupied state without incrementing
-        camera.SubmitDetection("zone-a", [], sequence: 4, isPresent: false);
-        Assert.That(CountFor(counterService, 3), Is.EqualTo(1UL));
-        Assert.That(stateEvents.Last().IsActive, Is.False);
+        camera.SubmitDetection("zone-a", Array.Empty<string>(), sequence: 4, isPresent: false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CountFor(counterService, 3), Is.EqualTo(1UL));
+            Assert.That(stateEvents.Last().IsActive, Is.False);
+        }
 
         // Two distinct labels in the same frame resolve to Ambiguous
-        camera.SubmitDetection("zone-a", ["BR 218", "ICE 3"], sequence: 5);
-        Assert.That(CountFor(counterService, 3), Is.EqualTo(2UL));
-        Assert.That(counted.Last().VehicleIdentity.Kind, Is.EqualTo(FeedbackVehicleIdentityKind.Ambiguous));
+        camera.SubmitDetection("zone-a", (string[])["BR 218", "ICE 3"], sequence: 5);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CountFor(counterService, 3), Is.EqualTo(2UL));
+            Assert.That(counted.Last().VehicleIdentity.Kind, Is.EqualTo(FeedbackVehicleIdentityKind.Ambiguous));
+        }
     }
 
     [Test]
@@ -200,10 +212,10 @@ internal sealed class SimulatedFeedbackSourcesTests
         };
 
         using var counterService = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider]),
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider]),
             settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
 
-        await counterService.ConfigureProjectSourcesAsync(project);
+        await counterService.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
         var source = (SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single();
 
         source.SubmitTagRead("CH1", "TAG-A", sequence: 1);
@@ -217,7 +229,7 @@ internal sealed class SimulatedFeedbackSourcesTests
             LocomotiveId = loco2.Id,
             SourceType = FeedbackSourceType.Rfid
         });
-        await counterService.ConfigureProjectSourcesAsync(project);
+        await counterService.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
 
         // Source instance was retained in place (Create called only once).
         Assert.That(rfidProvider.CreateCount, Is.EqualTo(1));
@@ -273,12 +285,12 @@ internal sealed class SimulatedFeedbackSourcesTests
         };
 
         using var counterService = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider, cameraProvider]),
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider, cameraProvider]),
             settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
 
-        await counterService.ConfigureProjectSourcesAsync(unapprovedProject);
+        await counterService.ConfigureProjectSourcesAsync(unapprovedProject).ConfigureAwait(false);
 
-        var composedFaulted = new FeedbackSourceComposer(z21.Object, settings, [rfidProvider, cameraProvider])
+        var composedFaulted = new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider, cameraProvider])
             .Compose(unapprovedProject);
         using (Assert.EnterMultipleScope())
         {
@@ -295,12 +307,12 @@ internal sealed class SimulatedFeedbackSourcesTests
 
         // Now enable mutual AllowSharedInPort=true on both sources.
         unapprovedProject.FeedbackSources[1].PortMappings[0].AllowSharedInPort = true;
-        await counterService.ConfigureProjectSourcesAsync(unapprovedProject);
+        await counterService.ConfigureProjectSourcesAsync(unapprovedProject).ConfigureAwait(false);
 
         var rfid = (SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single();
         var cam = (SimulatedCameraFeedbackSource)cameraProvider.CreatedSources.Single();
         rfid.SubmitTagRead("A", "TAG-1", sequence: 1);
-        cam.SubmitDetection("Z", ["CAM-1"], sequence: 1);
+        cam.SubmitDetection("Z", (string[])["CAM-1"], sequence: 1);
 
         using (Assert.EnterMultipleScope())
         {
@@ -336,11 +348,11 @@ internal sealed class SimulatedFeedbackSourcesTests
         };
 
         using var counterService = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider]),
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider]),
             settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
 
-        await counterService.ConfigureProjectSourcesAsync(project);
-        z21.Raise(z => z.Received += null, new FeedbackResult(CreateRBusPacket(1)));
+        await counterService.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        RaiseZ21RBus(z21, 1);
 
         Assert.That(CountFor(counterService, 1), Is.Zero);
         ((SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single()).SubmitTagRead("CH1", "TAG-1", 1);
@@ -373,10 +385,10 @@ internal sealed class SimulatedFeedbackSourcesTests
         };
 
         using var counterService = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider]),
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider]),
             settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
 
-        await counterService.ConfigureProjectSourcesAsync(project);
+        await counterService.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
         var source = (SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single();
         var healthUpdates = new List<FeedbackSourceHealth>();
         var snapshotChangedCount = 0;
@@ -456,7 +468,7 @@ internal sealed class SimulatedFeedbackSourcesTests
         };
 
         using var counterService = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [axleProvider]),
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[axleProvider]),
             settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
         var factory = new JourneyManagerFactory(
             workflowMock.Object,
@@ -475,16 +487,19 @@ internal sealed class SimulatedFeedbackSourcesTests
             },
             counterService);
 
-        await counterService.ConfigureProjectSourcesAsync(project);
+        await counterService.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
 
         axleProvider.LastCreated!.Pulse("BEAM-1");
-        await workflowExecuted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await workflowExecuted.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         Assert.That(CountFor(counterService, 5), Is.EqualTo(1UL));
         workflowMock.Verify(
             w => w.ExecuteAsync(It.Is<WorkflowExecutionRequest>(r => r.Workflow.Id == workflow.Id), It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    private static void RaiseZ21RBus(Mock<IZ21> z21, int inPort) =>
+        z21.Raise(x => x.Received += null, new FeedbackResult(CreateRBusPacket(inPort)));
 
     private static ulong CountFor(InPortCounterService service, uint inPort) =>
         service.GetSnapshot().Single(counter => counter.InPort == inPort).Count;

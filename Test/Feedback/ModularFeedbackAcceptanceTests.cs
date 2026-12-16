@@ -4,21 +4,17 @@ namespace Moba.Test.Feedback;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moba.Backend.Interface;
 using Moba.Backend.Manager;
-using Moba.Backend.Network;
 using Moba.Backend.Service;
 using Moba.Backend.Service.Feedback;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
-using Moba.Contracts.Runtime;
 using Moba.Domain;
 using Moba.Feedback.Base;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Desktop.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
-using Moba.SharedUI.Mobile;
 using Moba.SharedUI.Service;
-using Moba.SharedUI.ViewModel;
 using Moba.Sound;
 using Moba.Speech.Base;
 using Moba.Test.Helpers;
@@ -75,19 +71,21 @@ internal sealed class ModularFeedbackAcceptanceTests
         var z21A = new Mock<IZ21>();
         var z21B = new Mock<IZ21>();
 
-        await using var countersA = new InPortCounterService(
-            new FeedbackSourceComposer(z21A.Object, settings, [trackingA]),
+        var countersA = new InPortCounterService(
+            new FeedbackSourceComposer(z21A.Object, settings, (IFeedbackSourceProvider[])[trackingA]),
             settings, clock, NullLogger<InPortCounterService>.Instance,
             InPortCounterPersistence.InStore(storeA), new EventBus(NullLogger<EventBus>.Instance));
-        await using var countersB = new InPortCounterService(
-            new FeedbackSourceComposer(z21B.Object, settings, [trackingB]),
+        await using var countersALifetime = countersA.ConfigureAwait(false);
+        var countersB = new InPortCounterService(
+            new FeedbackSourceComposer(z21B.Object, settings, (IFeedbackSourceProvider[])[trackingB]),
             settings, clock, NullLogger<InPortCounterService>.Instance,
             InPortCounterPersistence.InStore(storeB), new EventBus(NullLogger<EventBus>.Instance));
+        await using var countersBLifetime = countersB.ConfigureAwait(false);
 
-        await countersA.TryInitializeAsync();
-        await countersB.TryInitializeAsync();
-        await countersA.ConfigureProjectSourcesAsync(projectA);
-        await countersB.ConfigureProjectSourcesAsync(projectB);
+        await countersA.TryInitializeAsync().ConfigureAwait(false);
+        await countersB.TryInitializeAsync().ConfigureAwait(false);
+        await countersA.ConfigureProjectSourcesAsync(projectA).ConfigureAwait(false);
+        await countersB.ConfigureProjectSourcesAsync(projectB).ConfigureAwait(false);
 
         var sourceA = (SimulatedRfidFeedbackSource)trackingA.CreatedSources.Single();
         sourceA.SubmitTagRead("CH1", "TAG-1", sequence: 1);
@@ -178,30 +176,31 @@ internal sealed class ModularFeedbackAcceptanceTests
             ]
         };
 
-        await using var counters = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [provider]),
+        var counters = new InPortCounterService(
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[provider]),
             settings, clock, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
-        await counters.TryInitializeAsync();
-        await counters.ConfigureProjectSourcesAsync(project);
+        await using var countersLifetime = counters.ConfigureAwait(false);
+        await counters.TryInitializeAsync().ConfigureAwait(false);
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
 
         using var runtime = CreateRuntime(z21.Object, counters, settings, bus, workflowService.Object, clock);
-        await runtime.StartAsync();
-        await runtime.ActivateProjectAsync(project);
+        await runtime.StartAsync().ConfigureAwait(false);
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
 
         var source = (SimulatedRfidFeedbackSource)provider.CreatedSources.Single();
 
         // Count 1 matches (wf once), Count 2 is a gap (no match), Count 3 matches (wf twice), counter stays at 3.
         source.SubmitTagRead("A", "T1", 1);
-        await executionSignals[0].Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await executionSignals[0].Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         source.SubmitTagRead("A", "T2", 2);
         source.SubmitTagRead("A", "T3", 3);
-        await executionSignals[1].Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await executionSignals[1].Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         // Deactivate and reactivate journey via UpdateProjectAsync -> counter does NOT reset.
         project.Journeys[0].IsActive = false;
-        await runtime.UpdateProjectAsync(project);
+        await runtime.UpdateProjectAsync(project).ConfigureAwait(false);
         project.Journeys[0].IsActive = true;
-        await runtime.UpdateProjectAsync(project);
+        await runtime.UpdateProjectAsync(project).ConfigureAwait(false);
 
         // Manual Set(2, 10) emits no workflow; next 2 inputs reach 12 and fire sharedWorkflow a 3rd time.
         counters.Set(2, 10);
@@ -209,7 +208,7 @@ internal sealed class ModularFeedbackAcceptanceTests
 
         source.SubmitTagRead("B", "T4", 4);
         source.SubmitTagRead("B", "T5", 5);
-        await executionSignals[2].Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await executionSignals[2].Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -354,33 +353,37 @@ internal sealed class ModularFeedbackAcceptanceTests
             ]
         };
 
-        await using var counters = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider, camProvider]),
+        var counters = new InPortCounterService(
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider, camProvider]),
             settings, clock, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
+        await using var countersLifetime = counters.ConfigureAwait(false);
         using var runtime = CreateRuntime(z21.Object, counters, settings, bus, workflowService.Object, clock);
-        await runtime.StartAsync();
-        await runtime.ActivateProjectAsync(project);
+        await runtime.StartAsync().ConfigureAwait(false);
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
 
         var rfid = (SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single();
         var cam = (SimulatedCameraFeedbackSource)camProvider.CreatedSources.Single();
 
         // Count 1: Known tag E0040150 -> wfKnownRfid runs with SourceFeedback; wfInactive never runs!
         rfid.SubmitTagRead("CH2", "E0040150", sequence: 1);
-        await firstSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await firstSignal.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         Assert.That(capturedContexts, Has.Count.EqualTo(1));
 
         // Count 2: Unknown tag 0xDEAD -> counter reaches 2, wfKnownRfid is rejected!
         var unknownProcessed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         counters.SnapshotChanged += (_, _) => unknownProcessed.TrySetResult();
         rfid.SubmitTagRead("CH2", "0xDEAD", sequence: 2);
-        await unknownProcessed.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await Task.Delay(50);
-        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(2UL));
-        Assert.That(capturedContexts, Has.Count.EqualTo(1));
+        await unknownProcessed.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(2UL));
+            Assert.That(capturedContexts, Has.Count.EqualTo(1));
+        }
 
         // Count 3: Ambiguous camera frame ["BR 110", "BR 218"] -> counter reaches 3, wfKnownRfid rejected, wfUnrestricted fires!
-        cam.SubmitDetection("Z2", ["BR 110", "BR 218"], sequence: 1);
-        await secondSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cam.SubmitDetection("Z2", (string[])["BR 110", "BR 218"], sequence: 1);
+        await secondSignal.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
@@ -439,26 +442,27 @@ internal sealed class ModularFeedbackAcceptanceTests
             ]
         };
 
-        await using var counters = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider]),
+        var counters = new InPortCounterService(
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider]),
             settings, clock, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, bus);
+        await using var countersLifetime = counters.ConfigureAwait(false);
         using var runtime = CreateRuntime(z21.Object, counters, settings, bus, Mock.Of<IWorkflowService>(), clock);
 
         var dispatcher = new Mock<IUiDispatcher>();
         dispatcher.Setup(d => d.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(a => a());
         dispatcher.Setup(d => d.InvokeOnUiAsync(It.IsAny<Func<Task>>())).Returns<Func<Task>>(f => f());
-        var settingsPage = TestSettingsPages.Create(settings, dispatcher.Object);
-        var session = TestSolutionSessions.Create(new Solution { Projects = [project] }, dispatcher.Object, runtime);
         var persistence = new Mock<ISettingsService>();
         persistence.Setup(s => s.GetSettings()).Returns(settings);
         persistence.Setup(s => s.SaveSettingsAsync(settings)).Returns(Task.CompletedTask);
+        var settingsPage = CreateSettingsPage(settings, persistence.Object, dispatcher.Object);
+        var session = CreateSolutionSession(new Solution { Projects = [project] }, dispatcher.Object);
 
         using var counterVm = new InPortCounterViewModel(
             session, runtime, bus, Mock.Of<IRuntimeCommandGateway>(), settingsPage, persistence.Object, NullLogger<InPortCounterViewModel>.Instance);
         using var statusVm = new SystemStatusViewModel(bus, session, settingsPage, clock);
 
-        await runtime.StartAsync();
-        await runtime.ActivateProjectAsync(project);
+        await runtime.StartAsync().ConfigureAwait(false);
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
 
         var rfid = (SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single();
         rfid.SubmitTagRead("CH1", "TAG-103", sequence: 1);
@@ -514,17 +518,18 @@ internal sealed class ModularFeedbackAcceptanceTests
             ]
         };
 
-        await using var counters = new InPortCounterService(
-            new FeedbackSourceComposer(z21.Object, settings, [rfidProvider]),
+        var counters = new InPortCounterService(
+            new FeedbackSourceComposer(z21.Object, settings, (IFeedbackSourceProvider[])[rfidProvider]),
             settings, clock, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InStore(store), bus);
-        await counters.TryInitializeAsync();
-        await counters.ConfigureProjectSourcesAsync(project);
+        await using var countersLifetime = counters.ConfigureAwait(false);
+        await counters.TryInitializeAsync().ConfigureAwait(false);
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
 
         var dispatcher = new Mock<IUiDispatcher>();
         dispatcher.Setup(d => d.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(a => a());
         using var runtime = CreateRuntime(z21.Object, counters, settings, bus, Mock.Of<IWorkflowService>(), clock);
         var history = new SolutionHistoryService();
-        var session = TestSolutionSessions.Create(new Solution { Projects = [project] }, dispatcher.Object, runtime, history: history);
+        var session = CreateSolutionSession(new Solution { Projects = [project] }, dispatcher.Object, history);
 
         var source = (SimulatedRfidFeedbackSource)rfidProvider.CreatedSources.Single();
         source.SubmitTagRead("CH1", "TAG-X", sequence: 1);
@@ -544,6 +549,36 @@ internal sealed class ModularFeedbackAcceptanceTests
         history.Redo();
 
         Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(8UL));
+    }
+
+    private static SettingsPageViewModel CreateSettingsPage(
+        UiSettings settings,
+        ISettingsService persistence,
+        IUiDispatcher dispatcher)
+    {
+        var toggles = new Mock<IFeatureTogglePageProvider>();
+        toggles.Setup(provider => provider.GetToggleablePages()).Returns([]);
+        var layout = new LayoutPersistenceService(persistence, new LayoutColumnWidthsViewModel(), NullLogger<LayoutPersistenceService>.Instance);
+        return new SettingsPageViewModel(settings, persistence, layout, dispatcher, NullLogger<SettingsPageViewModel>.Instance, toggles.Object, new NullSpeechOutput());
+    }
+
+    private static SolutionSession CreateSolutionSession(
+        Solution solution,
+        IUiDispatcher dispatcher,
+        ISolutionHistoryService? history = null)
+    {
+        var viewModelServices = new SolutionViewModelServices(
+            new NullFilePickerService(),
+            new NullSoundPlayer(),
+            NullLoggerFactory.Instance);
+        return new SolutionSession(
+            solution,
+            Mock.Of<ISolutionIoService>(),
+            dispatcher,
+            Mock.Of<IProjectRuntimeHost>(),
+            NullLogger<SolutionSession>.Instance,
+            viewModelServices,
+            history);
     }
 
     private static MobaRuntimeService CreateRuntime(

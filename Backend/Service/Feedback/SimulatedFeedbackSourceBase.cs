@@ -88,7 +88,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
 
     public void SetHealth(FeedbackSourceConnectionState state, string? errorCode = null, string? errorMessage = null)
     {
-        FeedbackSourceHealth? updated = null;
+        FeedbackSourceHealth updated;
         lock (_sync)
         {
             if (_disposed)
@@ -120,7 +120,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         }
 
         var channelKey = technicalChannel.Trim();
-        uint[]? mappedPorts = null;
+        uint[]? mappedPorts;
         lock (_sync)
         {
             if (_disposed || !_channelToInPorts.TryGetValue(channelKey, out mappedPorts))
@@ -187,8 +187,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         uint[] mappedPorts;
         FeedbackVehicleIdentity identity;
         var emitObservation = false;
-        var emitOccupancy = false;
-        var occupancyValue = false;
+        bool emitOccupancy;
+        bool occupancyValue;
 
         lock (_sync)
         {

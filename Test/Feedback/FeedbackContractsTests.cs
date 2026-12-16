@@ -60,7 +60,7 @@ internal sealed class FeedbackContractsTests
     public void NullFeedbackSource_ExposesDefaultHealthAndAcceptsBindingUpdates()
     {
         using var source = new NullFeedbackSource("null-1", "Disabled Reader", FeedbackSourceType.Rfid);
-        source.UpdateVehicleBindings([new FeedbackVehicleBinding { RawIdentifier = "TAG-1", LocomotiveId = Guid.NewGuid() }]);
+        source.UpdateVehicleBindings((FeedbackVehicleBinding[])[new FeedbackVehicleBinding { RawIdentifier = "TAG-1", LocomotiveId = Guid.NewGuid() }]);
 
         using (Assert.EnterMultipleScope())
         {
