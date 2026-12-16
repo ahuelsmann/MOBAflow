@@ -120,6 +120,10 @@ internal sealed partial class MonitorPage
             Add(ColSimulator, Simulator.IsExpanded, _starValues[ColSimulator], SimulatorMinWidth);
         }
 
+        // A splitter next to a collapsed column would widen its tab.
+        SimulatorSplitter.IsEnabled = Simulator.IsExpanded && ViewModel.IsMonitorTrafficExpanded;
+        LogSplitter.IsEnabled = ViewModel.IsMonitorTrafficExpanded && ViewModel.IsMonitorActivityLogExpanded;
+
         _appliedWidths.Clear();
         var widths = StarColumnWidths.Resolve(
             ColumnsScroll.ActualWidth - fixedWidth, expanded.ConvertAll(entry => entry.Share));

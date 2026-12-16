@@ -68,6 +68,7 @@
                     Visibility="{x:Bind Simulator.IsAvailable, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                 <controls1:GridSplitter
+                    x:Name="SimulatorSplitter"
                     Grid.Column="1"
                     Width="8"
                     HorizontalAlignment="Left"
@@ -227,9 +228,11 @@
 
                 <!--  Vertical Divider  -->
                 <controls1:GridSplitter
+                    x:Name="LogSplitter"
                     Grid.Column="3"
                     Width="8"
                     HorizontalAlignment="Left"
+                    AutomationProperties.Name="Resize the Z21 Traffic and Application Log columns"
                     ResizeBehavior="PreviousAndNext" />
 
                 <!--  Activity Logs  -->
