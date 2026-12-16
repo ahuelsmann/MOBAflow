@@ -17,8 +17,8 @@ function ConvertTo-MutationGlobRegex([string] $Pattern) {
         elseif ($char -eq '?') { [void] $builder.Append('[^/]') }
         else { [void] $builder.Append([regex]::Escape([string] $char)) }
     }
-    [void] $builder.Append('$')
-    return [regex]::new($builder.ToString(), [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    [void] $builder.Append('\z')
+    return [regex]::new($builder.ToString(), [Text.RegularExpressions.RegexOptions] 'CultureInvariant, Singleline')
 }
 
 # Returns the validated parts of a registry lane: objects with Name and Patterns. A lane without parts gives an empty list.

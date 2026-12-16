@@ -362,8 +362,8 @@ both as `backend-mutation-<part>-<run number>`. The `mutation-backend-verdict` j
 testing`) runs `scripts/Test-MutationLaneVerdict.ps1` with `always()` and fails unless the parts job succeeded;
 every part of the registry delivered exactly one report, all of one commit with the same tests and source files;
 no scored mutant was judged in two parts or outside its part, and each reported mutant was judged by the part that owns
-its file; every part
-tested at least one mutant; and the combined score reaches the unchanged break threshold. The score is Stryker's:
+its file; every part tested at least one mutant; and the combined score reaches the unchanged break threshold. The score is
+Stryker's:
 (killed + timeout) / (killed + timeout + survived + no coverage), compared unrounded; exactly the threshold passes.
 One weak part does not fail the lane; the job log and summary list tested mutants and score of each part.
 Stryker omits the mutants of a file that no part selects, so the verdict cannot see such a gap. The guard
