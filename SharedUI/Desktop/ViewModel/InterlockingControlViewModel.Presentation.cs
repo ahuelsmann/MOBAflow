@@ -24,6 +24,8 @@ public sealed partial class InterlockingControlViewModel
     private InterlockingRuntimeState _projectedState = InterlockingRuntimeState.Empty;
     private Guid? _lastCorrelationId;
     private ShownCommand? _shownCommand;
+    private long _commandSequence;
+    private long _lastAppliedCommandSequence;
     private DateTime? _lastRuntimeUpdateUtc;
 
     [ObservableProperty]

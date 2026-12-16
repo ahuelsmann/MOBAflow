@@ -77,6 +77,16 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   (#590).
 - After switching projects, the interlocking view shows the known turnout states of the new project
   at once. Before, they stayed empty until the next report from the layout (#590).
+- In the interlocking, a confirmed turnout whose reports now contradict its position (for example a
+  three-way turnout that was confirmed as left and then reports the right-hand value on one address)
+  is shown as unknown instead of keeping the old position. The next complete matching report confirms it
+  again. A report that is only missing does not change a confirmed turnout (#591).
+- When a turnout command times out, the reports that already arrived in time are kept. Before, a
+  turnout whose first report came before and whose second came after the 5 seconds stayed failed, and a
+  timeout also erased the partial reports of another turnout on the same address. Reports from before a
+  new command still never confirm it (#591).
+- After a timeout, a new command in the other position shows its own status message, even when a
+  report from the layout arrives just before the result of the command (#591).
 - A raw Z21 command that is incomplete (for example a single placeholder byte) is no longer
   sent. Its workflow does not start and the workflow check names the action and its step. When
   the stored bytes can be read but are not a complete command, the command editor also says so
