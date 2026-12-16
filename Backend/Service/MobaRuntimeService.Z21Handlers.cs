@@ -25,6 +25,19 @@ public sealed partial class MobaRuntimeService
             _isManualDisconnectRequested = false;
             _z21ConnectionFailureCount = 0;
         }
+        else
+        {
+            _isTrackPowerOn = false;
+            _isEmergencyStopActive = false;
+            _isShortCircuitActive = false;
+            _isProgrammingModeActive = false;
+            _mainCurrent = 0;
+            _progCurrent = 0;
+            _filteredMainCurrent = 0;
+            _temperature = 0;
+            _supplyVoltage = 0;
+            _vccVoltage = 0;
+        }
 
         _statusText = connected
             ? MobaRuntimeStatusFormatter.GetConnectedStatusText(_endpointSource.DisplayAddress)

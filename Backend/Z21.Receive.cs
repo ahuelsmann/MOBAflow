@@ -63,16 +63,23 @@ public partial class Z21
             var xStatus = Z21MessageParser.TryParseXBusStatus(content);
             if (xStatus != null)
             {
+                XBusStatus effectiveStatus;
+                lock (_xBusStatusLock)
+                {
+                    effectiveStatus = Z21MessageParser.MergeXBusStatus(content, xStatus, _lastKnownXBusStatus);
+                    _lastKnownXBusStatus = effectiveStatus;
+                }
+
                 // Z21 is responding - mark as connected
                 SetConnectedIfNotAlready();
 
-                OnXBusStatusChanged?.Invoke(xStatus);
+                OnXBusStatusChanged?.Invoke(effectiveStatus);
                 QueueEvent(new XBusStatusChangedEvent(
-                    xStatus.EmergencyStop,
-                    xStatus.TrackOff,
-                    xStatus.ShortCircuit,
-                    xStatus.Programming));
-                _logger.LogDebug("XBus Status: EmergencyStop={EmergencyStop}, TrackOff={TrackOff}, ShortCircuit={ShortCircuit}, Programming={Programming}", xStatus.EmergencyStop, xStatus.TrackOff, xStatus.ShortCircuit, xStatus.Programming);
+                    effectiveStatus.EmergencyStop,
+                    effectiveStatus.TrackOff,
+                    effectiveStatus.ShortCircuit,
+                    effectiveStatus.Programming));
+                _logger.LogDebug("XBus Status: EmergencyStop={EmergencyStop}, TrackOff={TrackOff}, ShortCircuit={ShortCircuit}, Programming={Programming}", effectiveStatus.EmergencyStop, effectiveStatus.TrackOff, effectiveStatus.ShortCircuit, effectiveStatus.Programming);
             }
 
             // Parse LocoInfo response
@@ -157,6 +164,14 @@ public partial class Z21
                     CentralState = centralState,
                     CentralStateEx = centralStateEx
                 };
+                lock (_xBusStatusLock)
+                {
+                    _lastKnownXBusStatus = new XBusStatus(
+                        CurrentSystemState.IsEmergencyStop,
+                        !CurrentSystemState.IsTrackPowerOn,
+                        CurrentSystemState.IsShortCircuit,
+                        CurrentSystemState.IsProgrammingMode);
+                }
 
                 _logger.LogInformation("SystemState received: MainCurrent={MainCurrent}mA, Temp={Temp}C, Voltage={Voltage}mV",
                     mainCurrent, temperature, supplyVoltage);

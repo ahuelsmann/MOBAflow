@@ -162,6 +162,40 @@ internal sealed class Z21BroadcastProtocolTests
         });
     }
 
+    [Test]
+    public void TryParseTurnoutInfo_InvalidState11_ReturnsFalse()
+    {
+        // ZZ=11 is invalid per Z21 LAN Protocol section 5.3 and must be rejected fail-closed.
+        byte[] packet =
+        [
+            0x09, 0x00, 0x40, 0x00,
+            0x43, 0x00, 0x04, 0x03,
+            0x44
+        ];
+
+        var ok = Z21MessageParser.TryParseTurnoutInfo(packet, out var turnout);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ok, Is.False);
+            Assert.That(turnout, Is.Null);
+        }
+    }
+
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x44 }, TestName = "{m}(bad_xor)")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45 }, TestName = "{m}(mismatched_datalen)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45, 0x00 }, TestName = "{m}(trailing_byte)")]
+    public void TryParseTurnoutInfo_InvalidFrame_ReturnsFalse(byte[] packet)
+    {
+        var ok = Z21MessageParser.TryParseTurnoutInfo(packet, out var turnout);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ok, Is.False);
+            Assert.That(turnout, Is.Null);
+        }
+    }
+
     /// <summary>
     /// Minimal in-memory model of Z21 per-client broadcast routing from LAN_SET_BROADCASTFLAGS.
     /// </summary>

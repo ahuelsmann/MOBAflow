@@ -82,10 +82,12 @@ public partial class Z21 : IZ21, IAsyncDisposable
     // 2. _sendLock (protects individual UDP send operations)
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
+    private readonly Lock _xBusStatusLock = new();
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
 
     private bool _disposed;
     private bool _isConnected;
+    private XBusStatus? _lastKnownXBusStatus;
 
     /// <summary>
     /// Gets the traffic monitor that records raw Z21 packets.
@@ -152,6 +154,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
 
             // Reset connection state
             _isConnected = false;
+            lock (_xBusStatusLock)
+            {
+                _lastKnownXBusStatus = null;
+            }
 
             await _udp.ConnectAsync(address, port, _cancellationTokenSource.Token).ConfigureAwait(false);
 
@@ -235,6 +241,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
             // Step 5: Reset connection state and failure counter
             var wasConnected = _isConnected;
             _isConnected = false;
+            lock (_xBusStatusLock)
+            {
+                _lastKnownXBusStatus = null;
+            }
             _keepAliveFailures = 0;
 
             if (wasConnected)

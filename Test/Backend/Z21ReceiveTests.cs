@@ -119,6 +119,54 @@ internal sealed class Z21ReceiveTests
     }
 
     [Test]
+    public async Task DiscreteBroadcasts_PreserveUnrelatedFlagsFromPriorStatus()
+    {
+        var harness = new Harness();
+        byte[] trackOff = [0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61];
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        byte[] programming = [0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63];
+
+        harness.Udp.RaiseReceived(trackOff);
+        harness.Udp.RaiseReceived(bcStopped);
+        harness.Udp.RaiseReceived(programming);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        var statuses = harness.Events.OfType<XBusStatusChangedEvent>()
+            .Select(s => (s.EmergencyStop, s.TrackOff, s.ShortCircuit, s.Programming))
+            .ToArray();
+        Assert.That(statuses, Is.EqualTo(new[]
+        {
+            (false, true, false, false),
+            (true, true, false, false),
+            (true, true, false, true)
+        }));
+    }
+
+    [Test]
+    public async Task SystemState_AfterStopAndPowerOff_ReconcilesMergeCacheForSubsequentDiscreteBroadcast()
+    {
+        var harness = new Harness();
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        byte[] powerOff = [0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61];
+        byte[] programmingMode = [0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63];
+
+        harness.Udp.RaiseReceived(bcStopped);
+        harness.Udp.RaiseReceived(powerOff);
+        harness.Udp.RaiseReceived(SystemStatePacket); // CentralState = 0x02 reconciles EmergencyStop back to false
+        harness.Udp.RaiseReceived(programmingMode);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        var lastStatus = harness.Events.OfType<XBusStatusChangedEvent>().Last();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastStatus.EmergencyStop, Is.False);
+            Assert.That(lastStatus.TrackOff, Is.True);
+            Assert.That(lastStatus.ShortCircuit, Is.False);
+            Assert.That(lastStatus.Programming, Is.True);
+        }
+    }
+
+    [Test]
     public async Task LocoInfo_PublishesDecodedStateAndConfirmsConnection()
     {
         var harness = new Harness();

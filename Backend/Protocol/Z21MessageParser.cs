@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Backend.Protocol;
 
+using System.Buffers.Binary;
+
 using Model;
 
 /// <summary>
@@ -142,6 +144,8 @@ public static class Z21MessageParser
 
     /// <summary>
     /// Tries to parse an X‑Bus status broadcast packet.
+    /// Supports <c>LAN_X_BC_*</c> (<c>0x61</c>), <c>LAN_X_STATUS_CHANGED</c> (<c>0x62 0x22</c>),
+    /// and <c>LAN_X_BC_STOPPED</c> (<c>0x81 0x00</c>) per Z21 LAN Protocol specification.
     /// </summary>
     /// <param name="data">Raw Z21 packet bytes.</param>
     /// <returns>
@@ -150,31 +154,106 @@ public static class Z21MessageParser
     /// </returns>
     public static XBusStatus? TryParseXBusStatus(byte[] data)
     {
-        if (data.Length < 7) return null;
-        byte xHeader = data[4];
-        byte status;
-        switch (xHeader)
+        if (!IsLanXHeader(data) || data.Length < 7)
         {
-            case Z21Protocol.XHeader.X_STATUS:
-                // LAN_X_BC_STATUS (0x61): [xHeader, DB0=status, XOR]
-                // The status flags are in DB0 (byte index 5), not in the XOR byte.
-                status = data[5];
-                break;
-            case Z21Protocol.XHeader.X_STATUS_CHANGED:
-                // LAN_X_STATUS_CHANGED (0x62): [xHeader, DB0, status, XOR]
-                // The complete frame is 8 bytes; reject truncated frames instead of reading the XOR as status.
-                if (data.Length < 8) return null;
-                status = data[6];
-                break;
-            default:
-                return null;
+            return null;
         }
 
-        bool emergencyStop = (status & 0x01) != 0;
-        bool trackOff = (status & 0x02) != 0;
-        bool shortCircuit = (status & 0x04) != 0;
-        bool programming = (status & 0x20) != 0;
+        var declaredLength = BinaryPrimitives.ReadUInt16LittleEndian(data);
+        if (declaredLength != data.Length)
+        {
+            return null;
+        }
+
+        var xHeader = data[4];
+        var expectedLength = xHeader switch
+        {
+            Z21Protocol.XHeader.X_BC_STATUS => 7,
+            Z21Protocol.XHeader.X_BC_STOPPED => 7,
+            Z21Protocol.XHeader.X_STATUS_CHANGED => 8,
+            _ => 0
+        };
+
+        if (expectedLength == 0 || data.Length != expectedLength || !HasValidXBusXor(data))
+        {
+            return null;
+        }
+
+        return xHeader switch
+        {
+            // LAN_X_BC_* (0x61): discrete broadcast event codes in DB0 (not a bitmask).
+            Z21Protocol.XHeader.X_BC_STATUS => data[5] switch
+            {
+                Z21Protocol.BroadcastStatusDb0.TrackPowerOff => new XBusStatus(
+                    emergencyStop: false, trackOff: true, shortCircuit: false, programming: false),
+                Z21Protocol.BroadcastStatusDb0.TrackPowerOn => new XBusStatus(
+                    emergencyStop: false, trackOff: false, shortCircuit: false, programming: false),
+                Z21Protocol.BroadcastStatusDb0.ProgrammingMode => new XBusStatus(
+                    emergencyStop: false, trackOff: false, shortCircuit: false, programming: true),
+                Z21Protocol.BroadcastStatusDb0.TrackShortCircuit => new XBusStatus(
+                    emergencyStop: false, trackOff: true, shortCircuit: true, programming: false),
+                _ => null
+            },
+            // LAN_X_BC_STOPPED (0x81 0x00 0x81): emergency stop broadcast (track power remains on).
+            Z21Protocol.XHeader.X_BC_STOPPED => data[5] == 0x00
+                ? new XBusStatus(emergencyStop: true, trackOff: false, shortCircuit: false, programming: false)
+                : null,
+            // LAN_X_STATUS_CHANGED (0x62 0x22 status XOR): central-state bitmask.
+            Z21Protocol.XHeader.X_STATUS_CHANGED => data[5] == 0x22
+                ? ParseCentralStateStatus(data[6])
+                : null,
+            _ => null
+        };
+    }
+
+    private static bool HasValidXBusXor(ReadOnlySpan<byte> frame)
+    {
+        byte xor = 0;
+        for (var i = 4; i < frame.Length - 1; i++)
+        {
+            xor ^= frame[i];
+        }
+
+        return xor == frame[^1];
+    }
+
+    private static XBusStatus ParseCentralStateStatus(byte status)
+    {
+        var emergencyStop = (status & Z21Protocol.CentralState.EmergencyStop) != 0;
+        var trackOff = (status & Z21Protocol.CentralState.TrackVoltageOff) != 0;
+        var shortCircuit = (status & Z21Protocol.CentralState.ShortCircuit) != 0;
+        var programming = (status & Z21Protocol.CentralState.ProgrammingModeActive) != 0;
         return new XBusStatus(emergencyStop, trackOff, shortCircuit, programming);
+    }
+
+    /// <summary>
+    /// Merges a parsed X‑Bus status frame with the previously known status so discrete single-event
+    /// broadcasts (<c>0x61 0x02</c>, <c>0x61 0x08</c>, <c>0x81 0x00</c>) do not clobber unrelated flags.
+    /// When no prior status is known yet, discrete partial broadcasts preserve <c>TrackOff = true</c>
+    /// until track power on is explicitly confirmed.
+    /// </summary>
+    internal static XBusStatus MergeXBusStatus(byte[] data, XBusStatus parsed, XBusStatus? previous)
+    {
+        if (data.Length < 6)
+        {
+            return parsed;
+        }
+
+        var baseline = previous ?? new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: false, programming: false);
+
+        return data[4] switch
+        {
+            Z21Protocol.XHeader.X_BC_STOPPED => baseline with { EmergencyStop = true },
+            Z21Protocol.XHeader.X_BC_STATUS => data[5] switch
+            {
+                Z21Protocol.BroadcastStatusDb0.TrackPowerOff => baseline with { TrackOff = true },
+                Z21Protocol.BroadcastStatusDb0.TrackPowerOn => parsed,
+                Z21Protocol.BroadcastStatusDb0.ProgrammingMode => baseline with { Programming = true },
+                Z21Protocol.BroadcastStatusDb0.TrackShortCircuit => baseline with { ShortCircuit = true, TrackOff = true },
+                _ => parsed
+            },
+            _ => parsed
+        };
     }
 
     /// <summary>
@@ -194,8 +273,11 @@ public static class Z21MessageParser
     {
         mainCurrent = progCurrent = filteredMainCurrent = temperature = supplyVoltage = vccVoltage = 0;
         centralState = centralStateEx = 0;
-        // Needs at least 18 bytes total (4 header + 14 payload used by parser)
-        if (data.Length < 18) return false;
+        // Z21 LAN Protocol §2.18: LAN_SYSTEMSTATE_DATACHANGED is always 20 bytes (0x14 0x00 0x84 0x00 + 16 payload bytes).
+        if (!IsSystemState(data) || data.Length != 20 || BinaryPrimitives.ReadUInt16LittleEndian(data) != 20)
+        {
+            return false;
+        }
         mainCurrent = BitConverter.ToInt16(data, 4);
         progCurrent = BitConverter.ToInt16(data, 6);
         filteredMainCurrent = BitConverter.ToInt16(data, 8);
@@ -222,18 +304,26 @@ public static class Z21MessageParser
         => data.Length >= 7 && IsLanXHeader(data) && data[4] == Z21Protocol.XHeader.X_LOCO_INFO;
 
     /// <summary>
-    /// Parses LAN_X_TURNOUT_INFO (0x43). ZZ=00 not switched, 01=P=0, 10=P=1 per Z21 spec section 5.3.
+    /// Parses LAN_X_TURNOUT_INFO (0x43). ZZ=00 not switched, 01=P=0, 10=P=1, 11=invalid per Z21 spec section 5.3.
     /// </summary>
     public static bool TryParseTurnoutInfo(byte[] data, out TurnoutInfo? turnoutInfo)
     {
         turnoutInfo = null;
-        if (!IsTurnoutInfo(data))
+        if (!IsTurnoutInfo(data)
+            || data.Length != 9
+            || BinaryPrimitives.ReadUInt16LittleEndian(data) != 9
+            || !HasValidXBusXor(data))
         {
             return false;
         }
 
         var functionAddress = (data[5] << 8) | data[6];
         var state = data[7] & 0x03;
+        if (state == 3)
+        {
+            return false;
+        }
+
         turnoutInfo = new TurnoutInfo
         {
             FunctionAddress = functionAddress,
@@ -264,7 +354,7 @@ public static class Z21MessageParser
             address = (ushort)(address & 0x3FFF);
 
             // Parse speed steps and current speed
-            byte speedSteps = (byte)(data[7] & 0x0F); // Lower 4 bits: 0=14, 2=28, 3=128
+            byte speedSteps = (byte)(data[7] & 0x07); // Lower 3 bits (KKK): 0=14, 2=28, 4=128 (bit 3 is B=busy)
             byte speedByte = data[8];
 
             // Speed: bit 7 = direction, bits 0-6 = speed value

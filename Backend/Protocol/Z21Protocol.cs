@@ -499,6 +499,24 @@ public static class Z21Protocol
     }
 
     /// <summary>
+    /// Broadcast status DB0 values (used with <see cref="XHeader.X_BC_STATUS"/> = 0x61).
+    /// </summary>
+    internal static class BroadcastStatusDb0
+    {
+        /// <summary>LAN_X_BC_TRACK_POWER_OFF: Packet 0x61 0x00 0x61</summary>
+        public const byte TrackPowerOff = 0x00;
+
+        /// <summary>LAN_X_BC_TRACK_POWER_ON: Packet 0x61 0x01 0x60</summary>
+        public const byte TrackPowerOn = 0x01;
+
+        /// <summary>LAN_X_BC_PROGRAMMING_MODE: Packet 0x61 0x02 0x63</summary>
+        public const byte ProgrammingMode = 0x02;
+
+        /// <summary>LAN_X_BC_TRACK_SHORT_CIRCUIT: Packet 0x61 0x08 0x69</summary>
+        public const byte TrackShortCircuit = 0x08;
+    }
+
+    /// <summary>
     /// Broadcast flags for LAN_SET_BROADCASTFLAGS (0x50).
     /// Flags are OR-combined and set per client (IP + port).
     /// Must be set after each connection.
