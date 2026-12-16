@@ -26,6 +26,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
     private readonly IProjectContext _projectContext;
     private readonly IUiDispatcher _uiDispatcher;
     private Guid? _runtimeSubscriptionId;
+    private Guid? _selectedRuntimeSubscriptionId;
 
     public InterlockingControlViewModel(
         IInterlockingRuntime runtime,
@@ -111,6 +112,9 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
 
         _projectContext.PropertyChanged += OnProjectContextPropertyChanged;
         _runtimeSubscriptionId = _eventBus.Subscribe<InterlockingRuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
+        // The session announces the project before it selects the project's runtime; only now is the new state readable.
+        _selectedRuntimeSubscriptionId = _eventBus.Subscribe<SelectedRuntimeChangedEvent>(_ =>
+            ApplySnapshot(_runtime.Current, _runtime.IsSynchronized, "interlocking.project.changed"));
         RefreshDefinitions();
         ApplySnapshot(_runtime.Current, _runtime.IsSynchronized, "interlocking.current");
     }
@@ -121,6 +125,9 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
     public void StopObserving()
     {
         _projectContext.PropertyChanged -= OnProjectContextPropertyChanged;
+        if (_selectedRuntimeSubscriptionId is { } selectedRuntimeSubscriptionId)
+            _eventBus.Unsubscribe(selectedRuntimeSubscriptionId);
+        _selectedRuntimeSubscriptionId = null;
         if (_runtimeSubscriptionId is not Guid subscriptionId)
             return;
 
@@ -172,12 +179,20 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         }
 
         var selectedTurnoutId = SelectedTurnout.Id;
+        var selectedTurnoutName = SelectedTurnout.Name;
+        var projectId = CurrentProject?.Id;
         var correlationId = Guid.NewGuid();
+        // Taken on the UI thread before the first await; runtime revisions cannot order commands (a replaced runtime starts low).
+        var sequence = ++_commandSequence;
         var result = await _runtime.SetTurnoutAsync(
             selectedTurnoutId,
             position,
             correlationId).ConfigureAwait(false);
-        await ApplyResultOnUiAsync(result.Code, result.Message, result.State, result.CorrelationId)
+        // While the "awaiting confirmation" message of this command is shown, later snapshots update it.
+        var shownCommand = result.Code == "turnout.command.pending"
+            ? new ShownCommand(selectedTurnoutId, selectedTurnoutName, position, result.State.Revision, false)
+            : null;
+        await ApplyResultOnUiAsync(projectId, sequence, result.Code, result.Message, result.State, result.CorrelationId, shownCommand)
             .ConfigureAwait(false);
     }
 
@@ -245,21 +260,88 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         IsSynchronized = isSynchronized;
         StatusCode = code;
         if (code is "interlocking.current" or "interlocking.project.changed")
+        {
             StatusText = isSynchronized ? "Layout observations synchronized." : "Layout observations are incomplete.";
+            _shownCommand = null;
+        }
+        else
+            UpdateShownCommandText(state);
         UpdateSelectedContextAfterSnapshot();
     }
 
+    // Revision follows the snapshots seen for the command.
+    private sealed record ShownCommand(Guid TurnoutId, string Name, TurnoutPosition Position, long Revision, bool FailedShown);
+
+    // One rule for the message of the command shown: every snapshot newer than the last one seen for it updates the text
+    // from the state of the commanded turnout alone, whatever the event code was. UI thread only.
+    private void UpdateShownCommandText(InterlockingRuntimeState state)
+    {
+        if (_shownCommand is not { } command || state.Revision <= command.Revision)
+            return;
+
+        if (!state.Turnouts.TryGetValue(command.TurnoutId, out var turnout) || turnout.Lifecycle == TurnoutLifecycle.Unknown)
+        {
+            StatusText = $"The command for {TurnoutSubject(command.Name, false)} ended without a confirmation. Its position is unknown.";
+            _shownCommand = null;
+            return;
+        }
+
+        switch (turnout.Lifecycle)
+        {
+            case TurnoutLifecycle.Failed:
+                // Only on the transition; keep tracking so that a late matching reply can still correct the text.
+                if (!command.FailedShown)
+                    StatusText = $"{TurnoutSubject(command.Name, true)} did not confirm the command within 5 seconds. " +
+                        "Check the turnout on the layout, then try again.";
+                _shownCommand = command with { Revision = state.Revision, FailedShown = true };
+                break;
+            case TurnoutLifecycle.Confirmed:
+                StatusText = turnout.ConfirmedPosition == command.Position
+                    ? $"{TurnoutSubject(command.Name, true)} confirmed the command."
+                    : $"{TurnoutSubject(command.Name, true)} reports a different position than commanded.";
+                _shownCommand = null;
+                break;
+            default:
+                _shownCommand = command with { Revision = state.Revision };
+                break;
+        }
+    }
+
+    private static string TurnoutSubject(string name, bool sentenceStart)
+    {
+        var alreadyNamed = name.StartsWith("Turnout", StringComparison.OrdinalIgnoreCase)
+            && (name.Length == 7 || !char.IsLetter(name[7]));
+        return alreadyNamed ? name : (sentenceStart ? "Turnout " : "turnout ") + name;
+    }
+
     private Task ApplyResultOnUiAsync(
+        Guid? projectId,
+        long sequence,
         string code,
         string message,
         InterlockingRuntimeState state,
-        Guid correlationId) =>
+        Guid correlationId,
+        ShownCommand? shownCommand) =>
         _uiDispatcher.InvokeOnUiAsync(() =>
         {
+            // Every project has its own runtime and revisions: a result of another project says nothing about this view.
+            if (projectId != CurrentProject?.Id)
+                return Task.CompletedTask;
+            // Nor does the result of an earlier command than the last one whose result was applied.
+            if (sequence < _lastAppliedCommandSequence)
+                return Task.CompletedTask;
+            _lastAppliedCommandSequence = sequence;
             _lastCorrelationId = correlationId;
             _lastRuntimeUpdateUtc = DateTime.UtcNow;
-            ApplySnapshot(state, _runtime.IsSynchronized, code);
+            _shownCommand = null;
+            // A result that is older than the state already shown must not bring that state back.
+            if (state.Revision >= Revision)
+                ApplySnapshot(state, _runtime.IsSynchronized, code);
+            else
+                StatusCode = code;
             StatusText = message;
+            _shownCommand = shownCommand;
+            UpdateShownCommandText(_projectedState);
             return Task.CompletedTask;
         });
 
@@ -301,6 +383,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
 
     private void SetStatus(string code, string message)
     {
+        _shownCommand = null;
         StatusCode = code;
         StatusText = message;
     }

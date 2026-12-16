@@ -85,7 +85,7 @@ internal static class SimulatedZ21DeviceTests
 
     [TestCase(0x0000_0000u)]
     [TestCase(0x0000_0002u)]
-    public static void TrackPowerOff_WithoutTheMatchingFlags_BroadcastsNothing(uint flags)
+    public static void TrackPowerOff_WithoutTheMatchingFlags_StillAnswersTheRequester(uint flags)
     {
         var device = new SimulatedZ21Device();
         device.Apply(SetFlags(flags));
@@ -94,7 +94,7 @@ internal static class SimulatedZ21DeviceTests
 
         using (Assert.EnterMultipleScope())
         {
-            AssertReplies(result);
+            AssertReplies(result, BcTrackPowerOff);
             Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted));
             Assert.That(device.State.TrackPowerOn, Is.False);
         }
@@ -110,12 +110,12 @@ internal static class SimulatedZ21DeviceTests
     }
 
     [Test]
-    public static void TrackPowerOff_WithTheSystemStateFlag_BroadcastsOnlyTheSystemState()
+    public static void TrackPowerOff_WithTheSystemStateFlag_AnswersTheRequesterThenBroadcastsTheSystemState()
     {
         var device = new SimulatedZ21Device();
         device.Apply(SetFlags(0x0000_0100));
 
-        AssertReplies(device.Apply(TrackPowerOff), SystemStateTrackOff);
+        AssertReplies(device.Apply(TrackPowerOff), BcTrackPowerOff, SystemStateTrackOff);
     }
 
     [Test]
@@ -159,18 +159,19 @@ internal static class SimulatedZ21DeviceTests
         {
             AssertReplies(logoff);
             Assert.That(logoff.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted));
-            AssertReplies(afterLogoff);
+            Assert.That(logoff.EndsSubscription, Is.True);
+            AssertReplies(afterLogoff, BcTrackPowerOff);
             Assert.That(device.State.BroadcastFlags, Is.Zero);
         }
     }
 
-    [TestCase(new byte[0], TestName = "Empty frame")]
-    [TestCase(new byte[] { 0x04, 0x00, 0x85 }, TestName = "Truncated header")]
-    [TestCase(new byte[] { 0x05, 0x00, 0x85, 0x00 }, TestName = "Declared length longer than the frame")]
-    [TestCase(new byte[] { 0x04, 0x00, 0x85, 0x01 }, TestName = "Non-zero header MSB")]
-    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x21, 0x81, 0xA1 }, TestName = "LAN_X frame with a bad XOR")]
-    [TestCase(new byte[] { 0x05, 0x00, 0x40, 0x00, 0x21 }, TestName = "LAN_X frame without a checksum byte")]
-    [TestCase(new byte[] { 0x07, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00 }, TestName = "Short broadcast flags frame")]
+    [TestCase(new byte[0], TestName = "{m}(Empty frame)")]
+    [TestCase(new byte[] { 0x04, 0x00, 0x85 }, TestName = "{m}(Truncated header)")]
+    [TestCase(new byte[] { 0x05, 0x00, 0x85, 0x00 }, TestName = "{m}(Declared length longer than the frame)")]
+    [TestCase(new byte[] { 0x04, 0x00, 0x85, 0x01 }, TestName = "{m}(Non-zero header MSB)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x21, 0x81, 0xA1 }, TestName = "{m}(LAN_X frame with a bad XOR)")]
+    [TestCase(new byte[] { 0x05, 0x00, 0x40, 0x00, 0x21 }, TestName = "{m}(LAN_X frame without a checksum byte)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00 }, TestName = "{m}(Short broadcast flags frame)")]
     public static void MalformedFrames_AreRejectedWithoutAReply(byte[] frame)
     {
         var device = new SimulatedZ21Device();
@@ -183,18 +184,6 @@ internal static class SimulatedZ21DeviceTests
             Assert.That(result.Description, Is.Not.Empty);
             AssertReplies(result);
             Assert.That(device.State, Is.EqualTo(new SimulatedZ21State(true, false, 0)));
-        }
-    }
-
-    [Test]
-    public static void LocoDrive_IsNotModelledYet_AndGetsNoReply()
-    {
-        var result = new SimulatedZ21Device().Apply([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x80, 0x74]);
-
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.NotModelled));
-            AssertReplies(result);
         }
     }
 

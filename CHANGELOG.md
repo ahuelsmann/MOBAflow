@@ -36,6 +36,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   shows **Simulator-only mode – real Z21 blocked**. Screen readers name it
   "Simulated Z21" first and hear a polite announcement once the connection itself
   reports the simulated Z21; Enter assigns the focused Z21 in the finder (#476).
+- The simulated Z21 drives locomotives: it keeps speed and direction (128 steps,
+  addresses 1–9999), answers locomotive state requests, reports changes of
+  requested locomotives, and stops every locomotive on an emergency stop. It
+  refuses malformed drive commands, such as an address of 128 or more without
+  the long-address marker, and records why (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate
@@ -61,6 +66,41 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A turnout command in the interlocking whose confirmation never arrives now ends as failed
+  after 5 seconds, and the turnout can be commanded again. Before, it stayed pending and its
+  buttons stayed disabled until the connection dropped or the project was switched. The 5
+  seconds run on a steady clock, so changing the PC clock does not shorten or lengthen them.
+  The status message names the turnout and says it did not confirm and asks to check it;
+  it also tells when the command ended without a result (for example after a lost
+  connection) or when the turnout reports another position. Nothing is sent
+  again on its own; a complete matching report that arrives later still confirms the turnout
+  (#590).
+- After switching projects, the interlocking view shows the known turnout states of the new project
+  at once. Before, they stayed empty until the next report from the layout (#590).
+- In the interlocking, a confirmed turnout whose reports now contradict its position (for example a
+  three-way turnout that was confirmed as left and then reports the right-hand value on one address)
+  is shown as unknown instead of keeping the old position. The next complete matching report confirms it
+  again. A report that is only missing does not change a confirmed turnout (#591).
+- When a turnout command times out, the reports that already arrived in time are kept. Before, a
+  turnout whose first report came before and whose second came after the 5 seconds stayed failed, and a
+  timeout also erased the partial reports of another turnout on the same address. Reports from before a
+  new command still never confirm it (#591).
+- After a timeout, a new command in the other position shows its own status message, even when a
+  report from the layout arrives just before the result of the command (#591).
+- A raw Z21 command that is incomplete (for example a single placeholder byte) is no longer
+  sent. Its workflow does not start and the workflow check names the action and its step. When
+  the stored bytes can be read but are not a complete command, the command editor also says so
+  and suggests entering a locomotive address or deleting the action; for empty or unreadable
+  bytes the workflow is blocked without that hint. Complete raw commands are still sent exactly
+  as stored (#582).
+- Turnout feedback in the interlocking is now matched to the right turnout. The Z21 reports a turnout
+  address one lower than the one in the project, so a reply for turnout 5 was applied to turnout 4, and
+  the sample project's turnout 100 never got a confirmation. A reply that says a turnout was never switched
+  now only makes the turnouts that use the reported address unknown, and a turnout with a command in progress
+  keeps that command; before, it reset the state of every turnout. Found by code review;
+  not checked on a real Z21 (#589).
+- The request for a turnout's state announced a length one byte too long, so a Z21 could ignore
+  it and the turnout state went unanswered. The request now has its real length (#585).
 - Train Control and workflow drive commands now encode the speed step the way the Z21
   specification defines it, so a requested step is no longer off by one (#578).
 - Drive actions saved in an older format are blocked until you confirm their

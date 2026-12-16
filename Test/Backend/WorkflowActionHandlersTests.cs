@@ -39,7 +39,7 @@ internal sealed class WorkflowActionHandlersTests
         };
         var actions = new WorkflowAction[]
         {
-            new() { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } },
+            new() { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } },
             new() { Type = ActionType.Audio, Audio = new() { FilePath = "missing.wav" } },
             new() { Name = "Arrival", Type = ActionType.Announcement, Announcement = new() { Message = "Next {StationName}" } },
             new() { Type = ActionType.ExecuteScript, PowerShell = new() { ScriptPath = "missing.ps1", Arguments = "-Mode test" } },
@@ -64,7 +64,7 @@ internal sealed class WorkflowActionHandlersTests
         {
             Assert.That(adapter.Requests.Select(request => request.ActionId), Is.EqualTo(actions.Select(action => action.Id)));
             Assert.That(adapter.Tokens, Is.All.EqualTo(cancellation.Token));
-            Assert.That(((WorkflowCommandEffectRequest)adapter.Requests[0]).Bytes.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
+            Assert.That(((WorkflowCommandEffectRequest)adapter.Requests[0]).Bytes.ToArray(), Is.EqualTo(new byte[] { 0x04, 0x00, 0x10, 0x00 }));
             Assert.That(((WorkflowAudioEffectRequest)adapter.Requests[1]).FilePath, Is.EqualTo("missing.wav"));
             Assert.That(((WorkflowAnnouncementEffectRequest)adapter.Requests[2]).RenderedText, Is.EqualTo("Next Minden"));
             Assert.That(((WorkflowScriptEffectRequest)adapter.Requests[3]).ScriptPath, Is.EqualTo("missing.ps1"));
@@ -132,7 +132,7 @@ internal sealed class WorkflowActionHandlersTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => handler.ExecuteAsync(new WorkflowAction
         {
             Type = ActionType.Command,
-            Command = new() { BytesBase64 = "AQID" }
+            Command = new() { BytesBase64 = "BAAQAA==" }
         }, new ActionExecutionContext { Z21 = new Mock<IZ21>(MockBehavior.Strict).Object })).ConfigureAwait(false);
     }
 
@@ -404,7 +404,7 @@ internal sealed class WorkflowActionHandlersTests
         var action = new WorkflowAction
         {
             Type = ActionType.Command,
-            Command = new CommandActionPayload { BytesBase64 = "AQID" }
+            Command = new CommandActionPayload { BytesBase64 = "BAAQAA==" }
         };
         using var cancellation = new CancellationTokenSource();
 

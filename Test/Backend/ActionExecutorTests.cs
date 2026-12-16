@@ -51,7 +51,7 @@ internal class ActionExecutorTests
     public async Task ExecuteAsync_WithCommandAction_ShouldSendZ21Command()
     {
         // Arrange
-        var commandBytes = new byte[] { 0x40, 0x00, 0x00, 0x00 };
+        var commandBytes = new byte[] { 0x04, 0x00, 0x10, 0x00 };
         var action = new WorkflowAction
         {
             Id = Guid.NewGuid(),

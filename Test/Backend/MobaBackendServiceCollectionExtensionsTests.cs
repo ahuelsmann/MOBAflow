@@ -54,7 +54,7 @@ internal sealed class MobaBackendServiceCollectionExtensionsTests
         services.AddMobaBackendServices();
         using var provider = services.BuildServiceProvider();
         var z21 = new Mock<IZ21>(MockBehavior.Strict);
-        var action = new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } };
+        var action = new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } };
         await provider.GetRequiredService<IActionExecutor>().ExecuteAsync(action, new ActionExecutionContext { Z21 = z21.Object }).ConfigureAwait(false);
         Assert.That(provider.GetRequiredService<IWorkflowEffectAdapter>(), Is.SameAs(adapter.Object));
         adapter.Verify(value => value.ExecuteAsync(It.Is<WorkflowCommandEffectRequest>(request => request.ActionId == action.Id),

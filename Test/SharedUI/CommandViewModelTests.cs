@@ -254,4 +254,82 @@ internal static class CommandViewModelTests
 
         Assert.That((command.ToWorkflowAction().Command!.Encoding, command.BytesHex), Is.EqualTo(((int?)2, string.Empty)));
     }
+
+    [TestCase("00", TestName = "{m}(RawIncompleteFrame_PlaceholderByte_ShowsTheNotCompleteMessage)")]
+    [TestCase("08 00 10 00", TestName = "{m}(RawIncompleteFrame_LengthPastTheEnd_ShowsTheNotCompleteMessage)")]
+    [TestCase("04 00 10 00 FF", TestName = "{m}(RawIncompleteFrame_TrailingJunk_ShowsTheNotCompleteMessage)")]
+    public static void RawIncompleteFrame_WithoutEncodingOrAddress_ShowsAWarningAndIsNotSent(string hex)
+    {
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Convert.FromHexString(hex.Replace(" ", string.Empty, StringComparison.Ordinal))) });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(command.IsLegacyEncoding, Is.False);
+            Assert.That(command.HasStateMessage, Is.True);
+            Assert.That(command.HasFieldProblem, Is.True);
+            Assert.That(command.StateMessage, Does.Contain("incomplete").And.Contain("not sent").And.Contain("DCC address").And.Contain("delete"));
+            Assert.That(command.StateMessage, Does.Not.Contain("replace").And.Not.Contain("edit the bytes"), "the editor cannot change raw bytes");
+            Assert.That(Planner.Plan(command.ToWorkflowAction()).Request, Is.Null);
+        }
+    }
+
+    [TestCase("04 00 10 00", TestName = "{m}(RawCompleteFrame_SingleFrame_ShowsNoMessage)")]
+    [TestCase("04 00 10 00 04 00 1A 00", TestName = "{m}(RawCompleteFrame_TwoFrames_ShowsNoMessage)")]
+    public static void RawCompleteFrame_ShowsNoWarning(string hex)
+    {
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String(Convert.FromHexString(hex.Replace(" ", string.Empty, StringComparison.Ordinal))) });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(command.StateMessage, Is.Empty);
+            Assert.That(command.HasFieldProblem, Is.False);
+            Assert.That(Planner.Plan(command.ToWorkflowAction()).Request, Is.Not.Null);
+        }
+    }
+
+    [TestCase(null, TestName = "{m}(RawNoBytes_ShowsNoRawFrameMessage)")]
+    [TestCase("", TestName = "{m}(RawEmptyBase64_ShowsNoRawFrameMessage)")]
+    [TestCase("!!!", TestName = "{m}(RawUndecodableBase64_ShowsNoRawFrameMessage)")]
+    public static void RawEmptyOrUndecodableBytes_LeaveThePlannerMessageToTheValidator(string? base64)
+    {
+        var command = Create(new CommandActionPayload { BytesBase64 = base64 });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(command.StateMessage, Is.Empty);
+            Assert.That(Planner.Plan(command.ToWorkflowAction()).Issues[0].Message, Does.Contain("non-empty Base64"));
+        }
+    }
+
+    [Test]
+    public static void RawIncompleteFrame_EnteringAnAddress_SwitchesToTheDrivePathAndClearsTheRawWarning()
+    {
+        var command = Create(new CommandActionPayload { BytesBase64 = Convert.ToBase64String([0x00]) });
+        Assert.That(command.StateMessage, Does.Contain("incomplete"));
+
+        command.Address = 3;
+
+        var payload = command.ToWorkflowAction().Command!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That((payload.Encoding, payload.Address, payload.BytesBase64), Is.EqualTo(((int?)2, (int?)3, (string?)null)));
+            Assert.That(command.StateMessage, Does.Not.Contain("incomplete"));
+            Assert.That(command.StateMessage, Does.Contain("Forward or Backward"));
+        }
+    }
+
+    [Test]
+    public static void RawIncompleteFrame_DoesNotOverrideTheOlderMessages()
+    {
+        var unsupported = Create(new CommandActionPayload { Encoding = 3, BytesBase64 = Convert.ToBase64String([0x00]) });
+        var legacy = Create(new CommandActionPayload { Address = 3, BytesBase64 = Convert.ToBase64String([0x00]) });
+        var drive = Create(new CommandActionPayload { Encoding = 2, Address = 3, Speed = 0, Direction = "Forward", BytesBase64 = Convert.ToBase64String([0x00]) });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unsupported.StateMessage, Does.Contain("not supported").And.Not.Contain("incomplete"));
+            Assert.That(legacy.StateMessage, Does.Contain("older format").And.Not.Contain("incomplete"));
+            Assert.That(drive.StateMessage, Is.Empty);
+        }
+    }
 }

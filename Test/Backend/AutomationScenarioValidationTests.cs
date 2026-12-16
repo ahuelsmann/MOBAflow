@@ -162,7 +162,7 @@ internal static class AutomationScenarioValidationTests
         var unassignedWorkflow = new Workflow
         {
             Name = "Unassigned",
-            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         project.Workflows.Add(unassignedWorkflow);
 
@@ -175,7 +175,7 @@ internal static class AutomationScenarioValidationTests
         var disabledWorkflow = new Workflow
         {
             Name = "DisabledEntry",
-            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         project.Workflows.Add(disabledWorkflow);
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 2, Count = 1, WorkflowId = disabledWorkflow.Id, Enabled = false });
@@ -202,7 +202,7 @@ internal static class AutomationScenarioValidationTests
         var knownUnassigned = new Workflow
         {
             Name = "KnownUnassigned",
-            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         project.Workflows.Add(knownUnassigned);
 
@@ -416,7 +416,7 @@ internal static class AutomationScenarioValidationTests
         var secondWorkflow = new Workflow
         {
             Name = "Second",
-            Actions = [new WorkflowAction { Name = "OtherAction", Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Name = "OtherAction", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         project.Workflows.Add(secondWorkflow);
         var unknownWorkflowId = Guid.Parse("00000000-0000-0000-0000-000000000201");
@@ -624,7 +624,7 @@ internal static class AutomationScenarioValidationTests
                 {
                     Name = "Drive",
                     Type = ActionType.Command,
-                    Command = new CommandActionPayload { BytesBase64 = "AQID" }
+                    Command = new CommandActionPayload { BytesBase64 = "BAAQAA==" }
                 }
             ]
         };

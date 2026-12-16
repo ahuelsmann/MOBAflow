@@ -1,0 +1,235 @@
+// Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
+namespace Moba.Test.Backend;
+
+using Moba.Backend.Simulation;
+
+/// <summary>
+/// The simulated Z21 models locomotives (128 speed steps) on literal Z21 LAN protocol bytes: requests and replies are
+/// hand-derived from the spec, never from the app's encoder (#476 S3a).
+/// </summary>
+[TestFixture]
+internal static class SimulatedZ21LocoDriveTests
+{
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x80, 0x74 },
+        new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x03, 0x10 },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68 },
+        TestName = "{m}(Address 3, forward, stop)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x0B, 0xFF },
+        new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x03, 0x10 },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE3 },
+        TestName = "{m}(Address 3, reverse, step 10)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x7F, 0xFF, 0x77 },
+        new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x7F, 0x6C },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x7F, 0x04, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x6B },
+        TestName = "{m}(Address 127, forward, step 126, short form)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xC0, 0x80, 0x82, 0x35 },
+        new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0xC0, 0x80, 0x53 },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0xC0, 0x80, 0x04, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00, 0x29 },
+        TestName = "{m}(Address 128, forward, step 1, 0xC0 marker)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xE7, 0x0F, 0x7F, 0x60 },
+        new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0xE7, 0x0F, 0xFB },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0xE7, 0x0F, 0x04, 0x7F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7C },
+        TestName = "{m}(Address 9999, reverse, step 126)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x81, 0x75 },
+        new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x03, 0x10 },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x69 },
+        TestName = "{m}(Address 3, forward, per-loco emergency stop)")]
+    public static void Drive_OfASubscribedLoco_BroadcastsTheLiteralLocoInfo(byte[] drive, byte[] getLocoInfo, byte[] expectedLocoInfo)
+    {
+        var device = new SimulatedZ21Device();
+        device.Apply(SimulatedZ21TestFrames.SetFlags(0x0000_0001));
+        device.Apply(getLocoInfo);
+
+        var result = device.Apply(drive);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted), result.Description);
+            SimulatedZ21TestFrames.AssertReplies(result, expectedLocoInfo);
+        }
+    }
+
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x03, 0x10 },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68 },
+        TestName = "{m}(Never-driven address 3)")]
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0xC0, 0x80, 0x53 },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0xC0, 0x80, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2B },
+        TestName = "{m}(Never-driven address 128)")]
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0xE7, 0x0F, 0xFB },
+        new byte[] { 0x0F, 0x00, 0x40, 0x00, 0xEF, 0xE7, 0x0F, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x83 },
+        TestName = "{m}(Never-driven address 9999)")]
+    public static void GetLocoInfo_IsSolicited_WithoutAnyBroadcastFlag_AndSubscribes(byte[] getLocoInfo, byte[] expectedLocoInfo)
+    {
+        var device = new SimulatedZ21Device();
+
+        var result = device.Apply(getLocoInfo);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Accepted), result.Description);
+            SimulatedZ21TestFrames.AssertReplies(result, expectedLocoInfo);
+            Assert.That(device.SubscribedLocos, Has.Count.EqualTo(1));
+            Assert.That(device.Locos, Is.Empty, "A query stores no locomotive state.");
+        }
+    }
+
+    [Test]
+    public static void GetLocoInfo_ReportsTheStoredDriveState()
+    {
+        var device = new SimulatedZ21Device();
+        device.Apply([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x0B, 0xFF]);
+
+        var result = device.Apply(SimulatedZ21TestFrames.GetLocoInfo3);
+
+        using (Assert.EnterMultipleScope())
+        {
+            SimulatedZ21TestFrames.AssertReplies(result,
+                [0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE3]);
+            Assert.That(device.Locos, Is.EqualTo(new[] { new SimulatedZ21LocoState(3, Forward: false, RawSpeed: 0x0B) }));
+        }
+    }
+
+    [Test]
+    public static void AcceptedDrive_CarriesTheDecodedView()
+    {
+        var result = new SimulatedZ21Device().Apply([0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xE7, 0x0F, 0x7F, 0x60]);
+
+        Assert.That(result.Drive, Is.EqualTo(new SimulatedZ21DecodedDrive(
+            Address: 9999, LongForm: true, Forward: false, RawSpeed: 0x7F, SpeedStep: 126, EmergencyStop: false)));
+    }
+
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x80, 0x82, 0xF5 }, "without 0xC0 marker",
+        TestName = "{m}(Address 128 without the 0xC0 marker)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x40, 0x80, 0x82, 0xB5 }, "partial 0xC0 marker",
+        TestName = "{m}(Partial marker 0x40)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x80, 0x80, 0x82, 0x75 }, "partial 0xC0 marker",
+        TestName = "{m}(Partial marker 0x80)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x00, 0x80, 0x77 }, "address 0",
+        TestName = "{m}(Short address 0)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xC0, 0x00, 0x80, 0xB7 }, "address 0",
+        TestName = "{m}(Long-form address 0)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xE7, 0x10, 0x80, 0x80 }, "address 10000 above 9999",
+        TestName = "{m}(Address 10000)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xFF, 0xFF, 0x80, 0x77 }, "address 16383 above 9999",
+        TestName = "{m}(Address 16383)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x11, 0x00, 0x03, 0x80, 0x76 }, "not a speed mode",
+        TestName = "{m}(DB0 0x11)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x80, 0x75 }, "checksum",
+        TestName = "{m}(Bad XOR)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x11, 0x00, 0x03, 0x80, 0x75 }, "checksum",
+        TestName = "{m}(Bad XOR wins over a wrong DB0)")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0xF7 }, "LAN_X_SET_LOCO_DRIVE needs 10 bytes",
+        TestName = "{m}(Valid length and XOR, wrong command length)")]
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x80, 0x93 }, "without 0xC0 marker",
+        TestName = "{m}(GET_LOCO_INFO 128 without the 0xC0 marker)")]
+    [TestCase(new byte[] { 0x09, 0x00, 0x40, 0x00, 0xE3, 0xF1, 0x00, 0x03, 0x11 }, "DB0 0xF1",
+        TestName = "{m}(GET_LOCO_INFO with DB0 0xF1)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x03, 0x00, 0x10 }, "LAN_X_GET_LOCO_INFO needs 9 bytes",
+        TestName = "{m}(GET_LOCO_INFO one byte too long)")]
+    public static void MalformedLocoFrames_AreRejectedWithTheirReason_WithoutAReplyOrState(byte[] frame, string reason)
+    {
+        var device = new SimulatedZ21Device();
+        device.Apply(SimulatedZ21TestFrames.SetFlags(0xFFFF_FFFF));
+
+        var result = device.Apply(frame);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Rejected));
+            Assert.That(result.Description, Does.Contain(reason));
+            SimulatedZ21TestFrames.AssertReplies(result);
+            Assert.That(result.Drive, Is.Null);
+            Assert.That(device.Locos, Is.Empty);
+            Assert.That(device.SubscribedLocos, Is.Empty);
+        }
+    }
+
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x10, 0x00, 0x03, 0x80, 0x77 }, "14", TestName = "{m}(14 speed steps)")]
+    [TestCase(new byte[] { 0x0A, 0x00, 0x40, 0x00, 0xE4, 0x12, 0x00, 0x03, 0x80, 0x75 }, "28", TestName = "{m}(28 speed steps)")]
+    public static void FourteenAndTwentyEightStepDrives_AreUnsupported_NotMalformed(byte[] frame, string steps)
+    {
+        var device = new SimulatedZ21Device();
+        device.Apply(SimulatedZ21TestFrames.SetFlags(0xFFFF_FFFF));
+
+        var result = device.Apply(frame);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Outcome, Is.EqualTo(SimulatedZ21FrameOutcome.Unsupported));
+            Assert.That(result.Description, Does.Contain(steps));
+            SimulatedZ21TestFrames.AssertReplies(result);
+            Assert.That(device.Locos, Is.Empty);
+        }
+    }
+}
+
+/// <summary>Literal Z21 LAN frames and assertions shared by the simulated-Z21 locomotive tests.</summary>
+internal static class SimulatedZ21TestFrames
+{
+    public static readonly byte[] Handshake = [0x04, 0x00, 0x85, 0x00];
+    public static readonly byte[] Logoff = [0x04, 0x00, 0x30, 0x00];
+    public static readonly byte[] GetStatus = [0x07, 0x00, 0x40, 0x00, 0x21, 0x24, 0x05];
+    public static readonly byte[] TrackPowerOn = [0x07, 0x00, 0x40, 0x00, 0x21, 0x81, 0xA0];
+    public static readonly byte[] TrackPowerOff = [0x07, 0x00, 0x40, 0x00, 0x21, 0x80, 0xA1];
+    public static readonly byte[] Stop = [0x06, 0x00, 0x40, 0x00, 0x80, 0x80];
+    public static readonly byte[] BcTrackPowerOff = [0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61];
+    public static readonly byte[] BcTrackPowerOn = [0x07, 0x00, 0x40, 0x00, 0x61, 0x01, 0x60];
+    public static readonly byte[] BcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+
+    /// <summary>LAN_X_GET_LOCO_INFO for address 3: E3 ^ F0 ^ 00 ^ 03 = 10.</summary>
+    public static readonly byte[] GetLocoInfo3 = [0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, 0x03, 0x10];
+
+    /// <summary>LAN_X_GET_LOCO_INFO for address 128: E3 ^ F0 ^ C0 ^ 80 = 53.</summary>
+    public static readonly byte[] GetLocoInfo128 = [0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0xC0, 0x80, 0x53];
+
+    /// <summary>Address 3, forward, step 10 (V = 0x0B): E4 ^ 13 ^ 00 ^ 03 ^ 8B = 7F.</summary>
+    public static readonly byte[] Drive3ForwardStep10 = [0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x8B, 0x7F];
+
+    /// <summary>Address 3, reverse, step 10 (V = 0x0B): E4 ^ 13 ^ 00 ^ 03 ^ 0B = FF.</summary>
+    public static readonly byte[] Drive3ReverseStep10 = [0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x0B, 0xFF];
+
+    /// <summary>Address 3, forward, stop: E4 ^ 13 ^ 00 ^ 03 ^ 80 = 74.</summary>
+    public static readonly byte[] Drive3ForwardStop = [0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, 0x03, 0x80, 0x74];
+
+    /// <summary>Address 128, forward, step 1 (V = 2): E4 ^ 13 ^ C0 ^ 80 ^ 82 = 35.</summary>
+    public static readonly byte[] Drive128ForwardStep1 = [0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0xC0, 0x80, 0x82, 0x35];
+
+    /// <summary>LOCO_INFO address 3, forward, step 10: EF ^ 00 ^ 03 ^ 04 ^ 8B = 63.</summary>
+    public static readonly byte[] LocoInfo3ForwardStep10 =
+        [0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x8B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63];
+
+    /// <summary>LOCO_INFO address 3, reverse, step 10: EF ^ 00 ^ 03 ^ 04 ^ 0B = E3.</summary>
+    public static readonly byte[] LocoInfo3ReverseStep10 =
+        [0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE3];
+
+    /// <summary>LOCO_INFO address 3, forward, stop: EF ^ 00 ^ 03 ^ 04 ^ 80 = 68.</summary>
+    public static readonly byte[] LocoInfo3ForwardStop =
+        [0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68];
+
+    /// <summary>LOCO_INFO address 3, forward, emergency stop (V = 1): EF ^ 00 ^ 03 ^ 04 ^ 81 = 69.</summary>
+    public static readonly byte[] LocoInfo3ForwardEmergencyStop =
+        [0x0F, 0x00, 0x40, 0x00, 0xEF, 0x00, 0x03, 0x04, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x69];
+
+    /// <summary>LOCO_INFO address 128, forward, step 1: EF ^ C0 ^ 80 ^ 04 ^ 82 = 29.</summary>
+    public static readonly byte[] LocoInfo128ForwardStep1 =
+        [0x0F, 0x00, 0x40, 0x00, 0xEF, 0xC0, 0x80, 0x04, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00, 0x29];
+
+    /// <summary>LAN_SET_BROADCASTFLAGS with the flags little-endian.</summary>
+    public static byte[] SetFlags(uint flags) =>
+        [0x08, 0x00, 0x50, 0x00, (byte)flags, (byte)(flags >> 8), (byte)(flags >> 16), (byte)(flags >> 24)];
+
+    /// <summary>LAN_X_GET_LOCO_INFO for a short address 1-127.</summary>
+    public static byte[] GetLocoInfoShort(byte address) =>
+        [0x09, 0x00, 0x40, 0x00, 0xE3, 0xF0, 0x00, address, (byte)(0xE3 ^ 0xF0 ^ address)];
+
+    /// <summary>LAN_X_SET_LOCO_DRIVE, 128 steps, for a short address 1-127 with the raw RVVVVVVV byte.</summary>
+    public static byte[] DriveShort(byte address, byte speedByte) =>
+        [0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13, 0x00, address, speedByte, (byte)(0xE4 ^ 0x13 ^ address ^ speedByte)];
+
+    /// <summary>LAN_X_STATUS_CHANGED with the given central state: 62 ^ 22 ^ state.</summary>
+    public static byte[] StatusChanged(byte centralState) =>
+        [0x08, 0x00, 0x40, 0x00, 0x62, 0x22, centralState, (byte)(0x62 ^ 0x22 ^ centralState)];
+
+    public static void AssertReplies(SimulatedZ21FrameResult result, params byte[][] expected) =>
+        Assert.That(result.Replies.Select(reply => reply.ToArray()), Is.EqualTo(expected));
+}

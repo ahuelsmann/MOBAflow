@@ -16,7 +16,7 @@ internal static class AutomationScenarioFeedbackTests
         var workflow = new Workflow
         {
             Name = "Lap12",
-            Actions = [new WorkflowAction { Name = "Cmd", Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Name = "Cmd", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         var journey = new Journey { Name = "Loop", IsActive = false };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 12, Enabled = true, WorkflowId = workflow.Id });
@@ -54,8 +54,8 @@ internal static class AutomationScenarioFeedbackTests
     [Test]
     public static async Task DisabledEntryInactiveJourneyAndInactiveInput_RespectProductionCountSemantics()
     {
-        var wfDisabled = new Workflow { Name = "Disabled", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }] };
-        var wfInactiveJourney = new Workflow { Name = "Inactive", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }] };
+        var wfDisabled = new Workflow { Name = "Disabled", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }] };
+        var wfInactiveJourney = new Workflow { Name = "Inactive", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }] };
 
         var j1 = new Journey { Name = "J1", IsActive = true };
         j1.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = false, WorkflowId = wfDisabled.Id });
@@ -91,8 +91,8 @@ internal static class AutomationScenarioFeedbackTests
     [Test]
     public static async Task UnselectedExplicitlyActiveJourney_StillExecutesMatchingWorkflows()
     {
-        var wfSelected = new Workflow { Name = "Selected", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }] };
-        var wfUnselected = new Workflow { Name = "Unselected", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }] };
+        var wfSelected = new Workflow { Name = "Selected", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }] };
+        var wfUnselected = new Workflow { Name = "Unselected", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAaAA==" } }] };
 
         var jSelected = new Journey { Name = "SelectedJ" };
         jSelected.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = wfSelected.Id });
@@ -132,7 +132,7 @@ internal static class AutomationScenarioFeedbackTests
         var workflow = new Workflow
         {
             Name = "OnCount1",
-            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         var journey = new Journey { Name = "J1" };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = workflow.Id });
@@ -182,7 +182,7 @@ internal static class AutomationScenarioFeedbackTests
     [Test]
     public static async Task SaturatedCounter_DoesNotWrapOrTrigger()
     {
-        var workflow = new Workflow { Name = "ZeroTrigger", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }] };
+        var workflow = new Workflow { Name = "ZeroTrigger", Actions = [new WorkflowAction { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }] };
         var journey = new Journey { Name = "J1" };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 0, Enabled = true, WorkflowId = workflow.Id });
 

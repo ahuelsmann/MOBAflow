@@ -10,7 +10,20 @@ internal sealed partial class ManualTimeProvider(DateTimeOffset start) : TimePro
 {
     private readonly Lock _gate = new();
     private readonly List<ManualTimer> _timers = [];
+    private readonly DateTimeOffset _start = start;
     private DateTimeOffset _now = start;
+
+    /// <inheritdoc />
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    /// <summary>Gets a monotonic timestamp that moves with <see cref="Advance"/> only.</summary>
+    public override long GetTimestamp()
+    {
+        lock (_gate)
+        {
+            return (_now - _start).Ticks;
+        }
+    }
 
     public override DateTimeOffset GetUtcNow()
     {

@@ -345,7 +345,7 @@ internal static class AutomationScenarioDeterminismTests
             Name = "J1-First",
             Actions =
             [
-                new WorkflowAction { Name = "J1-Step1", Type = ActionType.Command, DelayAfterMs = 60, Command = new() { BytesBase64 = "AQID" } },
+                new WorkflowAction { Name = "J1-Step1", Type = ActionType.Command, DelayAfterMs = 60, Command = new() { BytesBase64 = "BAAQAA==" } },
                 new WorkflowAction { Name = "J1-Move", Type = ActionType.ChangeJourneyStop, DelayAfterMs = 90, ChangeJourneyStop = new() { MoveToNextStop = true } }
             ]
         };
@@ -362,7 +362,7 @@ internal static class AutomationScenarioDeterminismTests
             Name = "J2-Fast",
             Actions =
             [
-                new WorkflowAction { Name = "J2-Cmd", Type = ActionType.Command, DelayAfterMs = 40, Command = new() { BytesBase64 = "BAUG" } }
+                new WorkflowAction { Name = "J2-Cmd", Type = ActionType.Command, DelayAfterMs = 40, Command = new() { BytesBase64 = "BAAaAA==" } }
             ]
         };
 

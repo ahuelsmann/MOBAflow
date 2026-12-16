@@ -259,8 +259,8 @@ internal static class AutomationScenarioDisposalTests
             Name = "DelayedWf",
             Actions =
             [
-                new WorkflowAction { Name = "ImmediateFirst", Type = ActionType.Command, DelayAfterMs = 1000, Command = new() { BytesBase64 = "AQID" } },
-                new WorkflowAction { Name = "DelayedSecond", Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }
+                new WorkflowAction { Name = "ImmediateFirst", Type = ActionType.Command, DelayAfterMs = 1000, Command = new() { BytesBase64 = "BAAQAA==" } },
+                new WorkflowAction { Name = "DelayedSecond", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAaAA==" } }
             ]
         };
         var journey = new Journey { Name = "Main" };

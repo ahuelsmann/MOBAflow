@@ -132,12 +132,12 @@ internal static class VirtualAutomationClockTests
         var wf1 = new Workflow
         {
             Name = "Immediate",
-            Actions = [new WorkflowAction { Name = "First", Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Name = "First", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         var wf2 = new Workflow
         {
             Name = "Future",
-            Actions = [new WorkflowAction { Name = "Second", Type = ActionType.Command, Command = new() { BytesBase64 = "BAUG" } }]
+            Actions = [new WorkflowAction { Name = "Second", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAaAA==" } }]
         };
         var journey = new Journey { Name = "Main" };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = wf1.Id });

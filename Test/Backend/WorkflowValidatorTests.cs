@@ -9,7 +9,7 @@ using Moba.Domain.Enum;
 [TestFixture]
 internal sealed class WorkflowValidatorTests
 {
-    private static WorkflowAction Command() => new() { Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } };
+    private static WorkflowAction Command() => new() { Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } };
     private static WorkflowValidationResult Validate(Workflow workflow) => new WorkflowValidator().Validate(new Project { Workflows = [workflow] });
 
     [Test]
@@ -58,6 +58,22 @@ internal sealed class WorkflowValidatorTests
             Assert.That(issue.StepId, Is.EqualTo(legacy.Id));
             Assert.That(issue.FieldPath, Is.EqualTo("actions[1].command.encoding"));
             Assert.That(issue.Message, Does.Contain("Stop BR 218").And.Contain("step 3").And.Contain("confirm direction"));
+        }
+    }
+
+    [TestCase("AA==", "Stop BR 103", 2u, TestName = "{m}(IncompleteRawFrame)")]
+    [TestCase("", "Stop BR 103", 2u, TestName = "{m}(EmptyRawBytes)")]
+    public void RawCommandWithoutCompleteFrame_IsReportedWithItsNameAndStepSoTheUserKnowsWhichActionToOpen(string base64, string name, uint step)
+    {
+        var blocked = new WorkflowAction { Name = name, Number = step, Type = ActionType.Command, Command = new() { BytesBase64 = base64 } };
+
+        var issue = Validate(new Workflow { Actions = [Command(), blocked] }).Issues.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(issue.StepId, Is.EqualTo(blocked.Id));
+            Assert.That(issue.FieldPath, Is.EqualTo("actions[1].command.bytesBase64"));
+            Assert.That(issue.Message, Does.Contain("\"Stop BR 103\"").And.Contain("step 2"));
         }
     }
 

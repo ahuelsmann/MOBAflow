@@ -44,6 +44,11 @@ Since 2026-11-16 every agent (Claude Code, ChatGPT Codex, Antigravity) follows t
   starts after cross-model companion/UX review and the COO's (or Acting COO's / Solution Architect's) Go (class `L` slices and
   review-fix rounds on an approved design state their intent in the commit/SwarmBus message instead, while keeping their
   risk class). New features write their acceptance tests first.
+- **Edge-case list for class `H`.** A class `H` design note also lists the edge cases of its safety question (for
+  example "real or simulated?", "can a real Z21 be reached?") across ordering, stale state, identity, cancellation
+  and switching. The list lives in the linked issue (Spec Kit slices too); each case gets a test before the first
+  implementation review, and a case a reviewer finds later is added to the list with a regression test before the
+  next review round.
 - **Sync with main.** Before every push that hands work on for review or Master merge, merge current `main` of the configured GitHub remote into the branch, resolve conflicts locally, and rerun the affected local checks. Merge, never rebase or force-push a shared branch, and never rewrite `main`.
 - **Multi-model team and cross-family SwarmBus review.** Writer, companion reviewer (`P2`/`P1`/`P3`), and for UI/TrackPlan/editorial slices `P3` Head of UI/UX (`Gemini 4 Carbon`) review pushed branch commits via `SwarmBus` while the slice grows.
 - **Independent final review and Master merge.** At Ready every slice (`H`, `M` and `L`) receives a fresh independent

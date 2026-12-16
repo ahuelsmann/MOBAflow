@@ -254,7 +254,7 @@ internal static class AutomationScenarioIsolationTests
             Name = "FullWorkflow",
             Actions =
             [
-                new WorkflowAction { Name = "Cmd", Type = ActionType.Command, Command = new() { BytesBase64 = "AQIDBA==" } },
+                new WorkflowAction { Name = "Cmd", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } },
                 new WorkflowAction { Name = "Audio", Type = ActionType.Audio, Audio = new() { FilePath = @"C:\MissingDir\nonexistent-sound.wav" } },
                 new WorkflowAction { Name = "Announce", Type = ActionType.Announcement, Announcement = new() { Message = "Arriving at {StationName}" } },
                 new WorkflowAction
@@ -343,7 +343,7 @@ internal static class AutomationScenarioIsolationTests
             [
                 throwInAction
                     ? new WorkflowAction { Name = "InvalidAction", Type = ActionType.Command, Command = null }
-                    : new WorkflowAction { Name = "ValidAction", Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }
+                    : new WorkflowAction { Name = "ValidAction", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }
             ]
         };
         var journey = new Journey { Name = "Main", IsActive = false };

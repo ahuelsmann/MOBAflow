@@ -111,6 +111,15 @@ and never sends anything to the network.
   never saved, and the Developer setting has no effect while it is used.
 - **Turned off again:** a project that is still assigned to the simulated Z21
   stays disconnected and shows **Simulated Z21 – simulator is turned off**.
+- **Driving:** the simulated Z21 keeps the speed and direction of every
+  locomotive you drive (128 speed steps, addresses 1–9999) and reports them back
+  like a real Z21: after Train control or a workflow asks for a locomotive's
+  state, later changes of that locomotive arrive as updates. The emergency stop
+  stops every known locomotive until you drive it again; switching track power
+  on ends the emergency stop. Locomotives keep their state while the connection
+  reconnects, and start empty when the connection is rebuilt, for example after
+  the app restarts. Locomotive functions, turnouts and signals are not simulated yet:
+  their commands are recorded but change nothing.
 
 ## Main areas
 
@@ -284,8 +293,11 @@ authoritative; the byte preview below them is read-only. A drive action saved by
 older version has no confirmed direction. It is not sent and blocks its workflow until
 you choose **Confirm Forward** or **Confirm Backward** (undoable). Entering an address
 on a placeholder command starts a fresh drive action. Commands with an unsupported
-format are not sent. Older raw commands that are not drive commands are still sent
-exactly as stored.
+format are not sent. An older raw command that is not a drive command is sent exactly as stored
+only when it is a complete Z21 command. An incomplete one is not sent and its workflow
+does not start. When its stored bytes can be read but are not a complete command, the
+editor says so: enter a locomotive address to turn it into a drive command, or delete the
+action. For empty or unreadable bytes the workflow is blocked without that hint.
 
 The matrix action type exists in the data model but does not currently have a
 runtime handler.

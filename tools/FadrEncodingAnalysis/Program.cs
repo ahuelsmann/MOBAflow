@@ -20,7 +20,7 @@ foreach (var (output, activate) in new[] { (0, false), (0, true), (1, false), (1
     byte setXor = (byte)(0x53 ^ adrMsb ^ adrLsb ^ cmdByte);
 
     // Build packet
-    byte[] setPacket = [0x0A, 0x00, 0x40, 0x00, 0x53, adrMsb, adrLsb, cmdByte, setXor];
+    byte[] setPacket = [0x09, 0x00, 0x40, 0x00, 0x53, adrMsb, adrLsb, cmdByte, setXor];
 
     Console.WriteLine($"DecoderAddress: {decoderAddress}, Output: {output}, Activate: {activate}");
     Console.WriteLine($"FAdr: {fAdr} (0x{fAdr:X})");
@@ -30,7 +30,7 @@ foreach (var (output, activate) in new[] { (0, false), (0, true), (1, false), (1
 
 // Test GetTurnoutInfo
 byte xor = (byte)(0x43 ^ adrMsb ^ adrLsb);
-byte[] packet = [0x09, 0x00, 0x40, 0x00, 0x43, adrMsb, adrLsb, xor];
+byte[] packet = [0x08, 0x00, 0x40, 0x00, 0x43, adrMsb, adrLsb, xor];
 
 Console.WriteLine($"GetTurnoutInfo - DecoderAddress: {decoderAddress}");
 Console.WriteLine($"FAdr: {fAdr} (0x{fAdr:X})");

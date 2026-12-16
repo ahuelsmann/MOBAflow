@@ -655,7 +655,7 @@ internal static class AutomationTestbenchViewModelTests
         var workflow = new Workflow
         {
             Name = "Arrival",
-            Actions = [new WorkflowAction { Name = "Cmd", Type = ActionType.Command, Command = new() { BytesBase64 = "AQID" } }]
+            Actions = [new WorkflowAction { Name = "Cmd", Type = ActionType.Command, Command = new() { BytesBase64 = "BAAQAA==" } }]
         };
         var journey = new Journey { Name = "Line 1" };
         journey.EventPlan.Events.Add(new JourneyEvent { InPort = 1, Count = 1, Enabled = true, WorkflowId = workflow.Id });

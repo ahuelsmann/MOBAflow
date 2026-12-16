@@ -33,11 +33,11 @@ internal static class WorkflowDriveCommandWireTests
     private static readonly byte[] DriveHeader = [0x0A, 0x00, 0x40, 0x00, 0xE4, 0x13];
 
     // Literal spec frames, XOR verified by hand: XOR(E4, 13, MSB, LSB, RVVVVVVV).
-    [TestCase(3, 0, "Forward", "0A 00 40 00 E4 13 00 03 80 74", TestName = "Address3_Forward_Stop")]
-    [TestCase(3, 10, "Backward", "0A 00 40 00 E4 13 00 03 0B FF", TestName = "Address3_Reverse_Step10")]
-    [TestCase(127, 126, "Forward", "0A 00 40 00 E4 13 00 7F FF 77", TestName = "Address127_Forward_Step126")]
-    [TestCase(128, 1, "Forward", "0A 00 40 00 E4 13 C0 80 82 35", TestName = "Address128_Forward_Step1")]
-    [TestCase(9999, 126, "Backward", "0A 00 40 00 E4 13 E7 0F 7F 60", TestName = "Address9999_Reverse_Step126")]
+    [TestCase(3, 0, "Forward", "0A 00 40 00 E4 13 00 03 80 74", TestName = "{m}(Address3_Forward_Stop)")]
+    [TestCase(3, 10, "Backward", "0A 00 40 00 E4 13 00 03 0B FF", TestName = "{m}(Address3_Reverse_Step10)")]
+    [TestCase(127, 126, "Forward", "0A 00 40 00 E4 13 00 7F FF 77", TestName = "{m}(Address127_Forward_Step126)")]
+    [TestCase(128, 1, "Forward", "0A 00 40 00 E4 13 C0 80 82 35", TestName = "{m}(Address128_Forward_Step1)")]
+    [TestCase(9999, 126, "Backward", "0A 00 40 00 E4 13 E7 0F 7F 60", TestName = "{m}(Address9999_Reverse_Step126)")]
     public static async Task CommandAction_PutsTheLiteralSpecFrameOnTheWire(int address, int step, string direction, string expectedHex)
     {
         await WithRigAsync(async rig =>
@@ -98,10 +98,10 @@ internal static class WorkflowDriveCommandWireTests
         }).ConfigureAwait(false);
     }
 
-    [TestCase(127, 0x00, TestName = "Address127_HasNoLongAddressMarker")]
-    [TestCase(1, 0x00, TestName = "Address1_HasNoLongAddressMarker")]
-    [TestCase(128, 0xC0, TestName = "Address128_HasTheLongAddressMarker")]
-    [TestCase(9999, 0xC0, TestName = "Address9999_HasTheLongAddressMarker")]
+    [TestCase(127, 0x00, TestName = "{m}(Address127_HasNoLongAddressMarker)")]
+    [TestCase(1, 0x00, TestName = "{m}(Address1_HasNoLongAddressMarker)")]
+    [TestCase(128, 0xC0, TestName = "{m}(Address128_HasTheLongAddressMarker)")]
+    [TestCase(9999, 0xC0, TestName = "{m}(Address9999_HasTheLongAddressMarker)")]
     public static async Task CommandAction_LongAddressMarker0xC0_IsPresentFor128AndAbsentFor127(int address, int expectedMarker)
     {
         await WithRigAsync(async rig =>
@@ -205,7 +205,7 @@ internal static class WorkflowDriveCommandWireTests
     }
 
     private static TestCaseData Case(string name, CommandActionPayload payload) =>
-        new(new WorkflowAction { Type = ActionType.Command, Command = payload }) { TestName = name };
+        new TestCaseData(new WorkflowAction { Type = ActionType.Command, Command = payload }).SetArgDisplayNames(name);
 
     private static WorkflowAction DriveAction(int address, int step, string direction) => new()
     {

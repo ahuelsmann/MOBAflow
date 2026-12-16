@@ -33,6 +33,8 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private SemanticTurnoutRuntimeCoordinator? _coordinator;
     private List<TurnoutInfoChangedEvent>? _deferredTurnoutObservations;
     private CancellationTokenSource _projectCancellation = new();
+    private ITimer? _expiryTimer;
+    private long? _armedDeadline;
     private InterlockingRuntimeState _current = InterlockingRuntimeState.Empty;
     private bool _isSynchronized;
     private int _disposeStarted;
@@ -91,6 +93,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 _projectCancellation = new CancellationTokenSource();
                 _definition = definition;
                 _coordinator = coordinator;
+                RearmExpiryTimerLocked();
                 _deferredTurnoutObservations = null;
                 _feedbackStates.Clear();
                 _processedObservations.Clear();
@@ -192,6 +195,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         Guid correlationId)
     {
         TurnoutCoordinatorResult result;
+        string code;
         lock (_stateSync)
         {
             if (!ReferenceEquals(coordinator, _coordinator))
@@ -210,10 +214,29 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             }
             _deferredTurnoutObservations = null;
             RefreshState();
-            result = new TurnoutCoordinatorResult(
-                CommandStatus(transition), transition.Code, transition.Message, correlationId, _current);
+            // A queued disconnect can have been processed between the send and this completion. The captured
+            // transition then describes a command the coordinator no longer holds; report the live state instead.
+            var live = coordinator.Snapshot.GetValueOrDefault(turnoutId);
+            if (transition.Status == TurnoutRuntimeTransitionStatus.Accepted &&
+                transition.State.Lifecycle == TurnoutLifecycle.Pending &&
+                (live == null || live.Lifecycle == TurnoutLifecycle.Unknown || live.CommandCorrelationId != correlationId))
+            {
+                result = new TurnoutCoordinatorResult(
+                    TurnoutCoordinatorStatus.Rejected,
+                    "turnout.disconnected",
+                    "The connection was lost before the turnout confirmed the command.",
+                    correlationId,
+                    _current);
+                code = result.Code;
+            }
+            else
+            {
+                result = new TurnoutCoordinatorResult(
+                    CommandStatus(transition), transition.Code, transition.Message, correlationId, _current);
+                code = transition.Code;
+            }
         }
-        PublishSnapshot(correlationId, transition.Code);
+        PublishSnapshot(correlationId, code);
         return result;
     }
 
@@ -266,6 +289,8 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         foreach (var subscriptionId in _subscriptionIds)
             _eventBus.Unsubscribe(subscriptionId);
         _subscriptionIds.Clear();
+        lock (_stateSync)
+            RearmExpiryTimerLocked();
         await _disposeCancellation.CancelAsync().ConfigureAwait(false);
         _workItems.Writer.TryComplete();
         await _consumerTask.ConfigureAwait(false);
@@ -275,6 +300,61 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         _commandGate.Dispose();
         _projectCancellation.Dispose();
         _disposeCancellation.Dispose();
+    }
+
+    // Caller holds _stateSync. One one-shot timer follows the earliest pending monotonic deadline; it only enqueues a
+    // work item. A disposed timer can still deliver one late callback; the work item re-checks coordinator and deadline.
+    private void RearmExpiryTimerLocked()
+    {
+        var coordinator = _coordinator;
+        var deadline = Volatile.Read(ref _disposeStarted) == 0 ? coordinator?.EarliestPendingDeadlineTimestamp : null;
+        if (deadline == _armedDeadline && (deadline == null || _expiryTimer != null))
+            return;
+        _expiryTimer?.Dispose();
+        _expiryTimer = null;
+        _armedDeadline = deadline;
+        if (coordinator == null || deadline == null)
+            return;
+        var remaining = _timeProvider.GetElapsedTime(_timeProvider.GetTimestamp(), deadline.Value);
+        // The timer can still fire slightly before the deadline (its clock is not ours); the expiry pass then finds
+        // nothing due and the service re-arms here with at least 1 ms. A positive remainder is rounded up to a whole
+        // millisecond so that re-arming never spins on a sub-millisecond rest.
+        var due = remaining <= TimeSpan.Zero
+            ? TimeSpan.Zero
+            : TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+        _expiryTimer = _timeProvider.CreateTimer(
+            OnExpiryTimer, new ExpiryArm(coordinator, deadline.Value), due, Timeout.InfiniteTimeSpan);
+    }
+
+    private void OnExpiryTimer(object? state)
+    {
+        // Runs on a timer thread: enqueue only. A queue that closed meanwhile is a normal shutdown, not worth a log entry.
+        if (state is ExpiryArm arm && Volatile.Read(ref _disposeStarted) == 0)
+            _workItems.Writer.TryWrite(new RuntimeWorkItem(_ => ExpirePendingTurnoutsAsync(arm), null));
+    }
+
+    // Covers only the deadline the timer was armed for: a command with a later deadline is never failed by this pass,
+    // even when its deadline has been reached by the time the work item runs behind other work.
+    private Task ExpirePendingTurnoutsAsync(ExpiryArm arm)
+    {
+        var correlationId = Guid.NewGuid();
+        var expired = false;
+        lock (_stateSync)
+        {
+            if (Volatile.Read(ref _disposeStarted) != 0 || !ReferenceEquals(arm.Coordinator, _coordinator))
+                return Task.CompletedTask;
+            // The timer that called us is spent; forget it so exactly one successor is armed below.
+            _expiryTimer?.Dispose();
+            _expiryTimer = null;
+            _armedDeadline = null;
+            expired = arm.Coordinator.ExpirePending(correlationId, arm.DeadlineTimestamp).Count > 0;
+            if (expired)
+                RefreshState();
+            RearmExpiryTimerLocked();
+        }
+        if (expired)
+            PublishSnapshot(correlationId, "turnout.confirmation.timeout");
+        return Task.CompletedTask;
     }
 
     private void OnFeedbackStateChanged(FeedbackStateChangedEvent observation) =>
@@ -326,9 +406,12 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         return Task.CompletedTask;
     }
 
-    private Task ObserveTurnoutAsync(TurnoutInfoChangedEvent observation, CancellationToken cancellationToken)
+    private Task ObserveTurnoutAsync(TurnoutInfoChangedEvent rawObservation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // The Z21 reports the zero-based FAdr; the project configures the one-based accessory address.
+        // Convert once, here, before anything is deferred or compared.
+        var observation = rawObservation with { FunctionAddress = rawObservation.FunctionAddress + 1 };
         lock (_stateSync)
         {
             if (_coordinator == null || observation.CorrelationId == Guid.Empty ||
@@ -343,8 +426,12 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 _coordinator.ObserveFeedback(observation.FunctionAddress, observation.OutputPosition, observation.CorrelationId);
             else
             {
-                _deferredTurnoutObservations?.Clear();
-                _coordinator.MarkDisconnected(observation.CorrelationId);
+                // ZZ=00 says this one decoder was never switched; it says nothing about the others or the connection.
+                // Queued replies of the address are withdrawn only when the coordinator accepted the invalidation;
+                // a rejected or duplicate one must not lose a valid queued reply.
+                var invalidation = _coordinator.InvalidateFeedback(observation.FunctionAddress, observation.CorrelationId);
+                if (invalidation.Any(item => item.Status == TurnoutRuntimeTransitionStatus.Accepted))
+                    _deferredTurnoutObservations?.RemoveAll(item => item.FunctionAddress == observation.FunctionAddress);
             }
             RefreshState();
         }
@@ -427,6 +514,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             _definition.Blocks.Select(block => new BlockRuntimeState(block.Id, ProjectOccupancy(block))),
             _current.Signals.Values,
             _processedObservations);
+        RearmExpiryTimerLocked();
         _isSynchronized = _z21.IsConnected &&
             _current.Turnouts.Values.All(turnout => turnout.Lifecycle == TurnoutLifecycle.Confirmed) &&
             _current.Blocks.Values.All(block => block.Occupancy is BlockOccupancy.Free or BlockOccupancy.Occupied);
@@ -449,6 +537,8 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
 
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeStarted) != 0, this);
+
+    private sealed record ExpiryArm(SemanticTurnoutRuntimeCoordinator Coordinator, long DeadlineTimestamp);
 
     private sealed record RuntimeWorkItem(Func<CancellationToken, Task> Callback, TaskCompletionSource? Completion);
 }
