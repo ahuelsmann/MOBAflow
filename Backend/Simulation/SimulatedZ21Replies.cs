@@ -85,6 +85,10 @@ internal static class SimulatedZ21Replies
     public static byte[] TurnoutInfo(int functionAddress, byte position) =>
         LanX(Z21Protocol.XHeader.X_TURNOUT_INFO, (byte)(functionAddress >> 8), (byte)functionAddress, position);
 
+    /// <summary>LAN_RMBUS_DATACHANGED: the group index and the 10 status bytes of its modules; it has no XOR byte.</summary>
+    public static byte[] FeedbackChanged(byte group, byte[] status) =>
+        [0x0F, 0x00, Z21Protocol.Header.LAN_RMBUS_DATACHANGED, 0x00, group, .. status];
+
     /// <summary>Builds a LAN_X frame: length, header 0x40, X-header, data bytes and the XOR over X-header and data.</summary>
     private static byte[] LanX(byte xHeader, params byte[] data)
     {
