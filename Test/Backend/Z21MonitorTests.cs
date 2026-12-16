@@ -38,7 +38,7 @@ internal sealed class Z21MonitorTests
     [Test]
     public void ParsePacketType_RBusFeedback_ReturnsDatChangedHeader()
     {
-        var packet = new byte[] { 0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        var packet = new byte[] { 0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
         Assert.That(Z21Monitor.ParsePacketType(packet), Is.EqualTo("LAN_RMBUS_DATACHANGED"));
     }
@@ -90,6 +90,37 @@ internal sealed class Z21MonitorTests
     }
 
     [Test]
+    public void LogReceivedPacket_OfModules11And20_ShowsTheirInPorts()
+    {
+        _monitor.LogReceivedPacket(BuildFeedbackPacket(group: 1, dataBytes: [0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0x80]));
+
+        var packet = _monitor.GetPackets().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(packet.InPort, Is.EqualTo(81));
+            Assert.That(packet.AllInPorts, Is.EqualTo(new[] { 81, 160 }));
+        }
+    }
+
+    [TestCase("0F 00 80 00 00 00 00 00 00 00 00 00 00 01", TestName = "{m}(One byte short)")]
+    [TestCase("0E 00 80 00 00 01 00 00 00 00 00 00 00 00 00", TestName = "{m}(Wrong declared length)")]
+    [TestCase("0F 00 80 00 02 01 00 00 00 00 00 00 00 00 00", TestName = "{m}(Group 2 does not exist)")]
+    public void LogReceivedPacket_MalformedFeedback_KeepsTheBytes_ButShowsNoInPort(string hex)
+    {
+        var data = Convert.FromHexString(hex.Replace(" ", "", StringComparison.Ordinal));
+
+        _monitor.LogReceivedPacket(data);
+
+        var packet = _monitor.GetPackets().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(packet.Data, Is.EqualTo(data));
+            Assert.That(packet.InPort, Is.Null);
+            Assert.That(packet.AllInPorts, Is.Null.Or.Empty);
+        }
+    }
+
+    [Test]
     public void LogReceivedPacket_WithZeroFeedbackBits_IsNotMarkedFeedbackRelated()
     {
         var packetBytes = BuildFeedbackPacket(group: 0, dataBytes: [0, 0, 0, 0, 0, 0, 0, 0]);
@@ -122,13 +153,13 @@ internal sealed class Z21MonitorTests
 
     private static byte[] BuildFeedbackPacket(int group, byte[] dataBytes)
     {
-        var packet = new byte[14];
+        var packet = new byte[15];
         packet[0] = 0x0F;
         packet[1] = 0x00;
         packet[2] = Z21Protocol.Header.LAN_RMBUS_DATACHANGED;
         packet[3] = 0x00;
         packet[4] = (byte)group;
-        Array.Copy(dataBytes, 0, packet, 5, Math.Min(8, dataBytes.Length));
+        Array.Copy(dataBytes, 0, packet, 5, Math.Min(10, dataBytes.Length));
         return packet;
     }
 }

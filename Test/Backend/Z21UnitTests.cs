@@ -40,6 +40,22 @@ internal class Z21UnitTests
         Assert.That(captured!.InPort, Is.EqualTo(7u));
     }
 
+    [TestCase(0, 1)]
+    [TestCase(160, 160)]
+    [TestCase(161, 161)]
+    [TestCase(512, 512)]
+    public void SimulateFeedback_ReportsTheInPortDecodedFromThePacket(int inPort, int expectedInPort)
+    {
+        using var z21 = TestRuntimes.CreateZ21(new FakeUdpClientWrapper(), new EventBus(NullLogger<EventBus>.Instance));
+        var received = new List<FeedbackResult>();
+        z21.Received += received.Add;
+
+        z21.SimulateFeedback(inPort);
+
+        Assert.That(received.Select(feedback => feedback.InPort), Is.EqualTo(new[] { expectedInPort }));
+        Assert.That(received[0].ActiveInPorts, Is.EqualTo(new[] { expectedInPort }));
+    }
+
     [Test]
     public async Task SimulateFeedback_PublishesApplicationEventsInFifoOrder()
     {

@@ -16,7 +16,7 @@ public partial class Z21
     /// This triggers the same Received event as a real Z21 feedback message would.
     /// Only for testing in WinUI - not used in MOBAsmart.
     /// </summary>
-    /// <param name="inPort">The InPort number (0-255) to simulate feedback for.</param>
+    /// <param name="inPort">The InPort number (0-512) to simulate feedback for; the packet for 0 reports InPort 1.</param>
     public void SimulateFeedback(int inPort)
     {
         if (inPort < 0 || inPort > 512)

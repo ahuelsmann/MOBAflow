@@ -340,6 +340,15 @@ internal sealed class Z21ReceiveTests
         Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
             Is.EqualTo(new[] { (1, true), (65, true), (80, true), (65, false), (81, true) }));
         Assert.That(harness.Events.OfType<FeedbackReceivedEvent>().Select(@event => @event.InPort), Is.EqualTo(new[] { 1, 65, 80, 81 }));
+        Assert.That(harness.Events.Where(@event => @event is FeedbackReceivedEvent or FeedbackStateChangedEvent).Select(@event => @event.GetType()),
+            Is.EqualTo(new[]
+            {
+                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                typeof(FeedbackStateChangedEvent),
+                typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent)
+            }), "an activation is reported before its state change; a release has only the state change");
     }
 
     [Test]
@@ -350,6 +359,7 @@ internal sealed class Z21ReceiveTests
         harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00]);
         harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
         harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        harness.Udp.RaiseReceived([0x0E, 0x00, 0x80, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         harness.Udp.RaiseReceived(RBusGroup0(0x01));
 
         await harness.Z21.DisposeAsync().ConfigureAwait(false);
