@@ -10,17 +10,17 @@ using Moba.Backend.Protocol;
 internal class Z21FeedbackParserTests
 {
     /// <summary>
-    /// Builds a minimal LAN_RMBUS_DATACHANGED packet: DataLen(2) + Header(2) + Group(1) + Data(8) + XOR(1) = 14 bytes.
+    /// Builds a minimal LAN_RMBUS_DATACHANGED packet: DataLen(2) + Header(2) + Group(1) + Data(10) = 15 bytes; it has no XOR byte.
     /// </summary>
     private static byte[] MakePacket(int groupNumber, byte[] dataBytes)
     {
-        var packet = new byte[14];
+        var packet = new byte[15];
         packet[0] = 0x0F;
         packet[1] = 0x00;
         packet[2] = 0x80;
         packet[3] = 0x00;
         packet[4] = (byte)groupNumber;
-        Array.Copy(dataBytes, 0, packet, 5, Math.Min(8, dataBytes.Length));
+        Array.Copy(dataBytes, 0, packet, 5, Math.Min(10, dataBytes.Length));
         return packet;
     }
 
@@ -75,15 +75,72 @@ internal class Z21FeedbackParserTests
         Assert.That(result, Is.EqualTo(8));
     }
 
+    // Z21 LAN protocol specification 1.13, section 7.1: 10 status bytes per group, one per module, one bit per input.
     [Test]
-    public void ExtractFirstInPort_Group1_FirstBit_Returns65()
+    public void SpecificationExample_Group1_ReportsModules11And13()
     {
-        // InPort = (1 * 64) + 0 + 0 + 1 = 65
-        var packet = MakePacket(1, [0x01, 0, 0, 0, 0, 0, 0, 0]);
+        byte[] packet = [0x0F, 0x00, 0x80, 0x00, 0x01, 0x01, 0x00, 0xC5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 
-        var result = Z21FeedbackParser.ExtractFirstInPort(packet);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True);
+            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { 81, 97, 99, 103, 104 }));
+            Assert.That(Z21FeedbackParser.ExtractFirstInPort(packet), Is.EqualTo(81));
+        }
+    }
 
-        Assert.That(result, Is.EqualTo(65));
+    [TestCase(0, 0, 0x01, 1, TestName = "{m}(Module 1 input 1)")]
+    [TestCase(0, 7, 0x80, 64, TestName = "{m}(Module 8 input 8)")]
+    [TestCase(0, 8, 0x01, 65, TestName = "{m}(Module 9 input 1)")]
+    [TestCase(0, 9, 0x80, 80, TestName = "{m}(Module 10 input 8)")]
+    [TestCase(1, 0, 0x01, 81, TestName = "{m}(Module 11 input 1)")]
+    [TestCase(1, 9, 0x80, 160, TestName = "{m}(Module 20 input 8)")]
+    public void EveryModule_HasItsEightInPorts(int group, int byteIndex, byte state, int expectedInPort)
+    {
+        var status = new byte[10];
+        status[byteIndex] = state;
+        var packet = MakePacket(group, status);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { expectedInPort }));
+            Assert.That(Z21FeedbackParser.ExtractFirstInPort(packet), Is.EqualTo(expectedInPort));
+            Assert.That(Z21FeedbackParser.BuildDataChanged(expectedInPort), Is.EqualTo(packet));
+        }
+    }
+
+    [Test]
+    public void AFollowingDatasetInTheSameUdpPacket_IsAllowed_AndNotReadAsFeedback()
+    {
+        byte[] packet = [.. Z21FeedbackParser.BuildDataChanged(80), 0x07, 0x00, 0x40, 0x00, 0x61, 0x01, 0x60];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True);
+            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { 80 }));
+            Assert.That(Z21FeedbackParser.GetFeedbackState(packet), Has.Length.EqualTo(10));
+        }
+    }
+
+    [Test]
+    public void BuildDataChanged_IsTheInverseOfParsing_ForEveryRBusInPort()
+    {
+        for (var inPort = 1; inPort <= 160; inPort++)
+        {
+            var packet = Z21FeedbackParser.BuildDataChanged(inPort);
+
+            Assert.That(Z21FeedbackParser.IsValidDataChanged(packet), Is.True, $"InPort {inPort}");
+            Assert.That(Z21FeedbackParser.ExtractAllInPorts(packet), Is.EqualTo(new[] { inPort }));
+        }
+    }
+
+    [TestCase("0F 00 80 00 02 01 00 00 00 00 00 00 00 00 00", TestName = "{m}(Group 2 does not exist)")]
+    [TestCase("0F 00 80 00 00 01 00 00 00 00 00 00 00 00", TestName = "{m}(One byte short)")]
+    [TestCase("0E 00 80 00 00 01 00 00 00 00 00 00 00 00 00", TestName = "{m}(Wrong declared length)")]
+    [TestCase("0F 01 80 00 00 01 00 00 00 00 00 00 00 00 00", TestName = "{m}(Wrong declared length high byte)")]
+    public void IsValidDataChanged_RejectsMalformedPackets(string hex)
+    {
+        Assert.That(Z21FeedbackParser.IsValidDataChanged(Convert.FromHexString(hex.Replace(" ", "", StringComparison.Ordinal))), Is.False);
     }
 
     [Test]
@@ -141,15 +198,15 @@ internal class Z21FeedbackParserTests
     }
 
     [Test]
-    public void GetFeedbackState_ValidPacket_Returns8Bytes()
+    public void GetFeedbackState_ValidPacket_Returns10Bytes()
     {
-        var packet = MakePacket(0, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+        var packet = MakePacket(0, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA]);
 
         var result = Z21FeedbackParser.GetFeedbackState(packet);
 
-        Assert.That(result, Has.Length.EqualTo(8));
+        Assert.That(result, Has.Length.EqualTo(10));
         Assert.That(result[0], Is.EqualTo(0x11));
-        Assert.That(result[7], Is.EqualTo(0x88));
+        Assert.That(result[9], Is.EqualTo(0xAA));
     }
 
     [Test]

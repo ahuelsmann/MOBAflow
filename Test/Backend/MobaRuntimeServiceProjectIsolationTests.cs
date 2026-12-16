@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.Backend;
 
+using Moba.Backend.Protocol;
 using Moba.Test.Helpers;
 using Microsoft.Extensions.Logging;
 
@@ -502,14 +503,5 @@ internal sealed partial class MobaRuntimeServiceProjectIsolationTests : IDisposa
         };
     }
 
-    private static byte[] BuildFeedbackPacketForInPort(int inPort)
-    {
-        var portIndex = Math.Max(inPort - 1, 0);
-        var content = new byte[15];
-        content[0] = 0x0F;
-        content[2] = 0x80;
-        content[4] = (byte)(portIndex / 64);
-        content[5 + portIndex % 64 / 8] = (byte)(1 << portIndex % 8);
-        return content;
-    }
+    private static byte[] BuildFeedbackPacketForInPort(int inPort) => Z21FeedbackParser.BuildDataChanged(inPort);
 }

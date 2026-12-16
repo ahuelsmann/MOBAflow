@@ -321,10 +321,47 @@ internal sealed class Z21ReceiveTests
         }
     }
 
+    [Test]
+    public static async Task RBusFeedback_OfModules9And10_ReportsEachChangeOnce_AndLeavesOtherModulesAlone()
+    {
+        var harness = new Harness();
+        byte[] module1And9 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0];
+        byte[] module1And9And10 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x80];
+        byte[] module1And10 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0x80];
+        byte[] module11 = [0x0F, 0x00, 0x80, 0x00, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        foreach (var packet in new[] { module1And9, module1And9, module1And9And10, module1And10, module11 })
+        {
+            harness.Udp.RaiseReceived(packet);
+        }
+
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
+            Is.EqualTo(new[] { (1, true), (65, true), (80, true), (65, false), (81, true) }));
+        Assert.That(harness.Events.OfType<FeedbackReceivedEvent>().Select(@event => @event.InPort), Is.EqualTo(new[] { 1, 65, 80, 81 }));
+    }
+
+    [Test]
+    public static async Task RBusFeedback_Malformed_IsIgnored_AndKeepsTheLastState()
+    {
+        var harness = new Harness();
+        harness.Udp.RaiseReceived(RBusGroup0(0x01));
+        harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00]);
+        harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+        harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        harness.Udp.RaiseReceived(RBusGroup0(0x01));
+
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
+            Is.EqualTo(new[] { (1, true) }));
+    }
+
     private static byte[] RBusGroup0(byte firstStateByte) =>
     [
         0x0F, 0x00, 0x80, 0x00, 0x00,
-        firstStateByte, 0x00, 0x00, 0x00,
+        firstStateByte, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00
     ];
 

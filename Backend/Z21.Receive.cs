@@ -181,6 +181,12 @@ public partial class Z21
         // Parse RBusFeedback (0x80) - occupancy detection
         if (Z21MessageParser.IsRBusFeedback(content))
         {
+            if (!Z21FeedbackParser.IsValidDataChanged(content))
+            {
+                _logger.LogWarning("Ignored a malformed R-Bus feedback packet of {Length} bytes", content.Length);
+                return;
+            }
+
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
             _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);

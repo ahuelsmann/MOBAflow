@@ -276,6 +276,10 @@ when an accepted feedback activation brings its InPort counter to the configured
 count. Restoring or manually setting a count does not trigger a workflow.
 List order does not define the trigger sequence.
 
+For feedback modules on the Z21's R-Bus, the InPort follows from the module
+address: **InPort = (module - 1) × 8 + input**. Module 1 has InPort 1 to 8,
+module 11 starts at InPort 81, and module 20 ends at InPort 160.
+
 Use **Event Manager** to edit a journey's events. **Journey Map** visualizes the
 route and progress.
 

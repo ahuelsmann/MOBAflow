@@ -10,6 +10,8 @@ using Interface;
 
 using Model;
 
+using Protocol;
+
 using System.Net;
 
 /// <summary>
@@ -54,7 +56,7 @@ internal sealed class SyntheticFeedbackSource(IEventBus eventBus, VirtualAutomat
 
         if (input.IsActive)
         {
-            var packet = BuildFeedbackPacket(inPort);
+            var packet = Z21FeedbackParser.BuildDataChanged(Math.Max(inPort, 1));
             var feedback = new FeedbackResult(packet, resolvedCorrelationId);
             Received?.Invoke(feedback);
             _eventBus.Publish(new FeedbackReceivedEvent(inPort, resolvedCorrelationId));
@@ -63,23 +65,6 @@ internal sealed class SyntheticFeedbackSource(IEventBus eventBus, VirtualAutomat
         }
 
         _eventBus.Publish(new FeedbackStateChangedEvent(inPort, false, resolvedCorrelationId));
-    }
-
-    private static byte[] BuildFeedbackPacket(int inPort)
-    {
-        var portIndex = Math.Max(inPort - 1, 0);
-        var groupNumber = portIndex / 64;
-        var byteIndex = portIndex % 64 / 8;
-        var bitPosition = portIndex % 8;
-
-        var content = new byte[15];
-        content[0] = 0x0F;
-        content[1] = 0x00;
-        content[2] = 0x80;
-        content[3] = 0x00;
-        content[4] = checked((byte)groupNumber);
-        content[5 + byteIndex] = (byte)(1 << bitPosition);
-        return content;
     }
 
     public Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default) =>
