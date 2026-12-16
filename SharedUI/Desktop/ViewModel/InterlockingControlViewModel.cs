@@ -188,7 +188,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
             correlationId).ConfigureAwait(false);
         // While the "awaiting confirmation" message of this command is shown, later snapshots update it.
         var shownCommand = result.Code == "turnout.command.pending"
-            ? new ShownCommand(selectedTurnoutId, selectedTurnoutName, position, result.State.Revision, false)
+            ? new ShownCommand(selectedTurnoutId, selectedTurnoutName, position, result.State.Revision, result.State.Revision, false)
             : null;
         await ApplyResultOnUiAsync(projectId, result.Code, result.Message, result.State, result.CorrelationId, shownCommand)
             .ConfigureAwait(false);
@@ -267,7 +267,8 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
         UpdateSelectedContextAfterSnapshot();
     }
 
-    private sealed record ShownCommand(Guid TurnoutId, string Name, TurnoutPosition Position, long Revision, bool FailedShown);
+    // Revision follows the snapshots seen for the command; ResultRevision is the revision of its own result and never changes.
+    private sealed record ShownCommand(Guid TurnoutId, string Name, TurnoutPosition Position, long Revision, long ResultRevision, bool FailedShown);
 
     // One rule for the message of the command shown: every snapshot newer than the last one seen for it updates the text
     // from the state of the commanded turnout alone, whatever the event code was. UI thread only.
@@ -324,7 +325,7 @@ public sealed partial class InterlockingControlViewModel : ObservableObject
             if (projectId != CurrentProject?.Id)
                 return Task.CompletedTask;
             // Nor does a result that is older than the command whose message is shown.
-            if (_shownCommand is { } newer && state.Revision < newer.Revision)
+            if (_shownCommand is { } newer && state.Revision < newer.ResultRevision)
                 return Task.CompletedTask;
             _lastCorrelationId = correlationId;
             _lastRuntimeUpdateUtc = DateTime.UtcNow;

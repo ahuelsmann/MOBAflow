@@ -367,8 +367,8 @@ public sealed class SemanticTurnoutRuntimeCoordinator
                     ConfirmationDeadlineUtc = null,
                     ConfirmationDeadlineTimestamp = null
                 };
+                // The feedback stays: it was received after the dispatch, so it is current, and another turnout may share it.
                 _states[current.TurnoutId] = failed;
-                ClearFeedback(current.TurnoutId);
                 transitions.Add(Transition(
                     TurnoutRuntimeTransitionStatus.Accepted,
                     "turnout.confirmation.timeout",
@@ -415,6 +415,18 @@ public sealed class SemanticTurnoutRuntimeCoordinator
                                   _feedback.TryGetValue(condition.FunctionAddress, out var value)
                                   && value == condition.OutputPosition))
             .ToArray();
+        if (matches.Length == 0 && IsConfirmationContradicted(current))
+        {
+            // The feedback is kept, so that the next matching combination confirms again.
+            var unknown = UnknownState(turnoutId);
+            _states[turnoutId] = unknown;
+            return Transition(
+                TurnoutRuntimeTransitionStatus.Accepted,
+                "turnout.confirmation.contradicted",
+                "The turnout feedback contradicts the confirmed position, so the turnout position is unknown.",
+                correlationId,
+                unknown);
+        }
         if (matches.Length == 0)
             return Transition(
                 TurnoutRuntimeTransitionStatus.Accepted,
@@ -481,6 +493,15 @@ public sealed class SemanticTurnoutRuntimeCoordinator
             correlationId,
             confirmed);
     }
+
+    // Only a known value that differs from a condition of the confirmed mapping contradicts it; missing feedback does not.
+    private bool IsConfirmationContradicted(TurnoutCommandRuntimeState state) =>
+        state.Lifecycle == TurnoutLifecycle.Confirmed
+        && _confirmations[state.TurnoutId]
+            .Where(mapping => mapping.Position == state.ConfirmedPosition)
+            .SelectMany(mapping => mapping.Conditions)
+            .Any(condition => _feedback.TryGetValue(condition.FunctionAddress, out var value)
+                              && value != condition.OutputPosition);
 
     private void ClearFeedback(Guid turnoutId)
     {
