@@ -320,9 +320,9 @@ internal static class InterlockingContradictedConfirmationTests
     }
 
     /// <summary>Id pairs from a fixed seed, so that both turnout orders of the coordinator (which follow the ids) occur.</summary>
-    public static IEnumerable<TestCaseData> IdPairs()
+    private static IEnumerable<TestCaseData> IdPairs()
     {
-        var random = new Random(591);
+        var random = new Seeded(591);
         for (var index = 1; index <= 16; index++)
         {
             var first = new byte[16];
@@ -417,7 +417,7 @@ internal static class InterlockingContradictedConfirmationTests
     [TestCase(4, TestName = "{m}(seed 4)")]
     public static async Task RandomSequences_NeverLeaveAConfirmedPositionThatContradictsTheLatestReports(int seed)
     {
-        var random = new Random(seed);
+        var random = new Seeded(seed);
         var turnouts = new[]
         {
             TurnoutWithId(RandomId(random), 100, Map(TurnoutPosition.Straight, (10, true), (11, false)), Map(TurnoutPosition.DivergingLeft, (10, false), (11, true))),
@@ -479,11 +479,36 @@ internal static class InterlockingContradictedConfirmationTests
         }
     }
 
-    private static Guid RandomId(Random random)
+    private static Guid RandomId(Seeded random)
     {
         var bytes = new byte[16];
         random.NextBytes(bytes);
         return new Guid(bytes);
+    }
+
+    /// <summary>A tiny deterministic generator (xorshift), so that a seed always plays the same sequence.</summary>
+    private sealed class Seeded(int seed)
+    {
+        private ulong _state = ((ulong)(uint)seed + 1) * 0x9E3779B97F4A7C15UL;
+
+        public int Next(int maxExclusive) => Next(0, maxExclusive);
+
+        public int Next(int minInclusive, int maxExclusive) =>
+            minInclusive + (int)(NextValue() % (ulong)(maxExclusive - minInclusive));
+
+        public void NextBytes(byte[] buffer)
+        {
+            for (var index = 0; index < buffer.Length; index++)
+                buffer[index] = (byte)(NextValue() >> 24);
+        }
+
+        private ulong NextValue()
+        {
+            _state ^= _state << 13;
+            _state ^= _state >> 7;
+            _state ^= _state << 17;
+            return _state;
+        }
     }
 
     private static TurnoutConfirmationMapping Map(TurnoutPosition position, params (int Address, bool Output)[] conditions) => new()
