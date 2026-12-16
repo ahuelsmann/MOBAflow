@@ -195,6 +195,29 @@ internal sealed class Z21ReceiveTests
     }
 
     [Test]
+    public async Task TruncatedRBusPacket_IsLoggedToTrafficMonitorWithoutDecodingInPorts()
+    {
+        var monitor = new Z21Monitor(NullLogger<Z21Monitor>.Instance);
+        var harness = new Harness(monitor);
+        byte[] truncatedRBus =
+        [
+            0x0F, 0x00, 0x80, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        ];
+
+        harness.Udp.RaiseReceived(truncatedRBus);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        var logged = monitor.GetPackets().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(logged.Data, Is.EqualTo(truncatedRBus));
+            Assert.That(logged.IsFeedbackRelated, Is.False);
+            Assert.That(harness.Events, Is.Empty);
+        }
+    }
+
+    [Test]
     public async Task LocoInfo_PublishesDecodedStateAndConfirmsConnection()
     {
         var harness = new Harness();

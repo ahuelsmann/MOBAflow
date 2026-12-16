@@ -87,6 +87,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
 
     private bool _disposed;
     private bool _isConnected;
+    private long _receiveSessionGeneration;
     private XBusStatus? _lastKnownXBusStatus;
 
     /// <summary>
@@ -153,9 +154,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
             _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
             // Reset connection state
-            _isConnected = false;
             lock (_xBusStatusLock)
             {
+                Interlocked.Increment(ref _receiveSessionGeneration);
+                _isConnected = false;
                 _lastKnownXBusStatus = null;
             }
 
@@ -238,14 +240,23 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _cancellationTokenSource = null;
             }
 
-            // Step 5: Stop UDP BEFORE resetting session caches/state so no in-flight receiver callback can repopulate them.
+            // Invalidate receiver callbacks for the ending session BEFORE stopping UDP so an in-flight
+            // callback cannot repopulate _lastKnownXBusStatus or re-confirm _isConnected.
+            lock (_xBusStatusLock)
+            {
+                Interlocked.Increment(ref _receiveSessionGeneration);
+                _lastKnownXBusStatus = null;
+            }
+
+            // Step 5: Stop UDP BEFORE resetting connection state.
             await _udp.StopAsync().ConfigureAwait(false);
 
             // Step 6: Reset connection state and failure counter
-            var wasConnected = _isConnected;
-            _isConnected = false;
+            bool wasConnected;
             lock (_xBusStatusLock)
             {
+                wasConnected = _isConnected;
+                _isConnected = false;
                 _lastKnownXBusStatus = null;
             }
             _keepAliveFailures = 0;

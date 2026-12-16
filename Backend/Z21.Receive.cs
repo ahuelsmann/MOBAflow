@@ -50,6 +50,7 @@ public partial class Z21
 
     private void OnUdpReceived(object? sender, UdpReceivedEventArgs e)
     {
+        var sessionGeneration = Volatile.Read(ref _receiveSessionGeneration);
         var content = e.Buffer;
         if (content.Length < 4)
         {
@@ -57,14 +58,27 @@ public partial class Z21
             return;
         }
 
-        // Z21 LAN Protocol §1.3: split concatenated datasets by DataLen; preserve legacy 14-byte R-Bus
-        // test compatibility (tracked in #595) when a single R-Bus frame declares 0x0F length.
+        // Z21 LAN Protocol §1.3: split single or concatenated datasets by DataLen.
         var offset = 0;
         while (offset + 4 <= content.Length)
         {
+            if (Volatile.Read(ref _receiveSessionGeneration) != sessionGeneration)
+            {
+                return;
+            }
+
             var datasetLength = (int)BinaryPrimitives.ReadUInt16LittleEndian(content.AsSpan(offset));
             if (datasetLength < 4 || offset + datasetLength > content.Length)
             {
+                if (offset == 0)
+                {
+                    // Retain truncated/malformed single datagrams in the traffic monitor without decoding payloads.
+                    _trafficMonitor.LogReceivedPacket(
+                        content,
+                        Z21Monitor.ParsePacketType(content),
+                        $"Length: {content.Length} bytes");
+                }
+
                 LogInvalidDatasetLength(_logger, datasetLength, offset, content.Length, null);
                 break;
             }
@@ -72,13 +86,18 @@ public partial class Z21
             var dataset = offset == 0 && datasetLength == content.Length
                 ? content
                 : content.AsSpan(offset, datasetLength).ToArray();
-            ProcessUdpDataset(dataset);
+            ProcessUdpDataset(dataset, sessionGeneration);
             offset += datasetLength;
         }
     }
 
-    private void ProcessUdpDataset(byte[] content)
+    private void ProcessUdpDataset(byte[] content, long sessionGeneration)
     {
+        if (Volatile.Read(ref _receiveSessionGeneration) != sessionGeneration)
+        {
+            return;
+        }
+
         // Log received packet to traffic monitor
         // Only call ParsePacketType when actually logging (deferred execution)
         _trafficMonitor.LogReceivedPacket(
@@ -98,12 +117,21 @@ public partial class Z21
                 XBusStatus effectiveStatus;
                 lock (_xBusStatusLock)
                 {
+                    if (Volatile.Read(ref _receiveSessionGeneration) != sessionGeneration)
+                    {
+                        return;
+                    }
+
                     effectiveStatus = Z21MessageParser.MergeXBusStatus(content, xStatus, _lastKnownXBusStatus);
                     _lastKnownXBusStatus = effectiveStatus;
                 }
 
                 // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(sessionGeneration);
+                if (Volatile.Read(ref _receiveSessionGeneration) != sessionGeneration)
+                {
+                    return;
+                }
 
                 OnXBusStatusChanged?.Invoke(effectiveStatus);
                 QueueEvent(new XBusStatusChangedEvent(
@@ -118,7 +146,7 @@ public partial class Z21
             if (Z21MessageParser.TryParseLocoInfo(content, out var locoInfo) && locoInfo != null)
             {
                 // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(sessionGeneration);
 
                 OnLocoInfoChanged?.Invoke(locoInfo);
                 QueueEvent(new LocomotiveInfoChangedEvent(
@@ -152,7 +180,7 @@ public partial class Z21
             // Parse LAN_X_GET_VERSION response (0x63) - some Z21 firmware only send this instead of LAN_GET_SERIAL_NUMBER / LAN_GET_HWINFO
             if (Z21MessageParser.TryParseLanXGetVersionResponse(content, out var xbusVer, out var cmdstId))
             {
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(sessionGeneration);
                 UpdateAndPublishVersionInfo(versionInfo =>
                 {
                     // Preserve existing SerialNumber/HardwareTypeCode if already set; otherwise encode X-Bus version in FirmwareVersionCode for display.
@@ -166,7 +194,7 @@ public partial class Z21
 
             if (Z21MessageParser.TryParseTurnoutInfo(content, out var turnoutInfo) && turnoutInfo != null)
             {
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(sessionGeneration);
                 QueueEvent(new TurnoutInfoChangedEvent(
                     turnoutInfo.FunctionAddress,
                     turnoutInfo.OutputPosition,
@@ -182,27 +210,36 @@ public partial class Z21
         {
             if (Z21MessageParser.TryParseSystemState(content, out var mainCurrent, out var progCurrent, out var filteredMainCurrent, out var temperature, out var supplyVoltage, out var vccVoltage, out var centralState, out var centralStateEx))
             {
-                // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
-
-                CurrentSystemState = new SystemState
-                {
-                    MainCurrent = mainCurrent,
-                    ProgCurrent = progCurrent,
-                    FilteredMainCurrent = filteredMainCurrent,
-                    Temperature = temperature,
-                    SupplyVoltage = supplyVoltage,
-                    VccVoltage = vccVoltage,
-                    CentralState = centralState,
-                    CentralStateEx = centralStateEx
-                };
                 lock (_xBusStatusLock)
                 {
+                    if (Volatile.Read(ref _receiveSessionGeneration) != sessionGeneration)
+                    {
+                        return;
+                    }
+
+                    CurrentSystemState = new SystemState
+                    {
+                        MainCurrent = mainCurrent,
+                        ProgCurrent = progCurrent,
+                        FilteredMainCurrent = filteredMainCurrent,
+                        Temperature = temperature,
+                        SupplyVoltage = supplyVoltage,
+                        VccVoltage = vccVoltage,
+                        CentralState = centralState,
+                        CentralStateEx = centralStateEx
+                    };
                     _lastKnownXBusStatus = new XBusStatus(
                         CurrentSystemState.IsEmergencyStop,
                         !CurrentSystemState.IsTrackPowerOn,
                         CurrentSystemState.IsShortCircuit,
                         CurrentSystemState.IsProgrammingMode);
+                }
+
+                // Z21 is responding - mark as connected
+                SetConnectedIfNotAlready(sessionGeneration);
+                if (Volatile.Read(ref _receiveSessionGeneration) != sessionGeneration)
+                {
+                    return;
                 }
 
                 _logger.LogInformation("SystemState received: MainCurrent={MainCurrent}mA, Temp={Temp}C, Voltage={Voltage}mV",
@@ -272,7 +309,7 @@ public partial class Z21
             if (Z21MessageParser.TryParseSerialNumber(content, out var serialNumber))
             {
                 // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(sessionGeneration);
 
                 UpdateAndPublishVersionInfo(versionInfo => versionInfo.SerialNumber = serialNumber);
                 _logger.LogInformation("Z21 Serial Number: {SerialNumber}", serialNumber);
