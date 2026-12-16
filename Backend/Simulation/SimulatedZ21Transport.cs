@@ -44,6 +44,10 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
         LogLevel.Warning, new EventId(2, nameof(LogReplyDropped)),
         "Simulated Z21 reply queue is full; dropped replies so far: {DroppedCount}");
 
+    private static readonly Action<ILogger, Exception?> LogCaptureSinkFailed = LoggerMessage.Define(
+        LogLevel.Warning, new EventId(3, nameof(LogCaptureSinkFailed)),
+        "The capture sink of the simulated Z21 failed and gets no further datagrams");
+
     private static readonly AsyncLocal<Delivery?> CurrentDelivery = new();
 
     private readonly ILogger<SimulatedZ21Transport> _logger;
@@ -55,6 +59,7 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
     private readonly Lock _deliveryFence = new();
     private readonly Queue<SimulatedZ21WireFrame> _wireFrames = new();
     private readonly Queue<SimulatedZ21LogEntry> _log = new();
+    private ISimulatedZ21CaptureSink? _captureSink;
     private Session? _session;
     private Task _lastPump = Task.CompletedTask;
     private Task _lifecycleTail = Task.CompletedTask;
@@ -74,12 +79,14 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
     /// </param>
     /// <param name="replyCapacity">Replies a session queues before it drops further replies.</param>
     /// <param name="captureCapacity">Captured datagrams and log entries kept before the oldest are evicted.</param>
+    /// <param name="captureSink">Also gets every captured datagram; a sink that fails is dropped.</param>
     public SimulatedZ21Transport(
         ILogger<SimulatedZ21Transport> logger,
         SimulatedZ21Device device,
         TimeProvider timeProvider,
         int replyCapacity = DefaultReplyCapacity,
-        int captureCapacity = DefaultCaptureCapacity)
+        int captureCapacity = DefaultCaptureCapacity,
+        ISimulatedZ21CaptureSink? captureSink = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(device);
@@ -91,6 +98,7 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
         _timeProvider = timeProvider;
         _replyCapacity = replyCapacity;
         _captureCapacity = captureCapacity;
+        _captureSink = captureSink;
     }
 
     /// <inheritdoc />
@@ -358,6 +366,7 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
     private Task Send(byte[] data)
     {
         long droppedSoFar = 0;
+        Exception? sinkFailure = null;
         lock (_gate)
         {
             // A callback of an ended session never reaches a newer session.
@@ -389,13 +398,15 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
                 _log.Dequeue();
             }
 
-            _wireFrames.Enqueue(new SimulatedZ21WireFrame(sequence, timestamp, copy));
+            var frame = new SimulatedZ21WireFrame(sequence, timestamp, copy);
+            _wireFrames.Enqueue(frame);
             var result = _device.Apply(copy);
-            _log.Enqueue(new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description)
+            var entry = new SimulatedZ21LogEntry(sequence, result.Outcome, result.Description)
             {
                 ReceivedAt = timestamp,
                 Drive = result.Drive
-            });
+            };
+            _log.Enqueue(entry);
             if (result.EndsSubscription)
             {
                 // LAN_LOGOFF: replies still queued for the client are removed, so they are never delivered and free
@@ -412,6 +423,22 @@ public sealed class SimulatedZ21Transport : IUdpClientWrapper, ISimulatedZ21
                     droppedSoFar = Interlocked.Increment(ref _droppedReplies);
                 }
             }
+
+            // Last, so a failing sink never costs the app a reply.
+            try
+            {
+                _captureSink?.Capture(frame, entry);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _captureSink = null;
+                sinkFailure = ex;
+            }
+        }
+
+        if (sinkFailure is not null)
+        {
+            LogCaptureSinkFailed(_logger, sinkFailure);
         }
 
         // Outside the gate: the gate is re-entrant, so a logger that sends would otherwise run inside this section.

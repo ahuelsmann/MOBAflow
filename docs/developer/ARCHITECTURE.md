@@ -614,6 +614,10 @@ runtime services.
   `SimulatedZ21Registry` under the event bus of its own connection, and `SelectedProjectSimulator` looks up the bus of
   the selected runtime, so the column cannot reach another project or a real Z21. It refreshes at most once per
   100 ms and only while the page is visible; with the simulator off it subscribes to nothing.
+- `SimulatedZ21LogFile` writes the opt-in JSONL file of `--z21-simulator-log` (#476). Each simulated transport hands its
+  captures to an own `ISimulatedZ21CaptureSink` inside its serialized section; the sink only queues, and one background
+  writer owns the file. A link in the fixed folder, an I/O error or a full queue ends the log for the run, never the
+  simulator.
 - The Counter shell partial, the shell's traffic region, its `ITrafficMonitor` dependency and the Monitor
   layout members are removed. The shell keeps the Z21 status and telemetry projection (`MainCurrent`,
   `Temperature`, `SupplyVoltage`, `VccVoltage` next to serial, firmware and hardware type) and the journey

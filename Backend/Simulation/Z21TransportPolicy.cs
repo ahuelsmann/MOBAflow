@@ -42,6 +42,9 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     /// <summary>The command-line switch that allows only the simulated Z21 and blocks every real Z21.</summary>
     public const string SimulatorOnlySwitch = "--z21-simulator-only";
 
+    /// <summary>The command-line switch that writes what the app sends to the simulated Z21 into a log file.</summary>
+    public const string SimulatorLogSwitch = "--z21-simulator-log";
+
     /// <summary>Gets the default policy: real Z21 only.</summary>
     public static Z21TransportPolicy Off { get; } = new(Z21TransportMode.Off);
 
@@ -56,6 +59,12 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     /// setting says. Not set in simulator-only mode, which has its own switch.
     /// </summary>
     public bool StartedWithSimulatorSwitch { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether this run writes the log file of the simulated Z21. The switch alone does not
+    /// turn the simulator on.
+    /// </summary>
+    public bool WritesSimulatorLog { get; init; }
 
     /// <summary>
     /// Builds the startup policy. The setting OR <c>--z21-simulator</c> enables the simulator;
@@ -89,10 +98,14 @@ public sealed record Z21TransportPolicy(Z21TransportMode Mode)
     public static Z21TransportPolicy FromStartup(bool settingEnabled, IReadOnlyList<string> commandLineArguments)
     {
         ArgumentNullException.ThrowIfNull(commandLineArguments);
-        return FromStartup(
+        var policy = FromStartup(
             settingEnabled,
             HasSwitch(commandLineArguments, SimulatorSwitch),
             HasSwitch(commandLineArguments, SimulatorOnlySwitch));
+        return policy with
+        {
+            WritesSimulatorLog = policy.Mode != Z21TransportMode.Off && HasSwitch(commandLineArguments, SimulatorLogSwitch)
+        };
     }
 
     /// <summary>

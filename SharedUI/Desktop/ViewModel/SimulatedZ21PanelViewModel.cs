@@ -49,6 +49,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     private readonly ILogger<SimulatedZ21PanelViewModel> _logger;
     private readonly List<Guid> _eventBusSubscriptions = [];
     private readonly CancellationTokenSource _disposal = new();
+    private readonly ISimulatedZ21LogFileStatus _logFile;
     private ISimulatedZ21? _shown;
     private long _lastSequence;
 
@@ -63,6 +64,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     /// Initializes a new instance of the <see cref="SimulatedZ21PanelViewModel"/> class.
     /// </summary>
     /// <param name="selected">Finds the simulated Z21 of the selected project.</param>
+    /// <param name="logFile">Says whether this run writes a log file and why it ended.</param>
     /// <param name="policy">The startup transport policy; the panel exists only while the simulator is on.</param>
     /// <param name="eventBus">Delivers traffic, runtime selection and snapshot changes on the UI thread.</param>
     /// <param name="layout">Persists whether the panel is expanded.</param>
@@ -71,6 +73,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     /// <param name="logger">Logs a refresh that failed.</param>
     public SimulatedZ21PanelViewModel(
         ISelectedSimulatedZ21 selected,
+        ISimulatedZ21LogFileStatus logFile,
         Z21TransportPolicy policy,
         IEventBus eventBus,
         LayoutPersistenceService layout,
@@ -79,6 +82,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         ILogger<SimulatedZ21PanelViewModel> logger)
     {
         ArgumentNullException.ThrowIfNull(selected);
+        ArgumentNullException.ThrowIfNull(logFile);
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(eventBus);
         ArgumentNullException.ThrowIfNull(layout);
@@ -86,6 +90,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _selected = selected;
+        _logFile = logFile;
         _eventBus = eventBus;
         _layout = layout;
         _uiDispatcher = uiDispatcher;
@@ -152,6 +157,13 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     /// <summary>Gets the occupied feedback inputs, or the empty text.</summary>
     [ObservableProperty]
     public partial string OccupiedInputsText { get; private set; } = "No feedback inputs occupied.";
+
+    /// <summary>Gets a value indicating whether this run writes a log file; the line does not exist otherwise.</summary>
+    public bool HasLogFile => _logFile.IsEnabled;
+
+    /// <summary>Gets where the log file is, or why it ended.</summary>
+    [ObservableProperty]
+    public partial string LogFileText { get; private set; } = string.Empty;
 
     /// <summary>Gets a value indicating whether the log view is empty.</summary>
     [ObservableProperty]
@@ -306,6 +318,13 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         ShowState(simulator);
         ShowNewLogEntries(simulator?.GetLog() ?? []);
         IsLogEmpty = LogRows.Count == 0;
+        LogFileText = _logFile switch
+        {
+            { IsEnabled: false } => string.Empty,
+            { EndReason: { } reason } => $"Log file ended: {reason}",
+            { FilePath: { } path } => $"Log file: {path}",
+            _ => "Log file: starts with the first command."
+        };
     }
 
     private void ShowState(ISimulatedZ21? simulator)

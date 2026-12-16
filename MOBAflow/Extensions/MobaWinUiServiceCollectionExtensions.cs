@@ -180,6 +180,8 @@ public static class MobaWinUiServiceCollectionExtensions
             var loggers = sp.GetRequiredService<ILoggerFactory>();
             var applicationBus = sp.GetRequiredService<IEventBus>();
             var dispatcher = sp.GetRequiredService<IUiDispatcher>();
+            // Created before the connections, so the container disposes the log file after them.
+            sp.GetRequiredService<SimulatedZ21LogFile>();
             // Only application delivery waits for the UI thread; project runtimes handle feedback independently.
             // Check selection on delivery so queued events of a deselected project never reach the UI.
             return new Z21ConnectionRegistry(
@@ -233,6 +235,8 @@ public static class MobaWinUiServiceCollectionExtensions
             (sp.GetService<ISettingsService>()?.GetSettings() ?? sp.GetRequiredService<AppSettings>()).Z21.Simulator.Enabled,
             Environment.GetCommandLineArgs()));
         services.AddSingleton<SimulatedZ21Registry>();
+        services.AddSingleton<SimulatedZ21LogFile>();
+        services.AddSingleton<ISimulatedZ21LogFileStatus>(sp => sp.GetRequiredService<SimulatedZ21LogFile>());
         services.AddSingleton<IUdpClientWrapper>(sp => CreateZ21Transport(sp));
         services.AddSingleton<IZ21DiscoveryService>(sp => new SimulatedZ21DiscoveryService(
             sp.GetRequiredService<Z21TransportPolicy>(),
@@ -248,13 +252,17 @@ public static class MobaWinUiServiceCollectionExtensions
     {
         var loggers = sp.GetRequiredService<ILoggerFactory>();
         var timeProvider = sp.GetRequiredService<TimeProvider>();
+        var logFile = sp.GetRequiredService<SimulatedZ21LogFile>();
         return new Z21TransportSelector(
             sp.GetRequiredService<Z21TransportPolicy>(),
             () => new UdpWrapper(loggers.CreateLogger<UdpWrapper>()),
             () =>
             {
                 var simulator = new SimulatedZ21Transport(
-                    loggers.CreateLogger<SimulatedZ21Transport>(), new SimulatedZ21Device(), timeProvider);
+                    loggers.CreateLogger<SimulatedZ21Transport>(),
+                    new SimulatedZ21Device(),
+                    timeProvider,
+                    captureSink: logFile.CreateSink());
                 if (connectionBus is not null)
                 {
                     sp.GetRequiredService<SimulatedZ21Registry>().Add(connectionBus, simulator);

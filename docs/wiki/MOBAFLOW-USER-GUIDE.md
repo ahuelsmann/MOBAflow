@@ -109,6 +109,12 @@ and never sends anything to the network.
   the finder does not search the network, and projects with a real Z21 stay
   disconnected with **Real Z21 blocked – simulator-only mode**. This switch is
   never saved, and the Developer setting has no effect while it is used.
+- **Log file for scripts:** add `--z21-simulator-log` while the simulator is on.
+  MOBAflow then writes every command it sends to the simulated Z21 into a new file
+  per run, `%LOCALAPPDATA%\MOBAflow\simulator\z21-simulator-….jsonl`, one JSON
+  object per line with the raw bytes (`hex`), the outcome and a description.
+  **Monitor** shows the path, or why the log ended. The simulator keeps working if
+  the file cannot be written. Old files are not deleted automatically.
 - **Turned off again:** a project that is still assigned to the simulated Z21
   stays disconnected and shows **Simulated Z21 – simulator is turned off**.
 - **Driving:** the simulated Z21 keeps the speed and direction of every

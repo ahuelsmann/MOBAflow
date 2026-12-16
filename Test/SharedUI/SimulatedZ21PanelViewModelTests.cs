@@ -375,6 +375,27 @@ internal static partial class SimulatedZ21PanelViewModelTests
         Assert.That(rig.Settings.Layout.MonitorPage.IsSimulatedZ21Expanded, Is.False);
     }
 
+    [TestCase(false, null, null, "")]
+    [TestCase(true, null, null, "Log file: starts with the first command.")]
+    [TestCase(true, "run.jsonl", null, "Log file: run.jsonl")]
+    [TestCase(true, "run.jsonl", "Disk full.", "Log file ended: Disk full.")]
+    public static void TheLogFileLine_SaysWhereTheFileIs_OrWhyItEnded(
+        bool isEnabled, string? path, string? reason, string expected)
+    {
+        using var rig = new Rig();
+        rig.LogFile.SetupGet(status => status.IsEnabled).Returns(isEnabled);
+        rig.LogFile.SetupGet(status => status.FilePath).Returns(path);
+        rig.LogFile.SetupGet(status => status.EndReason).Returns(reason);
+
+        rig.Panel.Activate();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rig.Panel.HasLogFile, Is.EqualTo(isEnabled));
+            Assert.That(rig.Panel.LogFileText, Is.EqualTo(expected));
+        }
+    }
+
     private static IEnumerable<string> Descriptions(Rig rig) => rig.Panel.LogRows.Select(row => row.Description);
 
     private sealed partial class Rig : IDisposable
@@ -386,6 +407,7 @@ internal static partial class SimulatedZ21PanelViewModelTests
             dispatcher.Setup(value => value.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(action => action());
             Panel = new SimulatedZ21PanelViewModel(
                 Selected,
+                LogFile.Object,
                 new Z21TransportPolicy(mode),
                 Bus,
                 TestLayouts.Create(Settings),
@@ -397,6 +419,8 @@ internal static partial class SimulatedZ21PanelViewModelTests
         public FakeSimulator Simulator { get; } = new();
 
         public FakeSelection Selected { get; } = new();
+
+        public Mock<ISimulatedZ21LogFileStatus> LogFile { get; } = new();
 
         public EventBus Bus { get; } = new(NullLogger<EventBus>.Instance);
 
