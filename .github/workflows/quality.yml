@@ -34,9 +34,9 @@ concurrency:
   group: quality-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && github.ref || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
 
-# The eight mutation lanes (about 95 minutes; the Backend lane runs as three parallel parts) skip pushes to task branches; they run on main pushes, pull requests and
-# manual dispatch. No job needs them, so their skipped status blocks nothing. A build or test failure still fails the
-# branch run; a mutation regression is caught on main.
+# The eight mutation lanes (about 95 minutes; the Backend lane runs as three parallel parts) skip pushes to task
+# branches; they run on main pushes, pull requests and manual dispatch. No job needs them, so their skipped status
+# blocks nothing. A build or test failure still fails the branch run; a mutation regression is caught on main.
 jobs:
   # Documentation-only pushes to main and pull requests skip the build, test and firmware jobs. Changes that touch
   # neither the ESP32 firmware nor a given mutation lane's transitive inputs skip those parts, and only pushes/pull
@@ -474,10 +474,11 @@ jobs:
     name: Backend mutation part (${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mutation_backend != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
-    # Hosted runners needed 107 to more than 120 minutes for the whole lane on 2026-12-15 and 2026-12-16; the limit
-    # stays generous until the parts have been measured.
+    # The whole lane needed 107 to more than 120 minutes on hosted runners on 2026-12-15 and 2026-12-16. Measured on
+    # 2026-12-16 (run 49750281636): recording about 38, service about 37 and core about 48 minutes; the limit leaves
+    # almost twice the slowest part.
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
