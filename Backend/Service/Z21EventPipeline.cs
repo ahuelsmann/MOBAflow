@@ -105,11 +105,17 @@ public sealed class Z21EventPipeline : IAsyncDisposable
     public bool TryEnqueue<TEvent>(TEvent @event) where TEvent : class, IEvent
     {
         ArgumentNullException.ThrowIfNull(@event);
+        return TryEnqueueDispatch(typeof(TEvent).Name, () => _eventBus.Publish(@event));
+    }
 
-        var eventType = typeof(TEvent).Name;
+    internal bool TryEnqueueDispatch(string eventType, Action publish)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
+        ArgumentNullException.ThrowIfNull(publish);
+
         lock (_queueLock)
         {
-            if (!_acceptingEvents || !_channel.Writer.TryWrite(new QueuedEvent(eventType, () => _eventBus.Publish(@event))))
+            if (!_acceptingEvents || !_channel.Writer.TryWrite(new QueuedEvent(eventType, publish)))
             {
                 Interlocked.Increment(ref _rejectedEvents);
                 BackendTelemetry.RecordRejectedZ21Event(eventType);

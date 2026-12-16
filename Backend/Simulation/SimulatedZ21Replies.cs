@@ -66,7 +66,8 @@ internal static class SimulatedZ21Replies
 
     /// <summary>
     /// LAN_X_LOCO_INFO with DB0-DB8 (15 bytes, as firmware 1.42 and later send it). Addresses below 128 use the short
-    /// form <c>00 nn</c>; 128 and above carry the <c>0xC0</c> marker. Functions are all off until S3b models them.
+    /// form <c>00 nn</c>; 128 and above carry the <c>0xC0</c> marker. DB4 holds F0 (bit 4) and F1-F4 (bits 0-3), DB5
+    /// F5-F12, DB6 F13-F20, DB7 F21-F28 and DB8 F29-F31 (bits 0-2).
     /// </summary>
     public static byte[] LocoInfo(SimulatedZ21LocoState loco)
     {
@@ -74,8 +75,15 @@ internal static class SimulatedZ21Replies
             ? ((byte)0x00, (byte)loco.Address)
             : ((byte)(0xC0 | (loco.Address >> 8)), (byte)(loco.Address & 0xFF));
         var speed = (byte)((loco.Forward ? 0x80 : 0x00) | loco.RawSpeed);
-        return LanX(Z21Protocol.XHeader.X_LOCO_INFO, msb, lsb, LocoInfo128Steps, speed, 0x00, 0x00, 0x00, 0x00, 0x00);
+        var functions = loco.Functions;
+        var db4 = (byte)(((functions & 1) << 4) | ((functions >> 1) & 0x0F));
+        return LanX(Z21Protocol.XHeader.X_LOCO_INFO, msb, lsb, LocoInfo128Steps, speed,
+            db4, (byte)(functions >> 5), (byte)(functions >> 13), (byte)(functions >> 21), (byte)((functions >> 29) & 0x07));
     }
+
+    /// <summary>LAN_X_TURNOUT_INFO: the zero-based FAdr and ZZ (00 never switched, 01 for P = 0, 02 for P = 1).</summary>
+    public static byte[] TurnoutInfo(int functionAddress, byte position) =>
+        LanX(Z21Protocol.XHeader.X_TURNOUT_INFO, (byte)(functionAddress >> 8), (byte)functionAddress, position);
 
     /// <summary>Builds a LAN_X frame: length, header 0x40, X-header, data bytes and the XOR over X-header and data.</summary>
     private static byte[] LanX(byte xHeader, params byte[] data)

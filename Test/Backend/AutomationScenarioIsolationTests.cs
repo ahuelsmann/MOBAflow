@@ -220,6 +220,21 @@ internal static class AutomationScenarioIsolationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => source.ConnectAsync(System.Net.IPAddress.Loopback)).ConfigureAwait(false);
     }
 
+    [TestCase(0, 1)]
+    [TestCase(80, 80)]
+    [TestCase(161, 161)]
+    [TestCase(512, 512)]
+    public static void SyntheticFeedbackSource_ReportsTheInPortDecodedFromThePacket(int inPort, int expectedInPort)
+    {
+        using var source = new SyntheticFeedbackSource(new AutomationPrivateEventBus(_ => { }), new VirtualAutomationClock());
+        var received = new List<int>();
+        source.Received += feedback => received.Add(feedback.InPort);
+
+        source.Emit(new FeedbackSyntheticInput { InPort = (uint)inPort, IsActive = true }, Guid.NewGuid());
+
+        Assert.That(received, Is.EqualTo(new[] { expectedInPort }));
+    }
+
     [Test]
     public static async Task TraceCapacityOverflow_ReportsTestbenchErrorInsteadOfTruncating()
     {

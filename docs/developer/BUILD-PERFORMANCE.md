@@ -313,7 +313,7 @@ Every supported deliverable has a documented local command and a CI lane (RF-07,
 | MOBApi host and its process integration tests | `dotnet build MOBApi/MOBApi.csproj` | `display-protocol` and the `desktop` test graph |
 | Display host, parser and ESP32-S3 firmware | `dotnet build MOBAdisplay/MOBAdisplay.csproj`; PlatformIO in `MOBAdisplay/esp32` | `display-protocol` (firmware when firmware paths change) |
 | Android Release AAB | the Release AAB steps above; `scripts/Test-AndroidAppBundle.ps1` | `android-release` on PRs that change `MOBAsmart/**` or the Android analyzer baseline, or by manual dispatch (maintainer decision of 2026-11-08); the AAB artifact is kept 30 days |
-| Mutation lanes | `scripts/Invoke-MutationLane.ps1 -LaneName <lane>` | one `mutation-<lane>` job per active lane (below) |
+| Mutation lanes | `scripts/Invoke-MutationLane.ps1 -LaneName <lane>` | one `mutation-<lane>` job per active lane; Backend runs as a part matrix plus `mutation-backend-verdict` (below) |
 | MOBAdemo web demo (frontend, audit, 200 KB budget, host tests) | `pwsh MOBAdemo/build.ps1`, then `pwsh MOBAdemo/Test-BundleBudget.ps1 -Path MOBAdemo/Host/wwwroot-build` | `mobademo` (not required yet) |
 | C# formatting | `dotnet format whitespace --folder . --verify-no-changes --exclude .nuget MOBAdisplay/esp32` | step of `portable-linux` |
 | Documentation and repository instructions | `scripts/Test-DocumentationLinks.ps1`, `scripts/Test-InstructionConsistency.ps1` | `instruction-consistency`; external links on a schedule |
@@ -339,6 +339,38 @@ production-code mutations do not exercise them. Active lanes additionally declar
 configuration. The registry guard evaluates each configured host's actual MSBuild `Compile` items
 and production reference; registration alone is not enough. It rejects missing active fixtures and
 test-case filters. Planned lanes remain explicitly outside the mutation guarantee.
+
+#### Split lanes (parts)
+
+A lane that is too slow for one job gets `parts` in the registry (#592): each part has a name and Stryker `mutate`
+patterns, relative to the production project. The Backend lane has `recording` (`Service/AutomationTestbench/**`,
+`Service/Recording/**`), `service` (the rest of `Service/**`) and `core` (everything outside `Service/`); `service`
+and `core` are written as exclusions, so a new file falls into exactly one part. The registry guard resolves the
+patterns against the production files and rejects a file that is in no part or in two parts, a part without
+patterns, duplicate part names, and an inclusion after an exclusion. The Stryker configuration stays the single
+source for test host, mutation level and threshold: every part runs all registered tests and the whole Stryker
+configuration, and `Invoke-MutationLane.ps1 -PartName <part>` only adds the part's `--mutate` patterns and
+`--break-at 0`. Without `-PartName` a lane with parts runs completely with its own threshold.
+
+Measured with Stryker 5.2.0: mutant IDs are assigned for the whole project before the `mutate` filter is applied, so
+they are the same in every part of one commit. A mutant outside a part is reported as `Ignored` with the reason
+`Removed by mutate filter`, or is missing from the report; compile-error mutants are reported in every part. Only
+`Killed`, `Survived`, `Timeout` and `NoCoverage` mutants are scored.
+
+Each part writes a `part-result.json` (lane, part, commit, duration, report path) next to its report and archives
+both as `backend-mutation-<part>-<run number>`. The `mutation-backend-verdict` job (check name `Backend mutation
+testing`) runs `scripts/Test-MutationLaneVerdict.ps1` with `always()` and fails unless the parts job succeeded;
+every part of the registry delivered exactly one report, all of one commit with the same tests and source files;
+no scored mutant was judged in two parts or outside its part, and each reported mutant was judged by the part that owns
+its file; every part tested at least one mutant; and the combined score reaches the unchanged break threshold. The score is
+Stryker's:
+(killed + timeout) / (killed + timeout + survived + no coverage), compared unrounded; exactly the threshold passes.
+One weak part does not fail the lane; the job log and summary list tested mutants and score of each part.
+Stryker omits the mutants of a file that no part selects, so the verdict cannot see such a gap. The guard
+`scripts/Test-MutationLaneCoverage.ps1` prevents it: every production file belongs to exactly one part, and only three
+case-sensitive pattern forms are accepted, because Stryker reads other wildcards differently: `**/*.cs`, `Folder/**` and
+`Folder/File.cs`, each with an optional leading `!`.
+A lane skipped by the change scope skips the parts and the verdict; a failed scope detection runs both.
 
 <!-- documentation-facts:mutation:start -->
 | Active lane | Production project | Test project | Stryker configuration | Break threshold |

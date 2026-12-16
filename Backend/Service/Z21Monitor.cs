@@ -202,46 +202,13 @@ public class Z21Monitor
         };
     }
 
-    /// <summary>
-    /// Extracts the InPort number from a feedback packet using bit-level analysis.
-    /// Returns null if not a feedback packet or InPort cannot be determined.
-    /// For LAN_RMBUS_DATACHANGED packets, uses Z21FeedbackParser to correctly extract the first active InPort.
-    /// </summary>
-    private static int? ExtractInPort(byte[] data)
-    {
-        if (data.Length < 6) return null;
-
-        var header = BitConverter.ToUInt16(data, 2);
-
-        // LAN_RMBUS_DATACHANGED: Use Z21FeedbackParser for correct bit-to-InPort conversion
-        if (header == 0x80 && data.Length >= 13)
-        {
-            int inPort = Z21FeedbackParser.ExtractFirstInPort(data);
-            return inPort > 0 ? inPort : null;  // Return null if no bits set
-        }
-
-        // For other feedback types (RailCom, LocoNet, CAN), would need specific parsing logic
-        return null;
-    }
+    /// <summary>Returns the lowest active InPort of a feedback packet, or null if there is none.</summary>
+    private static int? ExtractInPort(byte[] data) => ExtractAllInPorts(data) is [var first, ..] ? first : null;
 
     /// <summary>
-    /// Extracts ALL active InPort numbers from a feedback packet.
-    /// Returns empty list if not a feedback packet or no bits are set.
-    /// Useful for Traffic Monitor to display all active feedback points.
+    /// Returns all active InPorts of a feedback packet. A malformed packet has none, because the runtime ignores it too;
+    /// its raw bytes stay visible. Other feedback types (RailCom, LocoNet, CAN) would need their own decoding.
     /// </summary>
-    private static List<int> ExtractAllInPorts(byte[] data)
-    {
-        if (data.Length < 13) return [];
-
-        var header = BitConverter.ToUInt16(data, 2);
-
-        // LAN_RMBUS_DATACHANGED: Use Z21FeedbackParser to extract all active InPorts
-        if (header == 0x80)
-        {
-            return Z21FeedbackParser.ExtractAllInPorts(data);
-        }
-
-        // For other feedback types, return empty list
-        return [];
-    }
+    private static List<int> ExtractAllInPorts(byte[] data) =>
+        Z21FeedbackParser.IsValidDataChanged(data) ? Z21FeedbackParser.ExtractAllInPorts(data) : [];
 }

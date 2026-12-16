@@ -118,8 +118,21 @@ and never sends anything to the network.
   stops every known locomotive until you drive it again; switching track power
   on ends the emergency stop. Locomotives keep their state while the connection
   reconnects, and start empty when the connection is rebuilt, for example after
-  the app restarts. Locomotive functions, turnouts and signals are not simulated yet:
-  their commands are recorded but change nothing.
+  the app restarts.
+- **Locomotive functions:** F0–F31 are kept per locomotive and reported with the
+  locomotive's state. Switching a function leaves speed and direction alone, and
+  driving or stopping leaves the functions alone. Functions above F31 are not
+  simulated; the command is recorded and changes nothing.
+- **Turnouts:** the simulated Z21 remembers the last position of every turnout
+  address (1–2048) you switched while the connection reconnects, and starts empty
+  when the connection is rebuilt, for example after the app restarts. It answers
+  position queries; a turnout that was never switched is reported as not switched.
+  Every command that activates an output is confirmed, also when the turnout
+  already stood in that position, so a repeated command does not run into the
+  confirmation timeout. A command that only deactivates an output gets no confirmation.
+  Not checked: whether a real Z21 confirms a turnout whose position did not
+  change. Signals with extended accessory commands are not simulated yet: their
+  commands are recorded but change nothing.
 
 ## Main areas
 
@@ -262,6 +275,10 @@ loading a solution or activating a journey does not reset them. An event runs
 when an accepted feedback activation brings its InPort counter to the configured
 count. Restoring or manually setting a count does not trigger a workflow.
 List order does not define the trigger sequence.
+
+For feedback modules on the Z21's R-Bus, the InPort follows from the module
+address: **InPort = (module - 1) × 8 + input**. Module 1 has InPort 1 to 8,
+module 11 starts at InPort 81, and module 20 ends at InPort 160.
 
 Use **Event Manager** to edit a journey's events. **Journey Map** visualizes the
 route and progress.

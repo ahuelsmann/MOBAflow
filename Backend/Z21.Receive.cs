@@ -16,6 +16,9 @@ using Service;
 
 public partial class Z21
 {
+    private static readonly Action<ILogger, int, Exception?> LogMalformedFeedback = LoggerMessage.Define<int>(
+        LogLevel.Warning, new EventId(1, nameof(LogMalformedFeedback)), "Ignored a malformed R-Bus feedback packet of {Length} bytes");
+
     #region Message Receiving & Parsing
     /// <summary>
     /// Queues an event without blocking the UDP receiver.
@@ -181,6 +184,12 @@ public partial class Z21
         // Parse RBusFeedback (0x80) - occupancy detection
         if (Z21MessageParser.IsRBusFeedback(content))
         {
+            if (!Z21FeedbackParser.IsValidDataChanged(content))
+            {
+                LogMalformedFeedback(_logger, content.Length, null);
+                return;
+            }
+
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
             _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
@@ -189,7 +198,10 @@ public partial class Z21
             var changedInPorts = activeInPorts
                 .Union(previousState)
                 .Where(inPort => activeInPorts.Contains(inPort) != previousState.Contains(inPort))
-                .Order();
+                .Order()
+                .ToArray();
+            _feedbackStatesByGroup[groupNumber] = activeInPorts;
+
             foreach (var inPort in changedInPorts)
             {
                 var isActive = activeInPorts.Contains(inPort);
@@ -197,11 +209,11 @@ public partial class Z21
                 if (isActive)
                 {
                     var feedback = new FeedbackResult(content, inPort);
-                    Received?.Invoke(feedback);
+                    _eventPipeline.TryEnqueueDispatch(nameof(FeedbackResult), () => Received?.Invoke(feedback));
                 }
                 else
                 {
-                    FeedbackReleased?.Invoke(inPort, correlationId);
+                    _eventPipeline.TryEnqueueDispatch("FeedbackReleased", () => FeedbackReleased?.Invoke(inPort, correlationId));
                 }
 
                 _logger.LogDebug(
@@ -210,7 +222,6 @@ public partial class Z21
                     isActive);
             }
 
-            _feedbackStatesByGroup[groupNumber] = activeInPorts;
             return;
         }
 

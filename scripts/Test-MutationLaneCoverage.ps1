@@ -3,12 +3,15 @@ param(
     [switch] $RequireActive,
     [string] $RepositoryRoot = (Split-Path -Parent $PSScriptRoot),
     [string] $LaneName,
+    [string] $PartName,
     [switch] $PassThru
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot 'MutationLaneParts.ps1')
+if ($PartName -and -not $LaneName) { throw 'A mutation part name requires a lane name.' }
 $repositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot)
 $resolvedRegistryPath = Resolve-Path -LiteralPath (Join-Path $repositoryRoot $RegistryPath)
 $registry = Get-Content -Raw -LiteralPath $resolvedRegistryPath | ConvertFrom-Json
@@ -47,6 +50,9 @@ $laneFiles = foreach ($lane in $registry.lanes) {
         }
     }
 }
+
+# Part definitions of every lane must be valid, even for lanes that are not run now.
+foreach ($lane in $registry.lanes) { [void] (Get-MutationLaneParts $lane) }
 
 $unmappedFiles = [Collections.Generic.List[string]]::new()
 $inactiveFiles = [Collections.Generic.List[string]]::new()
@@ -105,6 +111,15 @@ if ($LaneName -and $selectedLanes.Count -ne 1) {
     throw "Expected one active mutation lane named '$LaneName'."
 }
 
+$selectedParts = @()
+if ($PartName) {
+    $selectedParts = @(Get-MutationLaneParts $selectedLanes[0])
+    if ($selectedParts.Count -eq 0) { throw "Mutation lane '$LaneName' has no parts." }
+    if (@($selectedParts | Where-Object { $_.Name -eq $PartName }).Count -ne 1) {
+        throw "Unknown mutation part '$PartName' of lane '$LaneName'; known parts: $(($selectedParts | ForEach-Object Name) -join ', ')."
+    }
+}
+
 foreach ($selected in $selectedLanes) {
     $configProperty = $selected.PSObject.Properties['stryker-config']
     if ($null -eq $configProperty) { throw "Active lane '$($selected.name)' has no Stryker configuration." }
@@ -123,6 +138,23 @@ foreach ($selected in $selectedLanes) {
         throw "Stryker production project does not match lane '$($selected.name)'."
     }
     $productionPath = (Resolve-Path -LiteralPath (Join-Path $repositoryRoot $productionProjects[0])).Path
+    $laneParts = @(Get-MutationLaneParts $selected)
+    if ($laneParts.Count -gt 0) {
+        # Stryker takes the files of the production project; every one must be mutated in exactly one part, so a new
+        # file can neither be tested twice nor skipped.
+        $projectDirectory = Split-Path -Parent $productionPath
+        $productionFiles = @(Get-ChildItem -LiteralPath $projectDirectory -Recurse -Filter '*.cs' -File |
+            Where-Object { $_.FullName.Substring($projectDirectory.Length + 1) -notmatch '^(bin|obj|StrykerOutput)[/\\]' })
+        foreach ($file in $productionFiles) {
+            $relative = $file.FullName.Substring($projectDirectory.Length + 1).Replace('\', '/')
+            $owners = @(Get-MutationPartsOfPath $laneParts $relative)
+            if ($owners.Count -eq 0) { throw "Production file '$relative' of lane '$($selected.name)' is not covered by any mutation part." }
+            if ($owners.Count -gt 1) {
+                throw "Production file '$relative' of lane '$($selected.name)' belongs to more than one mutation part: $($owners -join ', ')."
+            }
+        }
+        Write-Host "Lane '$($selected.name)': all $($productionFiles.Count) production files belong to exactly one of $($laneParts.Count) parts."
+    }
     $compiledFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $testProjects = @($config.'test-projects' | ForEach-Object {
         (Resolve-Path -LiteralPath (Join-Path (Split-Path -Parent $configPath) $_)).Path
@@ -166,6 +198,8 @@ foreach ($selected in $selectedLanes) {
             ProductionRoot = Split-Path -Parent $productionPath
             Framework = $config.'target-framework'
             Configuration = $config.configuration
+            PartName = if ($PartName) { $PartName } else { $null }
+            MutatePatterns = @($laneParts | Where-Object { $_.Name -eq $PartName } | ForEach-Object { $_.Patterns })
         }
     }
 }

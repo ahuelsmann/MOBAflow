@@ -936,22 +936,8 @@
       "project": "Backend",
       "targetFramework": "net10.0",
       "ruleId": "IDE0007",
-      "path": "Backend/Protocol/Z21FeedbackParser.cs",
-      "count": 7
-    },
-    {
-      "project": "Backend",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
       "path": "Backend/Protocol/Z21MessageParser.cs",
       "count": 19
-    },
-    {
-      "project": "Backend",
-      "targetFramework": "net10.0",
-      "ruleId": "IDE0007",
-      "path": "Backend/Service/Z21Monitor.cs",
-      "count": 1
     },
     {
       "project": "Backend",

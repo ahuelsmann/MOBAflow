@@ -41,6 +41,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   requested locomotives, and stops every locomotive on an emergency stop. It
   refuses malformed drive commands, such as an address of 128 or more without
   the long-address marker, and records why (#476).
+- The simulated Z21 also keeps locomotive functions F0–F31 and the position of
+  turnouts (addresses 1–2048), answers position queries, and confirms every
+  turnout command that activates an output, so the interlocking sees its turnouts confirmed without
+  hardware. A real Z21's behaviour for a turnout whose position did not change
+  has not been checked (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate
@@ -66,6 +71,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Feedback from R-Bus modules 9 and 10 (InPort 65 to 80) now arrives, and modules 11 to 20 use
+  InPort 81 to 160. Before, modules 9, 10, 19 and 20 were ignored and module 11 was reported as
+  InPort 65. Inputs of modules 1 to 8 (InPort 1 to 64) keep their numbers. If your layout has
+  more than 8 modules, check the InPort numbers everywhere you entered them, for example in
+  **Event Manager**, the track plan, whistle rules and the interlocking (#595).
 - A turnout command in the interlocking whose confirmation never arrives now ends as failed
   after 5 seconds, and the turnout can be commanded again. Before, it stayed pending and its
   buttons stayed disabled until the connection dropped or the project was switched. The 5

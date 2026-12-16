@@ -34,9 +34,9 @@ concurrency:
   group: quality-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && github.ref || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
 
-# The eight mutation lanes (about 95 minutes) skip pushes to task branches; they run on main pushes, pull requests and
-# manual dispatch. No job needs them, so their skipped status blocks nothing. A build or test failure still fails the
-# branch run; a mutation regression is caught on main.
+# The eight mutation lanes (about 95 minutes; the Backend lane runs as three parallel parts) skip pushes to task
+# branches; they run on main pushes, pull requests and manual dispatch. No job needs them, so their skipped status
+# blocks nothing. A build or test failure still fails the branch run; a mutation regression is caught on main.
 jobs:
   # Documentation-only pushes to main and pull requests skip the build, test and firmware jobs. Changes that touch
   # neither the ESP32 firmware nor a given mutation lane's transitive inputs skip those parts, and only pushes/pull
@@ -467,14 +467,22 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  # The Backend lane is split into parts that run in parallel (#592): one Stryker run per part of the registry
+  # (MutationTest/mutation-lanes.json), all with the same test host, tests, level and threshold. A part never breaks on
+  # its own score; mutation-backend-verdict judges all parts together and carries the lane's former check name.
   mutation-backend:
-    name: Backend mutation testing
+    name: Backend mutation part (${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mutation_backend != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
-    # A local run with four Stryker processes takes about 35 minutes; hosted runners needed 107 to
-    # more than 120 minutes on 2026-12-15 and 2026-12-16. The limit leaves headroom until the lane is split (#592).
+    # The whole lane needed 107 to more than 120 minutes on hosted runners on 2026-12-15 and 2026-12-16. Measured on
+    # 2026-12-16 (run 49750281636): recording about 38, service about 37 and core about 48 minutes; the limit leaves
+    # almost twice the slowest part.
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [recording, service, core]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -491,18 +499,45 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet restore MutationTest/Backend/Backend.MutationTests.csproj
 
-      - name: Run Backend mutation tests
+      - name: Run Backend mutation tests (${{ matrix.part }})
         shell: pwsh
-        run: ./scripts/Invoke-MutationLane.ps1 -LaneName backend -OutputPath artifacts/mutation/backend
+        run: ./scripts/Invoke-MutationLane.ps1 -LaneName backend -PartName ${{ matrix.part }} -OutputPath artifacts/mutation/backend-${{ matrix.part }}
 
-      - name: Archive Backend mutation report
+      - name: Archive Backend mutation report (${{ matrix.part }})
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: backend-mutation-${{ github.run_number }}
-          path: artifacts/mutation/backend/**
-          if-no-files-found: warn
+          name: backend-mutation-${{ matrix.part }}-${{ github.run_number }}
+          path: artifacts/mutation/backend-${{ matrix.part }}/**
+          # error, not warn: a re-run without a report must not leave the report of an earlier attempt in place.
+          if-no-files-found: error
           retention-days: 90
+          # A re-run of one failed part replaces its report of the earlier attempt.
+          overwrite: true
+
+  mutation-backend-verdict:
+    name: Backend mutation testing
+    needs: [changes, mutation-backend]
+    # always(): a failed, cancelled or timed-out part must fail this check, never skip it. The scope and event
+    # conditions are those of the parts, so a lane skipped by the change scope skips the verdict too.
+    if: ${{ always() && needs.changes.outputs.mutation_backend != 'false' && (github.event_name != 'push' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the Backend mutation part reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-mutation-*-${{ github.run_number }}
+          path: artifacts/mutation/backend-parts
+
+      - name: Judge all Backend mutation parts together
+        shell: pwsh
+        env:
+          PARTS_RESULT: ${{ needs.mutation-backend.result }}
+        run: ./scripts/Test-MutationLaneVerdict.ps1 -LaneName backend -PartsDirectory artifacts/mutation/backend-parts -PartsJobResult "$env:PARTS_RESULT" -ExpectedCommit "$env:GITHUB_SHA"
 
   mutation-api:
     name: MOBApi mutation testing

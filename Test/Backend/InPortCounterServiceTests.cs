@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.Backend;
 
+using Moba.Backend.Protocol;
 using Moba.Test.Helpers;
 using Moba.Backend;
 using Moba.Backend.Interface;
@@ -224,16 +225,7 @@ public sealed class InPortCounterServiceTests
     internal static void Raise(Mock<IZ21> z21, int inPort) =>
         z21.Raise(source => source.Received += null, CreateFeedback(inPort));
 
-    internal static FeedbackResult CreateFeedback(int inPort)
-    {
-        var offset = inPort - 1;
-        var packet = new byte[15];
-        packet[0] = 0x0F;
-        packet[2] = 0x80;
-        packet[4] = (byte)(offset / 64);
-        packet[5 + offset % 64 / 8] = (byte)(1 << (offset % 8));
-        return new FeedbackResult(packet);
-    }
+    internal static FeedbackResult CreateFeedback(int inPort) => new(Z21FeedbackParser.BuildDataChanged(inPort));
 
     private sealed class CounterTimeProvider : TimeProvider
     {

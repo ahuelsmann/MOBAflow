@@ -115,7 +115,7 @@ internal class Z21WrapperTests
     }
 
     [Test]
-    public void Received_RaisesEveryNewlyActiveInPort_InOnePacket()
+    public async Task Received_RaisesEveryNewlyActiveInPort_InOnePacket()
     {
         var fake = new FakeUdpClientWrapper();
         var z21 = TestRuntimes.CreateZ21(fake, new EventBus(NullLogger<EventBus>.Instance));
@@ -125,6 +125,7 @@ internal class Z21WrapperTests
         packet[5] = 0b0011_0000;
 
         fake.RaiseReceived(packet);
+        await z21.DisposeAsync();
 
         Assert.That(activations, Is.EqualTo(new[] { 5, 6 }));
     }

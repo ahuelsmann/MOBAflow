@@ -22,7 +22,7 @@ internal sealed class Z21ReceiveTests
 {
     private static readonly bool[] InitialExpectedOutput = [true];
     private static readonly bool[] RepeatedExpectedOutputs = [false, true];
-
+    private static readonly int[] ActivatedInPorts = [1, 65, 80, 81];
     private static readonly byte[] LocoInfoAddress3 =
     [
         0x0B, 0x00, 0x40, 0x00, 0xEF,
@@ -324,12 +324,70 @@ internal sealed class Z21ReceiveTests
         }
     }
 
-    private sealed class Harness
+    [Test]
+    public static async Task RBusFeedback_OfModules9And10_ReportsEachChangeOnce_AndLeavesOtherModulesAlone()
+    {
+        using var harness = new Harness(attachCounters: true);
+        byte[] module1And9 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0];
+        byte[] module1And9And10 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x80];
+        byte[] module1And10 = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0x80];
+        byte[] module11 = [0x0F, 0x00, 0x80, 0x00, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        foreach (var packet in new[] { module1And9, module1And9, module1And9And10, module1And10, module11 })
+        {
+            harness.Udp.RaiseReceived(packet);
+        }
+
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
+                Is.EqualTo(new[] { (1, true), (65, true), (80, true), (65, false), (81, true) }));
+            Assert.That(harness.Events.OfType<FeedbackReceivedEvent>().Select(@event => @event.InPort), Is.EqualTo(ActivatedInPorts));
+            Assert.That(harness.Events.Where(@event => @event is FeedbackReceivedEvent or FeedbackStateChangedEvent).Select(@event => @event.GetType()),
+                Is.EqualTo(new[]
+                {
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackStateChangedEvent),
+                    typeof(FeedbackReceivedEvent), typeof(FeedbackStateChangedEvent)
+                }), "an activation is reported before its state change; a release has only the state change");
+        }
+    }
+
+    [Test]
+    public static async Task RBusFeedback_Malformed_IsIgnored_AndKeepsTheLastState()
+    {
+        using var harness = new Harness(attachCounters: true);
+        harness.Udp.RaiseReceived(RBusGroup0(0x01));
+        harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00]);
+        harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+        harness.Udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        harness.Udp.RaiseReceived([0x0E, 0x00, 0x80, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        harness.Udp.RaiseReceived(RBusGroup0(0x01));
+
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        Assert.That(harness.Events.OfType<FeedbackStateChangedEvent>().Select(@event => (@event.InPort, @event.IsActive)),
+            Is.EqualTo(new[] { (1, true) }));
+    }
+
+    private static byte[] RBusGroup0(byte firstStateByte) =>
+    [
+        0x0F, 0x00, 0x80, 0x00, 0x00,
+        firstStateByte, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00
+    ];
+
+    private sealed class Harness : IDisposable
     {
         private readonly Lock _lock = new();
         private readonly List<IEvent> _events = [];
+        private readonly InPortCounterService? _counters;
 
-        public Harness(Z21Monitor? monitor = null, Action? blockFirstTurnout = null)
+        public Harness(Z21Monitor? monitor = null, Action? blockFirstTurnout = null, bool attachCounters = false)
         {
             var eventBus = new EventBus(NullLogger<EventBus>.Instance);
             Subscribe<Z21ConnectionEstablishedEvent>(eventBus);
@@ -350,7 +408,16 @@ internal sealed class Z21ReceiveTests
                 Record(@event);
             });
             Z21 = TestRuntimes.CreateZ21(Udp, eventBus, trafficMonitor: monitor);
+            if (attachCounters)
+            {
+                _counters = TestRuntimes.Counters(
+                    Z21,
+                    new Moba.Common.Configuration.AppSettings { Counter = { CountOfFeedbackPoints = 160, UseTimerFilter = false } },
+                    eventBus: eventBus);
+            }
         }
+
+        public void Dispose() => _counters?.Dispose();
 
         public FakeUdpClientWrapper Udp { get; } = new();
 
