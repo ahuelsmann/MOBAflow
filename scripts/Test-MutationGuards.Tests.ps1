@@ -113,7 +113,7 @@ try {
     # could read differently would leave files untested without any failure, so the guard rejects it.
     Set-Parts @(@{ name = 'rest'; mutate = @('**/*.cs', '!Sub/**') }, @{ name = 'sub'; mutate = @('sub/**') })
     Assert-Fails $laneGuard $laneParameters 'pattern with another case than the folder' 'not covered by any mutation part'
-    foreach ($pattern in @('./Sub/**', ' Sub/**', 'Sub/** ', '/Sub/**', 'Sub\**', 'Sub/../Sub/**', 'Sub/[A-Z]*.cs', 'Sub/B.cs{1..50}', 'Sub**', '! Sub/**', '!!Sub/**', '!Su*/**', '!**/Common/Sub/**', '**/Sub/**', 'Sub/*.cs', 'Sub/?.cs', '**', 'Sub', 'Sub/B.CS')) {
+    foreach ($pattern in @('./Sub/**', ' Sub/**', 'Sub/** ', '/Sub/**', 'Sub\**', 'Sub/../Sub/**', 'Sub/[A-Z]*.cs', 'Sub/B.cs{1..50}', 'Sub**', '! Sub/**', '!!Sub/**', '!Su*/**', '!**/Common/Sub/**', '**/Sub/**', 'Sub/*.cs', 'Sub/?.cs', '**', 'Sub', 'Sub/B.CS', "**/*$([char] 0xAD).cs", "Sub/B$([char] 0xAD).cs")) {
         Set-Parts @(@{ name = 'rest'; mutate = @('**/*.cs', '!Sub/**') }, @{ name = 'sub'; mutate = @('Sub/**', $pattern) })
         Assert-Fails $laneGuard $laneParameters "ambiguous pattern '$pattern'" 'unsupported mutate pattern'
     }

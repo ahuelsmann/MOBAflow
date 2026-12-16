@@ -23,11 +23,10 @@ function Get-MutationLaneParts([object] $Lane) {
         }
         $sawExclusion = $false
         $compiled = foreach ($pattern in $patterns) {
-            $exclude = $pattern.StartsWith('!')
+            $exclude = $pattern.StartsWith('!', [StringComparison]::Ordinal)
             $glob = if ($exclude) { $pattern.Substring(1) } else { $pattern }
-            $literal = $glob -creplace '/\*\*\z', ''
-            if ($glob -cne '**/*.cs' -and ($literal -cnotmatch '\A[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\z' -or
-                ($literal -ceq $glob -and -not $glob.EndsWith('.cs', [StringComparison]::Ordinal)))) {
+            # One ASCII expression and ordinal comparisons: -ceq would ignore invisible characters such as a soft hyphen.
+            if ($glob -cnotmatch '\A(\*\*/\*\.cs|([A-Za-z0-9_-][A-Za-z0-9_.-]*/)+\*\*|([A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.cs)\z') {
                 throw "Mutation part '$name' of lane '$($Lane.name)' has an unsupported mutate pattern '$pattern'; use '**/*.cs', 'Folder/**' or 'Folder/File.cs'."
             }
             if ($exclude) { $sawExclusion = $true }
@@ -47,9 +46,9 @@ function Get-MutationPartsOfPath([object[]] $Parts, [string] $RelativePath) {
     foreach ($part in $Parts) {
         $owned = $false
         foreach ($pattern in $part.Compiled) {
-            $selected = if ($pattern.Glob -ceq '**/*.cs') { $path.EndsWith('.cs', [StringComparison]::Ordinal) }
-                elseif ($pattern.Glob.EndsWith('/**')) { $path.StartsWith($pattern.Glob.Substring(0, $pattern.Glob.Length - 2), [StringComparison]::Ordinal) }
-                else { $path -ceq $pattern.Glob }
+            $selected = if ([string]::Equals($pattern.Glob, '**/*.cs', [StringComparison]::Ordinal)) { $path.EndsWith('.cs', [StringComparison]::Ordinal) }
+                elseif ($pattern.Glob.EndsWith('/**', [StringComparison]::Ordinal)) { $path.StartsWith($pattern.Glob.Substring(0, $pattern.Glob.Length - 2), [StringComparison]::Ordinal) }
+                else { [string]::Equals($path, $pattern.Glob, [StringComparison]::Ordinal) }
             if ($selected) { $owned = -not $pattern.Exclude }
         }
         if ($owned) { $part.Name }
