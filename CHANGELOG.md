@@ -71,6 +71,11 @@ the version tags follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Feedback from R-Bus modules 9 and 10 (InPort 65 to 80) now arrives, and modules 11 to 20 use
+  InPort 81 to 160. Before, modules 9, 10, 19 and 20 were ignored and module 11 was reported as
+  InPort 65. Inputs of modules 1 to 8 (InPort 1 to 64) keep their numbers. If your layout has
+  more than 8 modules, check the InPort numbers everywhere you entered them, for example in
+  **Event Manager**, the track plan, whistle rules and the interlocking (#595).
 - A turnout command in the interlocking whose confirmation never arrives now ends as failed
   after 5 seconds, and the turnout can be commanded again. Before, it stayed pending and its
   buttons stayed disabled until the connection dropped or the project was switched. The 5

@@ -40,6 +40,27 @@ internal class Z21UnitTests
         Assert.That(captured!.InPort, Is.EqualTo(7u));
     }
 
+    [TestCase(0, 1)]
+    [TestCase(160, 160)]
+    [TestCase(161, 161)]
+    [TestCase(512, 512)]
+    public void SimulateFeedback_ReportsTheInPortDecodedFromThePacket(int inPort, int expectedInPort)
+    {
+        using var udp = new FakeUdpClientWrapper();
+        using var z21 = TestRuntimes.CreateZ21(udp, new EventBus(NullLogger<EventBus>.Instance));
+        var received = new List<FeedbackResult>();
+        z21.Received += received.Add;
+
+        z21.SimulateFeedback(inPort);
+
+        Assert.That(received, Has.Count.EqualTo(1));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(received[0].InPort, Is.EqualTo(expectedInPort));
+            Assert.That(received[0].ActiveInPorts, Is.EqualTo(new[] { expectedInPort }));
+        }
+    }
+
     [Test]
     public async Task SimulateFeedback_PublishesApplicationEventsInFifoOrder()
     {
@@ -266,7 +287,7 @@ internal class Z21UnitTests
     private static byte[] CreateRBusPacket(byte firstStateByte) =>
     [
         0x0F, 0x00, 0x80, 0x00, 0x00,
-        firstStateByte, 0x00, 0x00, 0x00,
+        firstStateByte, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00
     ];
 }

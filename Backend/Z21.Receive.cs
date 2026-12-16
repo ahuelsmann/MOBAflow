@@ -18,6 +18,9 @@ using System.Buffers.Binary;
 
 public partial class Z21
 {
+    private static readonly Action<ILogger, int, Exception?> LogMalformedFeedback = LoggerMessage.Define<int>(
+        LogLevel.Warning, new EventId(1, nameof(LogMalformedFeedback)), "Ignored a malformed R-Bus feedback packet of {Length} bytes");
+
     private static readonly Action<ILogger, int, int, int, Exception?> LogInvalidDatasetLength = LoggerMessage.Define<int, int, int>(
         LogLevel.Warning,
         new EventId(2, nameof(LogInvalidDatasetLength)),
@@ -225,6 +228,12 @@ public partial class Z21
         // Parse RBusFeedback (0x80) - occupancy detection
         if (Z21MessageParser.IsRBusFeedback(content))
         {
+            if (!Z21FeedbackParser.IsValidDataChanged(content))
+            {
+                LogMalformedFeedback(_logger, content.Length, null);
+                return;
+            }
+
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
             _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);

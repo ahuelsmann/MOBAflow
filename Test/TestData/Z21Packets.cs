@@ -6,10 +6,10 @@ internal static class Z21Packets
     public static readonly byte[] RBusFeedbackInPort5 =
     [
         0x0F, 0x00, 0x80, 0x00, // Length + Header (LAN_RMBUS_DATACHANGED)
-        0x00,                   // Group number (module 0)
+        0x00,                   // Group index 0 (modules 1 to 10)
         0x10,                   // Data byte 0: bit4 set => InPort 5 (1-based)
-        0x00, 0x00, 0x00, 0x00, // Remaining data bytes (no other bits set)
-        0x00, 0x00, 0x00, 0x00, // Padding/XOR (ignored by parser in tests)
+        0x00, 0x00, 0x00, 0x00, // Status of modules 2 to 5
+        0x00, 0x00, 0x00, 0x00, // Status of modules 6 to 9
         0x00
     ];
     public static readonly byte[] XBusStatusChangedAllFlags = [0x08, 0x00, 0x40, 0x00, 0x62, 0x22, 0x07, 0x47];

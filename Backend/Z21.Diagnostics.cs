@@ -16,7 +16,7 @@ public partial class Z21
     /// This triggers the same Received event as a real Z21 feedback message would.
     /// Only for testing in WinUI - not used in MOBAsmart.
     /// </summary>
-    /// <param name="inPort">The InPort number (0-255) to simulate feedback for.</param>
+    /// <param name="inPort">The InPort number (0-512) to simulate feedback for; the packet for 0 reports InPort 1.</param>
     public void SimulateFeedback(int inPort)
     {
         if (inPort < 0 || inPort > 512)
@@ -24,25 +24,10 @@ public partial class Z21
             throw new ArgumentOutOfRangeException(nameof(inPort), "InPort must be between 0 and 512");
         }
 
-        // Convert InPort (1-based) to group/byte/bit representation per Z21 protocol
-        var portIndex = Math.Max(inPort - 1, 0); // clamp 0 to first slot
-        var groupNumber = portIndex / 64;        // 0-based module
-        var byteIndex = portIndex % 64 / 8;    // which data byte (0-7)
-        var bitPosition = portIndex % 8;         // which bit inside the byte (0-7)
+        var feedback = new FeedbackResult(Z21FeedbackParser.BuildDataChanged(Math.Max(inPort, 1))); // clamp 0 to the first input
+        _logger.LogInformation("SimulateFeedback: InPort={InPort}, Group={Group}, Subscribers={Count}",
+            inPort, feedback.GroupNumber, Received?.GetInvocationList().Length ?? 0);
 
-        var simulatedContent = new byte[15];
-        simulatedContent[0] = 0x0F; // Length LSB (15 bytes)
-        simulatedContent[1] = 0x00; // Length MSB
-        simulatedContent[2] = 0x80; // Header LSB (LAN_RMBUS_DATACHANGED)
-        simulatedContent[3] = 0x00; // Header MSB
-        simulatedContent[4] = (byte)groupNumber; // Group number (module id)
-        simulatedContent[5 + byteIndex] = (byte)(1 << bitPosition); // Feedback bit pattern
-        // Remaining bytes stay 0; checksum ignored in parser/tests
-
-        _logger.LogInformation("SimulateFeedback: InPort={InPort}, Group={Group}, Byte={ByteIndex}, Bit={BitPosition}, Subscribers={Count}",
-            inPort, groupNumber, byteIndex, bitPosition, Received?.GetInvocationList().Length ?? 0);
-
-        var feedback = new FeedbackResult(simulatedContent);
         Received?.Invoke(feedback);
         QueueEvent(new FeedbackReceivedEvent(inPort, feedback.CorrelationId));
 
