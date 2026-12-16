@@ -457,7 +457,7 @@ foreach ($job in $jobs.Keys) {
 foreach ($job in @(
     'desktop', 'display-protocol', 'portable-linux', 'android-release', 'mobademo',
     'mutation-domain', 'mutation-common', 'mutation-contracts', 'mutation-speech-base',
-    'mutation-backend', 'mutation-api', 'mutation-shared-ui', 'mutation-track-plan-renderer'
+    'mutation-backend', 'mutation-backend-verdict', 'mutation-api', 'mutation-shared-ui', 'mutation-track-plan-renderer'
 )) {
     if ($guardedJobs -notcontains $job) {
         throw "Expected quality.yml job '$job' to read the change scope with a fail-open condition."
@@ -473,6 +473,35 @@ foreach ($laneName in $laneJobByName.Keys) {
     }
     $checks++
 }
+
+# The Backend lane runs as parallel parts and one verdict job (#592). The matrix must list exactly the registry parts,
+# a failed part must not cancel the others, and the verdict must run exactly when the parts run (a lane skipped by the
+# change scope skips the verdict too; a failed scope detection runs both) and must see the result of the parts job.
+$registryParts = @((Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot 'MutationTest/mutation-lanes.json') | ConvertFrom-Json).lanes |
+    Where-Object { $_.name -eq 'backend' }).parts.name
+$partsJob = ($jobs['mutation-backend'] -join "`n")
+$matrixLine = [regex]::Match($partsJob, '(?m)^\s+part:\s*\[([^\]]*)\]\s*$')
+if (-not $matrixLine.Success) { throw "Expected the mutation-backend job to run a matrix over 'part'." }
+$matrixParts = @($matrixLine.Groups[1].Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if (($matrixParts | Sort-Object) -join ',' -ne (($registryParts | Sort-Object) -join ',')) {
+    throw "mutation-backend matrix parts [$($matrixParts -join ', ')] differ from the registry parts [$($registryParts -join ', ')]."
+}
+if ($partsJob -notmatch '(?m)^\s+fail-fast:\s*false\s*$') { throw 'The mutation-backend matrix must use fail-fast: false.' }
+if ($partsJob -notmatch '-PartName \$\{\{ matrix\.part \}\}') { throw 'The mutation-backend job must run its matrix part.' }
+$verdictJob = ($jobs['mutation-backend-verdict'] -join "`n")
+$verdictNeeds = Get-JobValue ([string[]] $jobs['mutation-backend-verdict']) 'needs'
+if (@([regex]::Matches($verdictNeeds, '[\w-]+') | ForEach-Object Value) -notcontains 'mutation-backend') {
+    throw 'The mutation-backend-verdict job must need mutation-backend.'
+}
+if ($verdictJob -notmatch 'needs\.mutation-backend\.result') { throw 'The verdict must receive the result of the mutation-backend parts job.' }
+$partsCondition = (Get-JobValue ([string[]] $jobs['mutation-backend']) 'if') -replace '\s+', ' '
+$verdictCondition = (Get-JobValue ([string[]] $jobs['mutation-backend-verdict']) 'if') -replace '\s+', ' '
+if ($verdictCondition -notmatch 'always\(\)') { throw 'The verdict condition must use always() so that a cancelled part is a failure, not a skipped verdict.' }
+$scopeAndEvent = { param($c) ($c -replace '!cancelled\(\)\s*&&\s*', '' -replace 'always\(\)\s*&&\s*', '').Trim() }
+if ((& $scopeAndEvent $verdictCondition) -ne (& $scopeAndEvent $partsCondition)) {
+    throw "The verdict must run under the same scope and event condition as its parts. Parts: '$partsCondition'. Verdict: '$verdictCondition'."
+}
+$checks++
 
 $outputFile = [IO.Path]::GetTempFileName()
 $savedOutput = $env:GITHUB_OUTPUT
