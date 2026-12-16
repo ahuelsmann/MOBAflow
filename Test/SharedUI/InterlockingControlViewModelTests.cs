@@ -240,6 +240,41 @@ internal static partial class InterlockingControlViewModelTests
         fixture.Runtime.Verify(runtime => runtime.DisposeAsync(), Times.Never);
     }
 
+    [Test]
+    public static void TurnoutCommandTimeout_EnablesTheTurnoutButtonsAgain()
+    {
+        // Arrange
+        var fixture = CreateFixture();
+        var viewModel = fixture.CreateViewModel();
+        viewModel.StartObserving();
+        viewModel.SelectedTurnout = viewModel.Turnouts.Single();
+        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
+            TurnoutSnapshot(fixture, 1, TurnoutLifecycle.Pending), true, Guid.NewGuid(), "turnout.command.pending"));
+        var whilePending = viewModel.CanOperateTurnout;
+
+        // Act
+        fixture.EventBus.Publish(new InterlockingRuntimeSnapshotChangedEvent(
+            TurnoutSnapshot(fixture, 2, TurnoutLifecycle.Failed), true, Guid.NewGuid(), "turnout.confirmation.timeout"));
+
+        // Assert
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(whilePending, Is.False);
+            Assert.That(viewModel.Turnouts.Single().State, Is.EqualTo("Failed"));
+            Assert.That(viewModel.CanOperateTurnout, Is.True);
+        }
+    }
+
+    private static InterlockingRuntimeState TurnoutSnapshot(Fixture fixture, int revision, TurnoutLifecycle lifecycle) =>
+        fixture.InitialState with
+        {
+            Revision = revision,
+            Turnouts = new Dictionary<Guid, TurnoutRuntimeState>
+            {
+                [fixture.Turnout.Id] = new(fixture.Turnout.Id, lifecycle, TurnoutPosition.Straight, null)
+            }
+        };
+
     private static Fixture CreateFixture()
     {
         var turnout = new TurnoutDefinition
