@@ -51,6 +51,7 @@ public sealed class Z21EventPipeline : IAsyncDisposable
     private readonly IEventBus _eventBus;
     private readonly ILogger _logger;
     private readonly object _queueLock = new();
+    private readonly Queue<QueuedEvent> _criticalOverflow = [];
     private readonly Task _consumerTask;
     private bool _acceptingEvents = true;
     private int _queueDepth;
@@ -102,14 +103,17 @@ public sealed class Z21EventPipeline : IAsyncDisposable
     /// <typeparam name="TEvent">Concrete event type used for EventBus routing.</typeparam>
     /// <param name="event">Event to publish.</param>
     /// <returns><see langword="true"/> when accepted; otherwise <see langword="false"/>.</returns>
-    public bool TryEnqueue<TEvent>(TEvent @event) where TEvent : class, IEvent
+    public bool TryEnqueue<TEvent>(TEvent @event) where TEvent : class, IEvent =>
+        TryEnqueue(@event, shouldPublish: null);
+
+    internal bool TryEnqueue<TEvent>(TEvent @event, Func<bool>? shouldPublish) where TEvent : class, IEvent
     {
         ArgumentNullException.ThrowIfNull(@event);
 
         var eventType = typeof(TEvent).Name;
         lock (_queueLock)
         {
-            if (!_acceptingEvents || !_channel.Writer.TryWrite(new QueuedEvent(eventType, () => _eventBus.Publish(@event))))
+            if (!_acceptingEvents || _criticalOverflow.Count > 0 || !_channel.Writer.TryWrite(new QueuedEvent(eventType, () => _eventBus.Publish(@event), shouldPublish)))
             {
                 Interlocked.Increment(ref _rejectedEvents);
                 BackendTelemetry.RecordRejectedZ21Event(eventType);
@@ -129,6 +133,38 @@ public sealed class Z21EventPipeline : IAsyncDisposable
     }
 
     /// <summary>
+    /// Enqueues a critical lifecycle event (such as <see cref="Z21ConnectionLostEvent"/>) without dropping it
+    /// when the bounded channel is saturated, preserving FIFO order behind already-accepted events.
+    /// </summary>
+    internal bool TryEnqueueCritical<TEvent>(TEvent @event) where TEvent : class, IEvent
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+
+        var eventType = typeof(TEvent).Name;
+        var item = new QueuedEvent(eventType, () => _eventBus.Publish(@event), ShouldPublish: null);
+        lock (_queueLock)
+        {
+            if (!_acceptingEvents)
+            {
+                return false;
+            }
+
+            if (_criticalOverflow.Count == 0 && _channel.Writer.TryWrite(item))
+            {
+                _queueDepth++;
+            }
+            else
+            {
+                _criticalOverflow.Enqueue(item);
+            }
+
+            _peakQueueDepth = Math.Max(_peakQueueDepth, _queueDepth + _criticalOverflow.Count);
+            Interlocked.Increment(ref _enqueuedEvents);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Gets a consistent snapshot of current pipeline diagnostics.
     /// </summary>
     public Z21EventPipelineSnapshot GetSnapshot()
@@ -137,7 +173,7 @@ public sealed class Z21EventPipeline : IAsyncDisposable
         {
             return new Z21EventPipelineSnapshot(
                 Capacity,
-                _queueDepth,
+                _queueDepth + _criticalOverflow.Count,
                 _peakQueueDepth,
                 Interlocked.Read(ref _enqueuedEvents),
                 Interlocked.Read(ref _publishedEvents),
@@ -230,19 +266,28 @@ public sealed class Z21EventPipeline : IAsyncDisposable
                 lock (_queueLock)
                 {
                     _queueDepth--;
+                    if (_criticalOverflow.TryPeek(out var critical) && _channel.Writer.TryWrite(critical))
+                    {
+                        _criticalOverflow.Dequeue();
+                        _queueDepth++;
+                    }
                 }
 
-                try
+                PublishQueuedEvent(queuedEvent);
+            }
+
+            while (!_consumerCancellation.IsCancellationRequested)
+            {
+                QueuedEvent? critical;
+                lock (_queueLock)
                 {
-                    queuedEvent.Publish();
-                    Interlocked.Increment(ref _publishedEvents);
+                    if (!_criticalOverflow.TryDequeue(out critical))
+                    {
+                        break;
+                    }
                 }
-                catch (Exception ex)
-                {
-                    Interlocked.Increment(ref _dispatchFailures);
-                    BackendTelemetry.RecordFailedZ21Dispatch(queuedEvent.EventType);
-                    _logger.LogError(ex, "Z21 event dispatch failed. EventType={EventType}", queuedEvent.EventType);
-                }
+
+                PublishQueuedEvent(critical);
             }
         }
         catch (OperationCanceledException) when (_consumerCancellation.IsCancellationRequested)
@@ -255,5 +300,25 @@ public sealed class Z21EventPipeline : IAsyncDisposable
         }
     }
 
-    private sealed record QueuedEvent(string EventType, Action Publish);
+    private void PublishQueuedEvent(QueuedEvent queuedEvent)
+    {
+        if (queuedEvent.ShouldPublish is { } shouldPublish && !shouldPublish())
+        {
+            return;
+        }
+
+        try
+        {
+            queuedEvent.Publish();
+            Interlocked.Increment(ref _publishedEvents);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Increment(ref _dispatchFailures);
+            BackendTelemetry.RecordFailedZ21Dispatch(queuedEvent.EventType);
+            _logger.LogError(ex, "Z21 event dispatch failed. EventType={EventType}", queuedEvent.EventType);
+        }
+    }
+
+    private sealed record QueuedEvent(string EventType, Action Publish, Func<bool>? ShouldPublish);
 }

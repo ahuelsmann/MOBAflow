@@ -82,10 +82,27 @@ public partial class Z21 : IZ21, IAsyncDisposable
     // 2. _sendLock (protects individual UDP send operations)
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly Lock _xBusStatusLock = new();
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
+    private readonly Dictionary<int, HashSet<int>> _observedPhysicalPortsByGroup = [];
+    private readonly Dictionary<int, Dictionary<int, bool>> _publishedSessionFeedbackStatesByGroup = [];
 
     private bool _disposed;
     private bool _isConnected;
+    private long _statusCacheEpoch;
+    private long _sendSessionEpoch;
+    private long _publicationEpoch;
+    private long _keepaliveGeneration;
+    private int _sendLockWaiterCount;
+    private XBusStatus? _lastKnownXBusStatus;
+    private (IPAddress Address, int Port)? _activeEndpoint;
+    private (IPAddress Address, int Port)? _confirmedPhysicalEndpoint;
+    private bool _deferConnectionEstablishedEvent;
+    private bool _pendingConnectionEstablishedEvent;
+    private long _pendingConnectionEstablishedEpoch;
+
+    internal int SendLockWaiterCountForTest => Volatile.Read(ref _sendLockWaiterCount);
 
     /// <summary>
     /// Gets the traffic monitor that records raw Z21 packets.
@@ -120,7 +137,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// <summary>
     /// Current system state of the Z21 (voltage, current, temperature, etc.)
     /// </summary>
-    public SystemState CurrentSystemState { get; private set; } = new();
+    public SystemState CurrentSystemState { get; private set; } = new() { CentralState = Protocol.Z21Protocol.CentralState.TrackVoltageOff };
 
     /// <summary>
     /// Indicates whether the Z21 is currently connected AND has responded.
@@ -145,18 +162,83 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// <param name="cancellationToken">Enables the controlled cancellation of long-running operations.</param>
     public async Task ConnectAsync(IPAddress address, int port = Z21Protocol.DefaultPort, CancellationToken cancellationToken = default)
     {
-        await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await WaitLockAsync(_connectionLock, cancellationToken).ConfigureAwait(false);
+        var transportSwapStarted = false;
+        var udpConnected = false;
         try
         {
-            _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            // Reset connection state
-            _isConnected = false;
+            long sessionEpoch;
+            bool wasPreviouslyConnected;
+            bool hadSessionFeedback;
+            // Hold _sendLock only across the transport swap so no queued or logging SendAsync from the prior
+            // station can resolve and transmit on the replacement socket before the send epoch advances.
+            await WaitLockAsync(_sendLock, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                cancellationToken.ThrowIfCancellationRequested();
 
-            await _udp.ConnectAsync(address, port, _cancellationTokenSource.Token).ConfigureAwait(false);
+                transportSwapStarted = true;
+                StopKeepaliveTimer();
+
+                // Stop any previous receiver before clearing the status cache so late packets from the
+                // prior connection cannot repopulate _lastKnownXBusStatus before the new session starts.
+                if (_udp.IsConnected)
+                {
+                    await _udp.StopAsync().ConfigureAwait(false);
+                }
+
+                // Reset session state first; physical R-Bus endpoint transition commits only once the new session
+                // actually receives a valid response from the central (never on a silent target switch).
+                var previousActiveEndpoint = _activeEndpoint;
+                lock (_xBusStatusLock)
+                {
+                    wasPreviouslyConnected = _isConnected;
+                    hadSessionFeedback = _publishedSessionFeedbackStatesByGroup.Count > 0;
+                    sessionEpoch = ResetSessionStateLocked(clearFeedbackState: false);
+                    _activeEndpoint = (address, port);
+                    _deferConnectionEstablishedEvent = true;
+                    _pendingConnectionEstablishedEvent = false;
+                }
+
+                ReplaceCancellationTokenSource(cancellationToken);
+
+                udpConnected = await ConnectTransportAndAdvanceSendEpochAsync(
+                    address,
+                    port,
+                    _cancellationTokenSource!.Token,
+                    previousActiveEndpoint,
+                    sessionEpoch,
+                    afterResetBeforeConnect: () =>
+                    {
+                        if (_disposed)
+                        {
+                            return;
+                        }
+
+                        if (wasPreviouslyConnected || hadSessionFeedback)
+                        {
+                            _eventPipeline.TryEnqueueCritical(new Z21ConnectionLostEvent());
+                        }
+
+                        if (wasPreviouslyConnected)
+                        {
+                            OnConnectedChanged?.Invoke(false);
+                        }
+                    }).ConfigureAwait(false);
+            }
+            finally
+            {
+                ReleaseLockSafely(_sendLock);
+            }
 
             // Small delay between commands to prevent Z21 overload
-            await SendHandshakeAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
+            await SendHandshakeAsync(_cancellationTokenSource!.Token).ConfigureAwait(false);
             await Task.Delay(50, _cancellationTokenSource.Token).ConfigureAwait(false);
 
             await SetBroadcastFlagsAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
@@ -169,8 +251,12 @@ public partial class Z21 : IZ21, IAsyncDisposable
             await Task.Delay(50, _cancellationTokenSource.Token).ConfigureAwait(false);
             await RequestVersionInfoAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
 
-            // Start keepalive timer immediately (will also serve as connection check)
-            StartKeepaliveTimer();
+            // Start keepalive timer atomically with disposal check so Dispose cannot slip between timer start and return.
+            lock (_xBusStatusLock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                StartKeepaliveTimer(sessionEpoch, _cancellationTokenSource);
+            }
 
             // SystemState polling is started AUTOMATICALLY when Z21 first responds
             // This prevents overloading the Z21 before connection is established
@@ -181,9 +267,33 @@ public partial class Z21 : IZ21, IAsyncDisposable
             // Note: IsConnected will be set to true when Z21 responds (in OnUdpReceived)
             // This is handled by the _connectionTcs logic in the message handlers
         }
+        catch
+        {
+            if (transportSwapStarted)
+            {
+                StopKeepaliveTimer();
+
+                if (udpConnected)
+                {
+                    try
+                    {
+                        await _udp.StopAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception stopEx)
+                    {
+                        _logger.LogWarning(stopEx, "Failed to stop UDP wrapper after aborted ConnectAsync");
+                    }
+                }
+
+                await CancelAndDisposeCancellationTokenSourceAsync().ConfigureAwait(false);
+                ResetAndNotifySessionEnded();
+            }
+
+            throw;
+        }
         finally
         {
-            _connectionLock.Release();
+            ReleaseLockSafely(_connectionLock);
         }
     }
 
@@ -194,9 +304,45 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// </summary>
     public async Task DisconnectAsync()
     {
-        await _connectionLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        await DisconnectCoreAsync(expectedSessionEpoch: null).ConfigureAwait(false);
+    }
+
+    private async Task<bool> DisconnectCoreAsync(
+        long? expectedSessionEpoch,
+        long? expectedKeepaliveGeneration = null,
+        Action? afterDisconnectLocked = null)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
         try
         {
+            await WaitLockAsync(_connectionLock, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (expectedSessionEpoch.HasValue && Volatile.Read(ref _statusCacheEpoch) != expectedSessionEpoch.Value)
+            {
+                return false;
+            }
+
+            if (expectedKeepaliveGeneration.HasValue && Volatile.Read(ref _keepaliveGeneration) != expectedKeepaliveGeneration.Value)
+            {
+                return false;
+            }
+
             // Step 1: Stop timers FIRST to prevent new callbacks from starting
             StopKeepaliveTimer();
             StopSystemStatePollingTimer();
@@ -224,32 +370,235 @@ public partial class Z21 : IZ21, IAsyncDisposable
             }
 
             // Step 4: Cancel token source (this will cancel any pending async operations)
-            if (_cancellationTokenSource != null)
+            await CancelAndDisposeCancellationTokenSourceAsync().ConfigureAwait(false);
+
+            // Step 5: Stop UDP before resetting state so late callbacks from this session are invalidated first.
+            await _udp.StopAsync().ConfigureAwait(false);
+            Interlocked.Increment(ref _sendSessionEpoch);
+
+            // Step 6: Reset connection state and failure counter (preserve R-Bus cache for same-station reconnects)
+            ResetAndNotifySessionEnded(afterDisconnectLocked);
+
+            _logger.LogInformation("Z21 disconnected successfully");
+            return true;
+        }
+        finally
+        {
+            ReleaseLockSafely(_connectionLock);
+        }
+    }
+
+    private async Task<bool> ConnectTransportAndAdvanceSendEpochAsync(
+        IPAddress address,
+        int port,
+        CancellationToken transportConnectToken,
+        (IPAddress Address, int Port)? previousActiveEndpoint,
+        long sessionEpoch,
+        Action? afterResetBeforeConnect = null)
+    {
+        afterResetBeforeConnect?.Invoke();
+
+        try
+        {
+            await _udp.ConnectAsync(address, port, transportConnectToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_xBusStatusLock)
             {
-                // Cancel and dispose safely
-                await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
-                _cancellationTokenSource.Dispose();
-                _cancellationTokenSource = null;
+                _activeEndpoint = previousActiveEndpoint;
+                _deferConnectionEstablishedEvent = false;
+                _pendingConnectionEstablishedEvent = false;
             }
 
-            // Step 5: Reset connection state and failure counter
-            var wasConnected = _isConnected;
-            _isConnected = false;
-            _keepAliveFailures = 0;
+            throw;
+        }
+
+        Interlocked.Increment(ref _sendSessionEpoch);
+
+        var shouldQueueDeferredEstablished = false;
+        lock (_xBusStatusLock)
+        {
+            _deferConnectionEstablishedEvent = false;
+            if (_pendingConnectionEstablishedEvent && !_disposed && _isConnected && _pendingConnectionEstablishedEpoch == sessionEpoch)
+            {
+                _pendingConnectionEstablishedEvent = false;
+                shouldQueueDeferredEstablished = true;
+            }
+        }
+
+        if (shouldQueueDeferredEstablished)
+        {
+            Func<bool> isDeferredSessionCurrent = () => !_disposed && Volatile.Read(ref _statusCacheEpoch) == sessionEpoch;
+            InvokeWhileCurrent(OnConnectedChanged, isDeferredSessionCurrent, handler => handler(true));
+            QueueCriticalEventIfCurrent(new Z21ConnectionEstablishedEvent(), isDeferredSessionCurrent);
+        }
+
+        return true;
+    }
+
+    private void ResetAndNotifySessionEnded(Action? afterDisconnectLocked = null)
+    {
+        bool wasConnected;
+        bool hadSessionFeedback;
+        lock (_xBusStatusLock)
+        {
+            wasConnected = _isConnected;
+            hadSessionFeedback = _publishedSessionFeedbackStatesByGroup.Count > 0;
+            ResetSessionStateLocked(clearFeedbackState: false);
+        }
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (wasConnected || hadSessionFeedback)
+            {
+                _eventPipeline.TryEnqueueCritical(new Z21ConnectionLostEvent());
+            }
 
             if (wasConnected)
             {
                 OnConnectedChanged?.Invoke(false);
-                QueueEvent(new Z21ConnectionLostEvent());
             }
-
-            // Step 6: Stop UDP (this sets _client = null)
-            await _udp.StopAsync().ConfigureAwait(false);
-            _logger.LogInformation("Z21 disconnected successfully");
         }
         finally
         {
-            _connectionLock.Release();
+            afterDisconnectLocked?.Invoke();
+        }
+    }
+
+    private static bool AreSamePhysicalCentral((IPAddress Address, int Port) first, (IPAddress Address, int Port) second)
+    {
+        if (!first.Address.Equals(second.Address))
+        {
+            return false;
+        }
+
+        if (first.Port == second.Port)
+        {
+            return true;
+        }
+
+        // Standard and alternative Z21 UDP ports address the same physical central.
+        return first.Port is Z21Protocol.DefaultPort or Z21Protocol.AlternativePort
+            && second.Port is Z21Protocol.DefaultPort or Z21Protocol.AlternativePort;
+    }
+
+    private void ConfirmPhysicalEndpointTransitionLocked()
+    {
+        if (_activeEndpoint is not { } active)
+        {
+            return;
+        }
+
+        if (_confirmedPhysicalEndpoint is { } confirmed && !AreSamePhysicalCentral(confirmed, active))
+        {
+            _feedbackStatesByGroup.Clear();
+            _observedPhysicalPortsByGroup.Clear();
+        }
+
+        _confirmedPhysicalEndpoint = active;
+    }
+
+    private long ResetSessionStateLocked(bool clearConnectedState = true, bool clearFeedbackState = true)
+    {
+        var epoch = Interlocked.Increment(ref _statusCacheEpoch);
+        if (clearConnectedState)
+        {
+            _isConnected = false;
+            Interlocked.Increment(ref _publicationEpoch);
+            CurrentSystemState = new SystemState { CentralState = Protocol.Z21Protocol.CentralState.TrackVoltageOff };
+        }
+        _lastKnownXBusStatus = null;
+        _keepAliveFailures = 0;
+        _publishedSessionFeedbackStatesByGroup.Clear();
+        if (clearFeedbackState)
+        {
+            _feedbackStatesByGroup.Clear();
+            _observedPhysicalPortsByGroup.Clear();
+        }
+        StopSystemStatePollingTimer();
+        return epoch;
+    }
+
+    private void ReplaceCancellationTokenSource(CancellationToken cancellationToken)
+    {
+        var previousCts = _cancellationTokenSource;
+        _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (previousCts != null)
+        {
+            previousCts.Cancel();
+            previousCts.Dispose();
+        }
+    }
+
+    private async Task CancelAndDisposeCancellationTokenSourceAsync()
+    {
+        var cts = Interlocked.Exchange(ref _cancellationTokenSource, null);
+        if (cts != null)
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+            cts.Dispose();
+        }
+    }
+
+    private async Task WaitLockAsync(SemaphoreSlim semaphore, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        CancellationTokenSource linkedCts;
+        try
+        {
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new ObjectDisposedException(nameof(Z21));
+        }
+
+        using (linkedCts)
+        {
+            var trackSendWaiter = ReferenceEquals(semaphore, _sendLock);
+            if (trackSendWaiter)
+            {
+                Interlocked.Increment(ref _sendLockWaiterCount);
+            }
+
+            try
+            {
+                await semaphore.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                throw new ObjectDisposedException(nameof(Z21));
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _disposed)
+            {
+                throw new ObjectDisposedException(nameof(Z21));
+            }
+            finally
+            {
+                if (trackSendWaiter)
+                {
+                    Interlocked.Decrement(ref _sendLockWaiterCount);
+                }
+            }
+        }
+    }
+
+    private static void ReleaseLockSafely(SemaphoreSlim semaphore)
+    {
+        try
+        {
+            semaphore.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Dispose/DisposeAsync may run concurrently with an in-flight async operation.
         }
     }
 
@@ -260,13 +609,20 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
+        lock (_xBusStatusLock)
+        {
+            if (_disposed) return;
 
-        _disposed = true;
+            _disposed = true;
+            Interlocked.Increment(ref _sendSessionEpoch);
+            ResetSessionStateLocked(clearConnectedState: false);
+            StopKeepaliveTimer();
+        }
+
         _udp.Received -= OnUdpReceived;
 
-        StopKeepaliveTimer();
-        StopSystemStatePollingTimer();
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
 
         _cancellationTokenSource?.Cancel();
         _cancellationTokenSource?.Dispose();
@@ -285,20 +641,22 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
+        lock (_xBusStatusLock)
+        {
+            if (_disposed) return;
 
-        _disposed = true;
+            _disposed = true;
+            Interlocked.Increment(ref _sendSessionEpoch);
+            ResetSessionStateLocked(clearConnectedState: false);
+            StopKeepaliveTimer();
+        }
+
         _udp.Received -= OnUdpReceived;
 
-        StopKeepaliveTimer();
-        StopSystemStatePollingTimer();
+        await _disposeCts.CancelAsync().ConfigureAwait(false);
+        _disposeCts.Dispose();
 
-        if (_cancellationTokenSource != null)
-        {
-            await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
-            _cancellationTokenSource.Dispose();
-            _cancellationTokenSource = null;
-        }
+        await CancelAndDisposeCancellationTokenSourceAsync().ConfigureAwait(false);
 
         await _eventPipeline.DisposeAsync().ConfigureAwait(false);
 

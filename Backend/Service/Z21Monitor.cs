@@ -150,8 +150,8 @@ public class Z21Monitor
             0x0080 => "LAN_RMBUS_DATACHANGED",      // R-Bus feedback data
             0x0081 => "LAN_RMBUS_GETDATA",
             0x0082 => "LAN_RMBUS_PROGRAMMODULE",
-            0x0084 => "LAN_SYSTEMSTATE_GETDATA",
-            0x0085 => "LAN_SYSTEMSTATE_DATACHANGED",
+            0x0084 => "LAN_SYSTEMSTATE_DATACHANGED",
+            0x0085 => "LAN_SYSTEMSTATE_GETDATA",
             0x0088 => "LAN_RAILCOM_DATACHANGED",
             0x0089 => "LAN_RAILCOM_GETDATA",
             0x00A0 => "LAN_LOCONET_Z21_RX",
@@ -178,7 +178,21 @@ public class Z21Monitor
             0xE5 => "LAN_X_SET_LOCO_FUNCTION",
             0x53 => "LAN_X_SET_TURNOUT",
             0x43 => "LAN_X_GET_TURNOUT_INFO",
-            0x61 => "LAN_X_STATUS_CHANGED",
+            0x61 => data.Length >= 6
+                ? data[5] switch
+                {
+                    Z21Protocol.BroadcastStatusDb0.TrackPowerOff => "LAN_X_BC_TRACK_POWER_OFF",
+                    Z21Protocol.BroadcastStatusDb0.TrackPowerOn => "LAN_X_BC_TRACK_POWER_ON",
+                    Z21Protocol.BroadcastStatusDb0.ProgrammingMode => "LAN_X_BC_PROGRAMMING_MODE",
+                    Z21Protocol.BroadcastStatusDb0.TrackShortCircuit => "LAN_X_BC_TRACK_SHORT_CIRCUIT",
+                    0x12 => "LAN_X_CV_NACK_SC",
+                    0x13 => "LAN_X_CV_NACK",
+                    0x82 => "LAN_X_UNKNOWN_COMMAND",
+                    _ => "LAN_X_BC_STATUS"
+                }
+                : "LAN_X_BC_STATUS",
+            0x62 => "LAN_X_STATUS_CHANGED",
+            0x81 => "LAN_X_BC_STOPPED",
             0x63 => "LAN_X_GET_VERSION",
             _ => $"LAN_X (0x{xHeader:X2})"
         };

@@ -43,6 +43,22 @@ internal sealed class Z21MonitorTests
         Assert.That(Z21Monitor.ParsePacketType(packet), Is.EqualTo("LAN_RMBUS_DATACHANGED"));
     }
 
+    [TestCase(new byte[] { 0x04, 0x00, 0x84, 0x00 }, "LAN_SYSTEMSTATE_DATACHANGED")]
+    [TestCase(new byte[] { 0x04, 0x00, 0x85, 0x00 }, "LAN_SYSTEMSTATE_GETDATA")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61 }, "LAN_X_BC_TRACK_POWER_OFF")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x01, 0x60 }, "LAN_X_BC_TRACK_POWER_ON")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63 }, "LAN_X_BC_PROGRAMMING_MODE")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x08, 0x69 }, "LAN_X_BC_TRACK_SHORT_CIRCUIT")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x12, 0x73 }, "LAN_X_CV_NACK_SC")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x13, 0x72 }, "LAN_X_CV_NACK")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x82, 0xE3 }, "LAN_X_UNKNOWN_COMMAND")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x62, 0x22, 0x00, 0x40 }, "LAN_X_STATUS_CHANGED")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81 }, "LAN_X_BC_STOPPED")]
+    public void ParsePacketType_ResolvesStatusAndSystemStatePacketNames(byte[] packet, string expectedName)
+    {
+        Assert.That(Z21Monitor.ParsePacketType(packet), Is.EqualTo(expectedName));
+    }
+
     [Test]
     public void ParsePacketType_UnknownHeader_IncludesHexCode()
     {

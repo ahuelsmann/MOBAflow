@@ -304,7 +304,96 @@ internal sealed class Z21OperatorCommandTests
             await Assert.ThrowsAsync<InvalidOperationException>(() => z21.RecoverConnectionAsync(IPAddress.Loopback)).ConfigureAwait(false);
         }
 
-        Assert.That(udp.SentPayloads, Is.Empty);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(udp.Connected, Is.False);
+            Assert.That(udp.SentPayloads, Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task RecoverConnectionAsync_CancelledAfterBroadcastFlagsSet_ClosesOpenedTransport()
+    {
+        var monitor = new Z21Monitor(NullLogger<Z21Monitor>.Instance);
+        using var cts = new CancellationTokenSource();
+        var broadcastFlags = Z21Command.BuildBroadcastFlagsBasic();
+        monitor.PacketLogged += (_, packet) =>
+        {
+            // Cancel at Step 6 (GetStatus) so Step 5 (SetBroadcastFlagsAsync) has already been transmitted.
+            if (packet.IsSent && packet.Data.SequenceEqual(GetStatus))
+            {
+                cts.Cancel();
+            }
+        };
+
+        var (z21, udp) = Create(monitor);
+        using (z21)
+        {
+            await Assert.CatchAsync<OperationCanceledException>(
+                () => z21.RecoverConnectionAsync(IPAddress.Loopback, cancellationToken: cts.Token)).ConfigureAwait(false);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(udp.SentPayloads, Has.Some.EqualTo(broadcastFlags));
+            Assert.That(udp.Connected, Is.False);
+        }
+    }
+
+    [Test]
+    public async Task RecoverConnectionAsync_DisposedDuringFinalStatusSend_ClosesOpenedTransport()
+    {
+        var udp = new PausingFinalStatusUdpWrapper(GetStatus);
+        var z21 = TestRuntimes.CreateZ21(udp, new EventBus(NullLogger<EventBus>.Instance));
+
+        var recoveryTask = z21.RecoverConnectionAsync(IPAddress.Loopback);
+        await udp.StatusSendEntered.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        z21.Dispose();
+        udp.ReleaseStatusSend();
+
+        await recoveryTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        Assert.That(udp.Connected, Is.False);
+    }
+
+    private sealed class PausingFinalStatusUdpWrapper(byte[] getStatusCommand) : Moba.Backend.Network.IUdpClientWrapper
+    {
+        private readonly TaskCompletionSource _statusSendEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _releaseStatusSend = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public event EventHandler<Moba.Backend.Network.UdpReceivedEventArgs>? Received
+        {
+            add { }
+            remove { }
+        }
+
+        public bool IsConnected => Connected;
+        public bool Connected { get; private set; }
+        public Task StatusSendEntered => _statusSendEntered.Task;
+
+        public Task ConnectAsync(IPAddress address, int port = 21105, CancellationToken cancellationToken = default)
+        {
+            Connected = true;
+            return Task.CompletedTask;
+        }
+
+        public async Task SendAsync(byte[] data, CancellationToken cancellationToken = default, int maxRetries = 3)
+        {
+            if (data.SequenceEqual(getStatusCommand))
+            {
+                _statusSendEntered.TrySetResult();
+                await _releaseStatusSend.Task.ConfigureAwait(false);
+            }
+        }
+
+        public Task StopAsync()
+        {
+            Connected = false;
+            return Task.CompletedTask;
+        }
+
+        public void ReleaseStatusSend() => _releaseStatusSend.TrySetResult();
+        public void Dispose() { }
     }
 
     private static (Z21 Z21, FakeUdpClientWrapper Udp) Create(Z21Monitor? monitor = null)

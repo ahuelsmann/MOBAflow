@@ -43,6 +43,23 @@ internal sealed class Z21MessageParserLocoFunctionsTests
     }
 
     [Test]
+    public void TryParseLocoInfo_128SpeedSteps_Uses128StepMode()
+    {
+        // KKK = 0b100 (4) encodes 128 speed steps per Z21 LAN Protocol §4.4.
+        var data = BuildLocoPacket(speedStepsNibble: 0x04, speedByte: 0x85, functions: [0, 0, 0, 0, 0]);
+
+        var ok = Z21MessageParser.TryParseLocoInfo(data, out var loco);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ok, Is.True);
+            Assert.That(loco!.SpeedSteps, Is.EqualTo(128));
+            Assert.That(loco.IsForward, Is.True);
+            Assert.That(loco.Speed, Is.EqualTo(4));
+        });
+    }
+
+    [Test]
     public void TryParseLocoInfo_HigherFunctionBits_DecodeThroughF20()
     {
         // DB5=0x81 (F5 + F12), DB6=0x42 (F14 + F19), DB7=0x01 (F21)

@@ -10,6 +10,8 @@ using System.Net;
 /// </summary>
 public class UdpReceivedEventArgs : EventArgs
 {
+    private readonly Func<bool>? _isCurrentSession;
+
     /// <summary>
     /// The received UDP datagram payload.
     /// </summary>
@@ -21,6 +23,11 @@ public class UdpReceivedEventArgs : EventArgs
     public IPEndPoint RemoteEndPoint { get; }
 
     /// <summary>
+    /// Indicates whether the transport session that received this datagram is still active.
+    /// </summary>
+    internal bool IsCurrentSession => _isCurrentSession?.Invoke() ?? true;
+
+    /// <summary>
     /// Initializes a new instance of the UdpReceivedEventArgs class.
     /// </summary>
     /// <param name="buffer">The received UDP payload</param>
@@ -29,5 +36,11 @@ public class UdpReceivedEventArgs : EventArgs
     {
         Buffer = buffer;
         RemoteEndPoint = remote;
+    }
+
+    internal UdpReceivedEventArgs(byte[] buffer, IPEndPoint remote, Func<bool> isCurrentSession)
+        : this(buffer, remote)
+    {
+        _isCurrentSession = isCurrentSession;
     }
 }

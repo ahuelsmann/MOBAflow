@@ -43,7 +43,10 @@ public class UdpWrapper : IUdpClientWrapper
     private UdpClient? _client;
     private CancellationTokenSource? _cts;
     private Task? _receiverTask;
+    private Task? _activeLifecycleTask;
     private bool _disposed;
+    private long _sessionId;
+    private int _lifecycleWaiterCount;
     private readonly ILogger<UdpWrapper> _logger;
     private readonly Func<UdpClient> _createClient;
 
@@ -53,6 +56,7 @@ public class UdpWrapper : IUdpClientWrapper
     private int _totalReceiveCount;
     private readonly Stopwatch _performanceTimer = Stopwatch.StartNew();
     private readonly Lock _statsLock = new();
+    private readonly Lock _lifecycleLock = new();
 
     private void IncrementReceiveCount()
     {
@@ -94,6 +98,8 @@ public class UdpWrapper : IUdpClientWrapper
     /// Indicates whether the UDP wrapper is connected and ready to send/receive.
     /// </summary>
     public bool IsConnected => _client != null && !_disposed;
+
+    internal int LifecycleWaiterCountForTest => Volatile.Read(ref _lifecycleWaiterCount);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="UdpWrapper"/> class.
@@ -141,46 +147,89 @@ public class UdpWrapper : IUdpClientWrapper
             : new IPAddress(address.GetAddressBytes());
         SimulatedZ21Address.ThrowIfReserved(remoteAddress);
 
-        // If already connected, stop the existing connection first
-        if (_client != null)
+        var gate = await EnterLifecycleGateAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            _logger.LogInformation("Closing existing connection before reconnecting...");
-            await StopAsync().ConfigureAwait(false);
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(UdpWrapper), "Cannot connect after disposal");
+            }
+
+            // If already connected, stop the existing connection first while holding the lifecycle gate.
+            if (_client != null)
+            {
+                _logger.LogInformation("Closing existing connection before reconnecting...");
+                await StopCoreAsync().ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            _logger.LogInformation("Connecting to {Address}:{Port}", remoteAddress, port);
+
+            UdpClient? sessionClient = null;
+            CancellationTokenSource? sessionCts = null;
+            try
+            {
+                sessionClient = _createClient();
+                sessionClient.Connect(remoteAddress, port);
+                sessionClient.DontFragment = false;
+                sessionClient.EnableBroadcast = false;
+
+                sessionCts = new CancellationTokenSource();
+                var sessionToken = sessionCts.Token;
+                lock (_lifecycleLock)
+                {
+                    if (_disposed)
+                    {
+                        throw new ObjectDisposedException(nameof(UdpWrapper), "Cannot connect after disposal");
+                    }
+
+                    var activeClient = sessionClient;
+                    _client = activeClient;
+                    _cts = sessionCts;
+                    var sessionId = Interlocked.Increment(ref _sessionId);
+                    _receiverTask = Task.Run(() => ReceiverLoopAsync(activeClient, sessionToken, sessionId), sessionToken);
+                    sessionClient = null;
+                    sessionCts = null;
+                }
+            }
+            finally
+            {
+                sessionCts?.Dispose();
+                sessionClient?.Dispose();
+            }
+
+            _logger.LogInformation("UDP client connected and receiver loop started");
         }
-
-        _logger.LogInformation("Connecting to {Address}:{Port}", remoteAddress, port);
-
-        _client = _createClient();
-        _client.Connect(remoteAddress, port);
-        _client.DontFragment = false;
-        _client.EnableBroadcast = false;
-
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _receiverTask = Task.Run(() => ReceiverLoopAsync(_cts.Token), _cts.Token);
-
-        _logger.LogInformation("UDP client connected and receiver loop started");
+        finally
+        {
+            ExitLifecycleGate(gate);
+        }
     }
 
     /// <summary>
     /// Background loop that continuously receives UDP datagrams and raises Received events.
     /// Runs on a background thread until cancellation is requested or an unrecoverable error occurs.
     /// </summary>
-    private async Task ReceiverLoopAsync(CancellationToken cancellationToken)
+    private async Task ReceiverLoopAsync(UdpClient sessionClient, CancellationToken cancellationToken, long sessionId)
     {
         _logger.LogInformation("UDP Receiver loop started");
 
         try
         {
-            while (!cancellationToken.IsCancellationRequested && _client != null)
+            while (!cancellationToken.IsCancellationRequested && ReferenceEquals(_client, sessionClient))
             {
                 // A null result ends the loop: cancellation or an unrecoverable socket error.
-                var result = await TryReceiveAsync(_client, cancellationToken).ConfigureAwait(false);
-                if (result is null)
+                var result = await TryReceiveAsync(sessionClient, cancellationToken).ConfigureAwait(false);
+                if (result is null || cancellationToken.IsCancellationRequested || !ReferenceEquals(_client, sessionClient))
                 {
                     break;
                 }
 
-                Received?.Invoke(this, new UdpReceivedEventArgs(result.Value.Buffer, result.Value.RemoteEndPoint));
+                Received?.Invoke(this, new UdpReceivedEventArgs(
+                    result.Value.Buffer,
+                    result.Value.RemoteEndPoint,
+                    () => Volatile.Read(ref _sessionId) == sessionId));
             }
         }
         finally
@@ -283,15 +332,91 @@ public class UdpWrapper : IUdpClientWrapper
     /// </summary>
     public async Task StopAsync()
     {
-        _logger.LogDebug("StopAsync called - stopping UDP client");
-
-        // Cancel the receiver task first
-        if (_cts is { IsCancellationRequested: false })
+        var gate = await EnterLifecycleGateAsync(CancellationToken.None).ConfigureAwait(false);
+        try
         {
-            await _cts.CancelAsync().ConfigureAwait(false);
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            ExitLifecycleGate(gate);
+        }
+    }
+
+    private async Task<TaskCompletionSource> EnterLifecycleGateAsync(CancellationToken cancellationToken)
+    {
+        var gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        while (true)
+        {
+            Task? inFlight;
+            lock (_lifecycleLock)
+            {
+                if (_activeLifecycleTask == null)
+                {
+                    _activeLifecycleTask = gateTcs.Task;
+                    return gateTcs;
+                }
+
+                inFlight = _activeLifecycleTask;
+            }
+
+            Interlocked.Increment(ref _lifecycleWaiterCount);
             try
             {
-                await WaitForReceiverTaskAsync().ConfigureAwait(false);
+                await inFlight.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _lifecycleWaiterCount);
+            }
+        }
+    }
+
+    private void ExitLifecycleGate(TaskCompletionSource gateTcs)
+    {
+        lock (_lifecycleLock)
+        {
+            if (ReferenceEquals(_activeLifecycleTask, gateTcs.Task))
+            {
+                _activeLifecycleTask = null;
+            }
+        }
+
+        gateTcs.TrySetResult();
+    }
+
+    private async Task StopCoreAsync()
+    {
+        _logger.LogDebug("StopAsync called - stopping UDP client");
+
+        CancellationTokenSource? ctsToStop;
+        Task? receiverToWait;
+        UdpClient? clientToClose;
+        lock (_lifecycleLock)
+        {
+            // Invalidate the current session immediately and detach only this session's resources
+            // so a concurrent ConnectAsync cannot have its newer resources disposed after await.
+            Interlocked.Increment(ref _sessionId);
+            ctsToStop = _cts;
+            receiverToWait = _receiverTask;
+            clientToClose = _client;
+            _cts = null;
+            _receiverTask = null;
+            _client = null;
+        }
+
+        if (ctsToStop is { IsCancellationRequested: false })
+        {
+            await ctsToStop.CancelAsync().ConfigureAwait(false);
+        }
+
+        CloseUdpClient(clientToClose);
+
+        if (receiverToWait != null)
+        {
+            try
+            {
+                await WaitForReceiverTaskAsync(receiverToWait).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
@@ -300,20 +425,15 @@ public class UdpWrapper : IUdpClientWrapper
             }
         }
 
-        DisposeClientResources();
+        ctsToStop?.Dispose();
 
         _logger.LogInformation("UDP client stopped successfully");
     }
 
-    private async Task WaitForReceiverTaskAsync()
+    private async Task WaitForReceiverTaskAsync(Task receiverTask)
     {
-        if (_receiverTask == null)
-        {
-            return;
-        }
-
-        var completedTask = await Task.WhenAny(_receiverTask, Task.Delay(2000, CancellationToken.None)).ConfigureAwait(false);
-        if (completedTask != _receiverTask)
+        var completedTask = await Task.WhenAny(receiverTask, Task.Delay(2000, CancellationToken.None)).ConfigureAwait(false);
+        if (completedTask != receiverTask)
         {
             _logger.LogWarning("Receiver task did not complete within timeout");
         }
@@ -326,15 +446,26 @@ public class UdpWrapper : IUdpClientWrapper
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        CancellationTokenSource? ctsToDispose;
+        UdpClient? clientToClose;
+        lock (_lifecycleLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Interlocked.Increment(ref _sessionId);
+            ctsToDispose = _cts;
+            clientToClose = _client;
+            _cts = null;
+            _receiverTask = null;
+            _client = null;
+        }
 
         // Dispose must remain synchronous. Perform a best-effort, non-blocking shutdown.
         try
         {
-            if (_cts is { IsCancellationRequested: false })
+            if (ctsToDispose is { IsCancellationRequested: false })
             {
-                _cts.Cancel();
+                ctsToDispose.Cancel();
             }
         }
         catch (Exception ex)
@@ -342,31 +473,26 @@ public class UdpWrapper : IUdpClientWrapper
             _logger.LogError(ex, "Error during dispose");
         }
 
-        DisposeClientResources();
+        ctsToDispose?.Dispose();
+        CloseUdpClient(clientToClose);
         _logger.LogInformation("UdpWrapper disposed");
     }
 
-    private void DisposeClientResources()
+    private void CloseUdpClient(UdpClient? client)
     {
-        _cts?.Dispose();
-        _cts = null;
-        _receiverTask = null;
-
-        if (_client == null)
+        if (client == null)
         {
             return;
         }
 
         try
         {
-            _client.Close();
-            _client.Dispose();
+            client.Close();
+            client.Dispose();
         }
         catch (Exception ex)
         {
             _logger.LogWarning("Error closing UDP client: {Message}", ex.Message);
         }
-
-        _client = null;
     }
 }

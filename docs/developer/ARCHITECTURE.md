@@ -962,7 +962,7 @@ to the UI thread; ViewModels apply snapshots without a second dispatch.
 MOBAsmart instead reads its local runtime and combines local, remote and cached
 state through the mobile components below.
 
-The pipeline holds at most 1,024 events. Its failure paths are logged and counted on the meter
+The pipeline holds at most 1,024 normal events, plus critical connection-lifecycle events (`Z21ConnectionLostEvent`, `Z21ConnectionEstablishedEvent`) buffered across saturation so session boundaries are not lost. Its failure paths are logged and counted on the meter
 `Moba.Backend` ([`BackendTelemetry`](../../Backend/Service/BackendTelemetry.cs)):
 
 - `moba.z21.events.rejected`: events rejected while the pipeline is full or stopped, tagged `event_type`;

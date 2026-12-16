@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging;
 
 using Model;
 
+using Network;
+
 using Protocol;
 
 using Service;
@@ -20,12 +22,20 @@ public partial class Z21
     /// </summary>
     private async Task SendAsync(byte[] data, CancellationToken cancellationToken = default)
     {
-        // Validate data BEFORE acquiring lock to fail fast
+        // Validate data and disposal BEFORE acquiring lock to fail fast
         ArgumentNullException.ThrowIfNull(data);
+        ObjectDisposedException.ThrowIf(_disposed, this);
 
-        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var expectedSendEpoch = Volatile.Read(ref _sendSessionEpoch);
+        await WaitLockAsync(_sendLock, cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (Volatile.Read(ref _sendSessionEpoch) != expectedSendEpoch)
+            {
+                throw new UdpNotConnectedException();
+            }
+
             // Only call ParsePacketType when actually logging (deferred execution)
             // This prevents NullReferenceException if ParsePacketType throws
             _trafficMonitor.LogSentPacket(
@@ -34,11 +44,37 @@ public partial class Z21
                     $"Length: {data.Length} bytes"
                 );
 
-            await _udp.SendAsync(data, cancellationToken).ConfigureAwait(false);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (Volatile.Read(ref _sendSessionEpoch) != expectedSendEpoch)
+            {
+                throw new UdpNotConnectedException();
+            }
+
+            CancellationTokenSource linkedSendCts;
+            try
+            {
+                linkedSendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            }
+            catch (ObjectDisposedException)
+            {
+                throw new ObjectDisposedException(nameof(Z21));
+            }
+
+            using (linkedSendCts)
+            {
+                try
+                {
+                    await _udp.SendAsync(data, linkedSendCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _disposed)
+                {
+                    throw new ObjectDisposedException(nameof(Z21));
+                }
+            }
         }
         finally
         {
-            _sendLock.Release();
+            ReleaseLockSafely(_sendLock);
         }
     }
 
@@ -118,21 +154,66 @@ public partial class Z21
     /// <param name="cancellationToken">Cancellation token</param>
     public async Task RecoverConnectionAsync(IPAddress address, int port = Z21Protocol.DefaultPort, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _logger.LogWarning("Attempting Z21 recovery with byte sequence");
 
+        await WaitLockAsync(_connectionLock, cancellationToken).ConfigureAwait(false);
         try
         {
-            // Step 0: Check if UDP client is connected, if not establish connection
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            // Invalidate any in-flight keepalive timers/failure handlers from before recovery starts.
+            StopKeepaliveTimer();
+
+            // Step 0: Check if UDP client is connected, if not establish connection under _sendLock so queued
+            // sends for a prior session cannot transmit on the newly connected station.
+            var openedSocketDuringRecovery = false;
             if (!_udp.IsConnected)
             {
-                _logger.LogInformation("UDP client not connected - establishing connection to {Address}:{Port}", address, port);
+                await WaitLockAsync(_sendLock, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    ObjectDisposedException.ThrowIf(_disposed, this);
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                // Re-create cancellation token source
-                _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    if (!_udp.IsConnected)
+                    {
+                        _logger.LogInformation("UDP client not connected - establishing connection to {Address}:{Port}", address, port);
 
-                // Connect UDP (blind send capability)
-                await _udp.ConnectAsync(address, port, _cancellationTokenSource.Token).ConfigureAwait(false);
-                _logger.LogInformation("UDP connection established for recovery");
+                        var previousActiveEndpoint = _activeEndpoint;
+                        long sessionEpoch;
+                        lock (_xBusStatusLock)
+                        {
+                            sessionEpoch = ResetSessionStateLocked(clearFeedbackState: false);
+                            _activeEndpoint = (address, port);
+                            _deferConnectionEstablishedEvent = true;
+                            _pendingConnectionEstablishedEvent = false;
+                        }
+
+                        // Session CTS lives across recovery; caller cancellation only aborts this recovery attempt.
+                        ReplaceCancellationTokenSource(CancellationToken.None);
+
+                        openedSocketDuringRecovery = await ConnectTransportAndAdvanceSendEpochAsync(
+                            address,
+                            port,
+                            cancellationToken,
+                            previousActiveEndpoint,
+                            sessionEpoch).ConfigureAwait(false);
+                        _logger.LogInformation("UDP connection established for recovery");
+                    }
+                    else
+                    {
+                        if (_cancellationTokenSource == null || _cancellationTokenSource.Token.IsCancellationRequested)
+                        {
+                            _logger.LogInformation("Re-creating cancellation token source for recovery");
+                            ReplaceCancellationTokenSource(CancellationToken.None);
+                        }
+                    }
+                }
+                finally
+                {
+                    ReleaseLockSafely(_sendLock);
+                }
             }
             else
             {
@@ -140,55 +221,108 @@ public partial class Z21
                 if (_cancellationTokenSource == null || _cancellationTokenSource.Token.IsCancellationRequested)
                 {
                     _logger.LogInformation("Re-creating cancellation token source for recovery");
-                    _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    ReplaceCancellationTokenSource(CancellationToken.None);
                 }
             }
 
-            // Step 1: Emergency Stop - This often "wakes up" a stuck Z21
-            await SendAsync(Z21Command.BuildEmergencyStop(), cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug("Recovery: Emergency Stop sent (wake-up kick)");
-            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-
-            // Step 2: LOGOFF - Clear any hanging client session
-            await SendAsync(Z21Command.BuildLogoff(), cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug("Recovery: LOGOFF sent (clear session)");
-            await Task.Delay(150, cancellationToken).ConfigureAwait(false);
-
-            // Step 3: GET_SERIAL_NUMBER - Simple command that Z21 should always respond to
-            await SendAsync(Z21Command.BuildGetSerialNumber(), cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug("Recovery: GET_SERIAL_NUMBER sent (test response)");
-            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-
-            // Step 4: Handshake - Re-establish connection
-            await SendHandshakeAsync(cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug("Recovery: Handshake sent (re-establish)");
-            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-
-            // Step 5: Re-subscribe to broadcasts
-            await SetBroadcastFlagsAsync(cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug("Recovery: Broadcast flags set (re-subscribe)");
-            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-
-            // Step 6: Request status - Verify connection is alive
-            await GetStatusAsync(cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug("Recovery: Status requested (verify)");
-
-            // Step 7: Restart keepalive timer if it was stopped
-            if (_keepaliveTimer == null)
+            var logoffSent = false;
+            var broadcastFlagsRestored = false;
+            var recoveryCompleted = false;
+            try
             {
-                StartKeepaliveTimer();
-                _logger.LogDebug("Recovery: Keepalive timer restarted");
+                // Step 1: Emergency Stop - This often "wakes up" a stuck Z21
+                await SendAsync(Z21Command.BuildEmergencyStop(), cancellationToken).ConfigureAwait(false);
+                _logger.LogDebug("Recovery: Emergency Stop sent (wake-up kick)");
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+
+                // Step 2: LOGOFF - Clear any hanging client session
+                await SendAsync(Z21Command.BuildLogoff(), cancellationToken).ConfigureAwait(false);
+                logoffSent = true;
+                _logger.LogDebug("Recovery: LOGOFF sent (clear session)");
+                await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+
+                // Step 3: GET_SERIAL_NUMBER - Simple command that Z21 should always respond to
+                await SendAsync(Z21Command.BuildGetSerialNumber(), cancellationToken).ConfigureAwait(false);
+                _logger.LogDebug("Recovery: GET_SERIAL_NUMBER sent (test response)");
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+
+                // Step 4: Handshake - Re-establish connection
+                await SendHandshakeAsync(cancellationToken).ConfigureAwait(false);
+                _logger.LogDebug("Recovery: Handshake sent (re-establish)");
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+
+                // Step 5: Re-subscribe to broadcasts
+                await SetBroadcastFlagsAsync(cancellationToken).ConfigureAwait(false);
+                broadcastFlagsRestored = true;
+                _logger.LogDebug("Recovery: Broadcast flags set (re-subscribe)");
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+
+                // Step 6: Request status - Verify connection is alive
+                await GetStatusAsync(cancellationToken).ConfigureAwait(false);
+                _logger.LogDebug("Recovery: Status requested (verify)");
+
+                // Reset keepalive failure counter on successful recovery
+                lock (_xBusStatusLock)
+                {
+                    _keepAliveFailures = 0;
+                    recoveryCompleted = !_disposed;
+                }
+
+                if (recoveryCompleted)
+                {
+                    _logger.LogInformation("Z21 recovery sequence completed - connection should be alive now");
+                }
             }
+            finally
+            {
+                if ((!recoveryCompleted && openedSocketDuringRecovery)
+                    || (_disposed && openedSocketDuringRecovery)
+                    || (logoffSent && !broadcastFlagsRestored))
+                {
+                    // Close newly opened or post-LOGOFF blind sockets when recovery did not complete or Z21 was disposed.
+                    if (_udp.IsConnected)
+                    {
+                        try
+                        {
+                            await _udp.StopAsync().ConfigureAwait(false);
+                        }
+                        catch (Exception stopEx)
+                        {
+                            _logger.LogWarning(stopEx, "Failed to stop UDP wrapper after interrupted recovery");
+                        }
+                    }
 
-            // Reset keepalive failure counter on successful recovery
-            _keepAliveFailures = 0;
-
-            _logger.LogInformation("Z21 recovery sequence completed - connection should be alive now");
+                    Interlocked.Increment(ref _sendSessionEpoch);
+                    await CancelAndDisposeCancellationTokenSourceAsync().ConfigureAwait(false);
+                    ResetAndNotifySessionEnded();
+                }
+                else if (_udp.IsConnected && _cancellationTokenSource is { IsCancellationRequested: false })
+                {
+                    // Step 7: Rebind keepalive and SystemState polling under _xBusStatusLock so Dispose
+                    // cannot run concurrently and leave a newly created timer behind.
+                    lock (_xBusStatusLock)
+                    {
+                        if (!_disposed && _udp.IsConnected && _cancellationTokenSource is { IsCancellationRequested: false })
+                        {
+                            StartKeepaliveTimer(Volatile.Read(ref _statusCacheEpoch), _cancellationTokenSource);
+                            if (_isConnected && _systemStatePollingIntervalSeconds > 0)
+                            {
+                                StartSystemStatePollingTimer();
+                            }
+                            _logger.LogDebug("Recovery: Keepalive timer restarted");
+                        }
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Z21 recovery failed: {Message}", ex.Message);
             throw;
+        }
+        finally
+        {
+            ReleaseLockSafely(_connectionLock);
         }
     }
 

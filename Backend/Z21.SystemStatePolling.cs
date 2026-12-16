@@ -40,17 +40,15 @@ public partial class Z21
     /// </summary>
     private void StartSystemStatePollingTimer()
     {
-        if (_systemStatePollingIntervalSeconds <= 0) return;
+        if (_disposed || _systemStatePollingIntervalSeconds <= 0) return;
 
         StopSystemStatePollingTimer();
 
+        var sessionEpoch = Volatile.Read(ref _statusCacheEpoch);
+        var sessionCts = _cancellationTokenSource;
         var interval = TimeSpan.FromSeconds(_systemStatePollingIntervalSeconds);
         _systemStatePollingTimer = new Timer(
-            state =>
-            {
-                _ = state;
-                SendSystemStateRequestAsync().Observe(ex => _logger.LogWarning(ex, "Send system state request failed"));
-            },
+            _ => SendSystemStateRequestAsync(sessionEpoch, sessionCts).Observe(ex => _logger.LogWarning(ex, "Send system state request failed")),
             null,
             interval,  // First poll after interval
             interval); // Subsequent polls at interval
@@ -74,9 +72,24 @@ public partial class Z21
     /// <summary>
     /// Sends a system state request (LAN_SYSTEMSTATE_GETDATA) to Z21.
     /// </summary>
-    private async Task SendSystemStateRequestAsync()
+    private async Task SendSystemStateRequestAsync(long sessionEpoch, CancellationTokenSource? sessionCts)
     {
-        if (_cancellationTokenSource == null || _cancellationTokenSource.Token.IsCancellationRequested)
+        if (_disposed || sessionCts == null || Volatile.Read(ref _statusCacheEpoch) != sessionEpoch)
+        {
+            return;
+        }
+
+        CancellationToken sessionToken;
+        try
+        {
+            if (sessionCts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            sessionToken = sessionCts.Token;
+        }
+        catch (ObjectDisposedException)
         {
             return;
         }
@@ -92,15 +105,19 @@ public partial class Z21
         {
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-                _cancellationTokenSource.Token,
+                sessionToken,
                 timeoutCts.Token);
 
             await SendAsync(Z21Command.BuildHandshake(), linkedCts.Token).ConfigureAwait(false);
             _logger.LogTrace("SystemState request sent");
         }
-        catch (OperationCanceledException) when (_cancellationTokenSource?.Token.IsCancellationRequested == true)
+        catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
         {
             // Normal during shutdown, don't log
+        }
+        catch (ObjectDisposedException)
+        {
+            // Session CTS or Z21 disposed concurrently with timer wakeup
         }
         catch (UdpNotConnectedException ex)
         {

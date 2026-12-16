@@ -17,17 +17,19 @@ public partial class Z21
     /// The Z21 expects regular communication; without it, the connection may timeout after 60 seconds
     /// and the Z21 may become unstable or crash when multiple inactive clients accumulate.
     /// </summary>
-    private void StartKeepaliveTimer()
+    private void StartKeepaliveTimer(long sessionEpoch, CancellationTokenSource? sessionCts)
     {
-        // Ensure any existing timer is stopped first
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Ensure any existing timer is stopped first and advance the keepalive generation.
         StopKeepaliveTimer();
+        var keepaliveGeneration = Interlocked.Increment(ref _keepaliveGeneration);
 
         _keepaliveTimer = new Timer(
-            state =>
-            {
-                _ = state;
-                SendKeepaliveAsync().Observe(ex => _logger.LogWarning(ex, "Send keepalive failed"));
-            },
+            _ => SendKeepaliveAsync(sessionEpoch, keepaliveGeneration, sessionCts).Observe(ex => _logger.LogWarning(ex, "Send keepalive failed")),
             null,
             TimeSpan.FromSeconds(30),  // First keepalive after 30 seconds
             TimeSpan.FromSeconds(30)); // Subsequent keepalives every 30 seconds
@@ -36,10 +38,11 @@ public partial class Z21
     }
 
     /// <summary>
-    /// Stops the keepalive timer.
+    /// Stops the keepalive timer and invalidates any in-flight keepalive callbacks from that timer.
     /// </summary>
     private void StopKeepaliveTimer()
     {
+        Interlocked.Increment(ref _keepaliveGeneration);
         if (_keepaliveTimer != null)
         {
             _keepaliveTimer.Dispose();
@@ -53,19 +56,34 @@ public partial class Z21
     /// Called when Z21 sends any valid response (SystemState, XBusStatus, SerialNumber, etc.)
     /// Starts SystemState polling timer on first successful connection (if enabled).
     /// </summary>
-    private void SetConnectedIfNotAlready()
+    private void SetConnectedIfNotAlready(Func<bool> isStillCurrent)
     {
-        if (_isConnected) return;
+        bool deferEstablishedEvent;
+        lock (_xBusStatusLock)
+        {
+            if (_disposed || _isConnected || !isStillCurrent())
+            {
+                return;
+            }
 
-        _isConnected = true;
+            ConfirmPhysicalEndpointTransitionLocked();
+            _isConnected = true;
+            deferEstablishedEvent = _deferConnectionEstablishedEvent;
+            if (deferEstablishedEvent)
+            {
+                _pendingConnectionEstablishedEvent = true;
+                _pendingConnectionEstablishedEpoch = Volatile.Read(ref _statusCacheEpoch);
+            }
+
+            if (_systemStatePollingIntervalSeconds > 0)
+            {
+                StartSystemStatePollingTimer();
+            }
+        }
+
         _logger.LogInformation("Z21 is responding - connection confirmed");
-
-        // Start SystemState polling timer ONLY if interval > 0
-        // Note: Z21 also sends SystemState automatically via broadcast (flag 0x0100)
-        // Polling is optional for additional redundancy or faster updates
         if (_systemStatePollingIntervalSeconds > 0)
         {
-            StartSystemStatePollingTimer();
             _logger.LogDebug("SystemState polling enabled ({Interval}s). Note: Z21 also broadcasts SystemState automatically.",
                 _systemStatePollingIntervalSeconds);
         }
@@ -74,8 +92,11 @@ public partial class Z21
             _logger.LogDebug("SystemState polling disabled. Using Z21 broadcast-only (flag 0x0100).");
         }
 
-        OnConnectedChanged?.Invoke(true);
-        QueueEvent(new Z21ConnectionEstablishedEvent());
+        if (!deferEstablishedEvent)
+        {
+            InvokeWhileCurrent(OnConnectedChanged, () => !_disposed && isStillCurrent(), handler => handler(true));
+            QueueCriticalEventIfCurrent(new Z21ConnectionEstablishedEvent(), () => !_disposed && isStillCurrent());
+        }
     }
 
     /// <summary>
@@ -83,9 +104,26 @@ public partial class Z21
     /// This prevents the Z21 from timing out inactive connections.
     /// Tracks failures and triggers disconnect after MaxKeepaliveFailures consecutive failures.
     /// </summary>
-    private async Task SendKeepaliveAsync()
+    private async Task SendKeepaliveAsync(long sessionEpoch, long keepaliveGeneration, CancellationTokenSource? sessionCts)
     {
-        if (_cancellationTokenSource == null || _cancellationTokenSource.Token.IsCancellationRequested)
+        if (_disposed || sessionCts == null
+            || Volatile.Read(ref _statusCacheEpoch) != sessionEpoch
+            || Volatile.Read(ref _keepaliveGeneration) != keepaliveGeneration)
+        {
+            return;
+        }
+
+        CancellationToken sessionToken;
+        try
+        {
+            if (sessionCts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            sessionToken = sessionCts.Token;
+        }
+        catch (ObjectDisposedException)
         {
             return;
         }
@@ -102,22 +140,36 @@ public partial class Z21
             // Create timeout token (5 seconds)
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-                _cancellationTokenSource.Token,
+                sessionToken,
                 timeoutCts.Token);
 
             await GetStatusAsync(linkedCts.Token).ConfigureAwait(false);
 
-            // Success - reset failure counter
-            if (_keepAliveFailures > 0)
+            lock (_xBusStatusLock)
             {
-                _logger.LogInformation("Keep-Alive recovered after {Failures} failures", _keepAliveFailures);
+                if (_disposed || sessionToken.IsCancellationRequested
+                    || Volatile.Read(ref _statusCacheEpoch) != sessionEpoch
+                    || Volatile.Read(ref _keepaliveGeneration) != keepaliveGeneration)
+                {
+                    return;
+                }
+
+                // Success - reset failure counter atomically under session/generation guard
+                if (_keepAliveFailures > 0)
+                {
+                    _logger.LogInformation("Keep-Alive recovered after {Failures} failures", _keepAliveFailures);
+                }
+                _keepAliveFailures = 0;
             }
-            _keepAliveFailures = 0;
             _logger.LogTrace("Keep-Alive sent successfully");
         }
-        catch (OperationCanceledException) when (_cancellationTokenSource?.Token.IsCancellationRequested == true)
+        catch (OperationCanceledException) when (sessionToken.IsCancellationRequested)
         {
             // Normal during shutdown, don't log
+        }
+        catch (ObjectDisposedException)
+        {
+            // Session CTS or Z21 disposed concurrently with timer wakeup
         }
         catch (UdpNotConnectedException ex)
         {
@@ -126,30 +178,46 @@ public partial class Z21
         }
         catch (Exception ex)
         {
-            _keepAliveFailures++;
-            _logger.LogWarning("Keep-Alive failed ({Failures}/{Max}): {Message}",
-                _keepAliveFailures, MaxKeepaliveFailures, ex.Message);
+            int failureCount;
+            lock (_xBusStatusLock)
+            {
+                if (_disposed || sessionToken.IsCancellationRequested
+                    || Volatile.Read(ref _statusCacheEpoch) != sessionEpoch
+                    || Volatile.Read(ref _keepaliveGeneration) != keepaliveGeneration)
+                {
+                    return;
+                }
 
-            if (_keepAliveFailures >= MaxKeepaliveFailures)
+                _keepAliveFailures++;
+                failureCount = _keepAliveFailures;
+            }
+
+            _logger.LogWarning("Keep-Alive failed ({Failures}/{Max}): {Message}",
+                failureCount, MaxKeepaliveFailures, ex.Message);
+
+            if (failureCount >= MaxKeepaliveFailures)
             {
                 _logger.LogError("Z21 connection lost after {Max} failed Keep-Alives. Disconnecting...",
                     MaxKeepaliveFailures);
 
                 // Trigger disconnect on background thread to avoid deadlock
-                HandleConnectionLostAsync().Observe(innerEx => _logger.LogWarning(innerEx, "Handle connection lost failed"));
+                HandleConnectionLostAsync(sessionEpoch, keepaliveGeneration)
+                    .Observe(innerEx => _logger.LogWarning(innerEx, "Handle connection lost failed"));
             }
         }
     }
 
     /// <summary>
-    /// Handles connection lost scenario - disconnects and raises event.
+    /// Handles connection lost scenario - disconnects and raises event if the originating session is still current.
     /// </summary>
-    private async Task HandleConnectionLostAsync()
+    private async Task HandleConnectionLostAsync(long expectedSessionEpoch, long expectedKeepaliveGeneration)
     {
         try
         {
-            await DisconnectAsync().ConfigureAwait(false);
-            OnConnectionLost?.Invoke();
+            await DisconnectCoreAsync(
+                expectedSessionEpoch,
+                expectedKeepaliveGeneration,
+                afterDisconnectLocked: () => OnConnectionLost?.Invoke()).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

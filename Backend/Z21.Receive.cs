@@ -14,6 +14,8 @@ using Protocol;
 
 using Service;
 
+using System.Buffers.Binary;
+
 public partial class Z21
 {
     #region Message Receiving & Parsing
@@ -22,30 +24,124 @@ public partial class Z21
     /// </summary>
     /// <typeparam name="TEvent">The event type</typeparam>
     /// <param name="event">The event instance to publish</param>
-    private void QueueEvent<TEvent>(TEvent @event) where TEvent : class, IEvent
+    private bool QueueEvent<TEvent>(TEvent @event) where TEvent : class, IEvent
     {
-        _eventPipeline.TryEnqueue(@event);
+        return _eventPipeline.TryEnqueue(@event);
     }
 
-    private void UpdateAndPublishVersionInfo(Action<Z21VersionInfo> updateAction)
+    private bool QueueEventIfCurrent<TEvent>(TEvent @event, Func<bool> isStillCurrent, bool dropOnReconnect = true) where TEvent : class, IEvent
+    {
+        lock (_xBusStatusLock)
+        {
+            if (!isStillCurrent())
+            {
+                return false;
+            }
+
+            if (!dropOnReconnect)
+            {
+                return _eventPipeline.TryEnqueue(@event);
+            }
+
+            var expectedPublicationEpoch = Volatile.Read(ref _publicationEpoch);
+            return _eventPipeline.TryEnqueue(@event, () => Volatile.Read(ref _publicationEpoch) == expectedPublicationEpoch);
+        }
+    }
+
+    private bool QueueCriticalEventIfCurrent<TEvent>(TEvent @event, Func<bool> isStillCurrent) where TEvent : class, IEvent
+    {
+        lock (_xBusStatusLock)
+        {
+            if (!isStillCurrent())
+            {
+                return false;
+            }
+
+            return _eventPipeline.TryEnqueueCritical(@event);
+        }
+    }
+
+    private static void InvokeWhileCurrent<THandler>(
+        THandler? multicast,
+        Func<bool> isStillCurrent,
+        Action<THandler> invoke) where THandler : Delegate
+    {
+        if (multicast == null)
+        {
+            return;
+        }
+
+        foreach (var single in multicast.GetInvocationList())
+        {
+            if (!isStillCurrent())
+            {
+                return;
+            }
+
+            invoke((THandler)single);
+        }
+    }
+
+    private void UpdateAndPublishVersionInfo(Func<bool> isStillCurrent, Action<Z21VersionInfo> updateAction)
     {
         VersionInfo ??= new Z21VersionInfo();
         updateAction(VersionInfo);
-        OnVersionInfoChanged?.Invoke(VersionInfo);
-        QueueEvent(new VersionInfoChangedEvent(
-            VersionInfo.SerialNumber,
-            (int)VersionInfo.HardwareTypeCode,
-            (int)VersionInfo.FirmwareVersionCode));
+        var versionInfo = VersionInfo;
+        InvokeWhileCurrent(OnVersionInfoChanged, isStillCurrent, handler => handler(versionInfo));
+        if (!isStillCurrent())
+        {
+            return;
+        }
+
+        QueueEventIfCurrent(new VersionInfoChangedEvent(
+            versionInfo.SerialNumber,
+            (int)versionInfo.HardwareTypeCode,
+            (int)versionInfo.FirmwareVersionCode), isStillCurrent);
     }
 
     private void OnUdpReceived(object? sender, UdpReceivedEventArgs e)
     {
+        if (!e.IsCurrentSession)
+        {
+            return;
+        }
+
+        var statusCacheEpoch = Volatile.Read(ref _statusCacheEpoch);
         var content = e.Buffer;
         if (content.Length < 4)
         {
             _logger.LogWarning("Short UDP packet received {Length} bytes: {Payload}", content.Length, Z21Protocol.ToHex(content));
             return;
         }
+
+        // Z21 LAN Protocol §1.3: validate DataLen on every dataset (supports single and concatenated datasets).
+        int offset = 0;
+        while (offset + 4 <= content.Length)
+        {
+            if (!e.IsCurrentSession || Volatile.Read(ref _statusCacheEpoch) != statusCacheEpoch)
+            {
+                return;
+            }
+
+            int datasetLength = BinaryPrimitives.ReadUInt16LittleEndian(content.AsSpan(offset));
+            if (datasetLength < 4 || offset + datasetLength > content.Length)
+            {
+                _logger.LogWarning("Invalid or truncated Z21 dataset length {DatasetLength} at offset {Offset} in {TotalLength}-byte UDP packet",
+                    datasetLength, offset, content.Length);
+                break;
+            }
+
+            var dataset = offset == 0 && datasetLength == content.Length
+                ? content
+                : content.AsSpan(offset, datasetLength).ToArray();
+            ProcessUdpDataset(dataset, e, statusCacheEpoch);
+            offset += datasetLength;
+        }
+    }
+
+    private void ProcessUdpDataset(byte[] content, UdpReceivedEventArgs args, long statusCacheEpoch)
+    {
+        bool IsStillCurrent() => !_disposed && args.IsCurrentSession && Volatile.Read(ref _statusCacheEpoch) == statusCacheEpoch;
 
         // Log received packet to traffic monitor
         // Only call ParsePacketType when actually logging (deferred execution)
@@ -55,6 +151,11 @@ public partial class Z21
                 $"Length: {content.Length} bytes"
             );
 
+        if (!IsStillCurrent())
+        {
+            return;
+        }
+
         // Log all received packets for debugging
         _logger.LogDebug("UDP received {Length} bytes: {Payload}", content.Length, Z21Protocol.ToHex(content));
 
@@ -63,26 +164,46 @@ public partial class Z21
             var xStatus = Z21MessageParser.TryParseXBusStatus(content);
             if (xStatus != null)
             {
-                // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
+                XBusStatus effectiveStatus;
+                lock (_xBusStatusLock)
+                {
+                    if (!args.IsCurrentSession || Volatile.Read(ref _statusCacheEpoch) != statusCacheEpoch)
+                    {
+                        return;
+                    }
 
-                OnXBusStatusChanged?.Invoke(xStatus);
-                QueueEvent(new XBusStatusChangedEvent(
-                    xStatus.EmergencyStop,
-                    xStatus.TrackOff,
-                    xStatus.ShortCircuit,
-                    xStatus.Programming));
-                _logger.LogDebug("XBus Status: EmergencyStop={EmergencyStop}, TrackOff={TrackOff}, ShortCircuit={ShortCircuit}, Programming={Programming}", xStatus.EmergencyStop, xStatus.TrackOff, xStatus.ShortCircuit, xStatus.Programming);
+                    effectiveStatus = Z21MessageParser.MergeXBusStatus(content, xStatus, _lastKnownXBusStatus);
+                    _lastKnownXBusStatus = effectiveStatus;
+                }
+
+                // Z21 is responding - mark as connected
+                SetConnectedIfNotAlready(IsStillCurrent);
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
+
+                InvokeWhileCurrent(OnXBusStatusChanged, IsStillCurrent, handler => handler(effectiveStatus));
+                QueueEventIfCurrent(new XBusStatusChangedEvent(
+                    effectiveStatus.EmergencyStop,
+                    effectiveStatus.TrackOff,
+                    effectiveStatus.ShortCircuit,
+                    effectiveStatus.Programming), IsStillCurrent);
+                _logger.LogDebug("XBus Status: EmergencyStop={EmergencyStop}, TrackOff={TrackOff}, ShortCircuit={ShortCircuit}, Programming={Programming}", effectiveStatus.EmergencyStop, effectiveStatus.TrackOff, effectiveStatus.ShortCircuit, effectiveStatus.Programming);
             }
 
             // Parse LocoInfo response
             if (Z21MessageParser.TryParseLocoInfo(content, out var locoInfo) && locoInfo != null)
             {
                 // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(IsStillCurrent);
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
 
-                OnLocoInfoChanged?.Invoke(locoInfo);
-                QueueEvent(new LocomotiveInfoChangedEvent(
+                InvokeWhileCurrent(OnLocoInfoChanged, IsStillCurrent, handler => handler(locoInfo));
+                QueueEventIfCurrent(new LocomotiveInfoChangedEvent(
                     locoInfo.Address,
                     locoInfo.Speed,
                     locoInfo.IsForward,
@@ -106,15 +227,20 @@ public partial class Z21
                     locoInfo.GetFunction(17),
                     locoInfo.GetFunction(18),
                     locoInfo.GetFunction(19),
-                    locoInfo.GetFunction(20)));
+                    locoInfo.GetFunction(20)), IsStillCurrent);
                 _logger.LogInformation("Loco Info: {LocoInfo}", locoInfo);
             }
 
             // Parse LAN_X_GET_VERSION response (0x63) - some Z21 firmware only send this instead of LAN_GET_SERIAL_NUMBER / LAN_GET_HWINFO
             if (Z21MessageParser.TryParseLanXGetVersionResponse(content, out var xbusVer, out var cmdstId))
             {
-                SetConnectedIfNotAlready();
-                UpdateAndPublishVersionInfo(versionInfo =>
+                SetConnectedIfNotAlready(IsStillCurrent);
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
+
+                UpdateAndPublishVersionInfo(IsStillCurrent, versionInfo =>
                 {
                     // Preserve existing SerialNumber/HardwareTypeCode if already set; otherwise encode X-Bus version in FirmwareVersionCode for display.
                     if (versionInfo.SerialNumber == 0 && versionInfo.HardwareTypeCode == 0)
@@ -127,12 +253,12 @@ public partial class Z21
 
             if (Z21MessageParser.TryParseTurnoutInfo(content, out var turnoutInfo) && turnoutInfo != null)
             {
-                SetConnectedIfNotAlready();
-                QueueEvent(new TurnoutInfoChangedEvent(
+                SetConnectedIfNotAlready(IsStillCurrent);
+                QueueEventIfCurrent(new TurnoutInfoChangedEvent(
                     turnoutInfo.FunctionAddress,
                     turnoutInfo.OutputPosition,
                     Guid.NewGuid(),
-                    turnoutInfo.IsSwitched));
+                    turnoutInfo.IsSwitched), IsStillCurrent);
             }
 
             return;
@@ -143,10 +269,7 @@ public partial class Z21
         {
             if (Z21MessageParser.TryParseSystemState(content, out var mainCurrent, out var progCurrent, out var filteredMainCurrent, out var temperature, out var supplyVoltage, out var vccVoltage, out var centralState, out var centralStateEx))
             {
-                // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
-
-                CurrentSystemState = new SystemState
+                var nextState = new SystemState
                 {
                     MainCurrent = mainCurrent,
                     ProgCurrent = progCurrent,
@@ -157,19 +280,45 @@ public partial class Z21
                     CentralState = centralState,
                     CentralStateEx = centralStateEx
                 };
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
+
+                // Z21 is responding - mark as connected
+                SetConnectedIfNotAlready(IsStillCurrent);
+                lock (_xBusStatusLock)
+                {
+                    if (!IsStillCurrent())
+                    {
+                        return;
+                    }
+
+                    CurrentSystemState = nextState;
+                    _lastKnownXBusStatus = new XBusStatus(
+                        nextState.IsEmergencyStop,
+                        !nextState.IsTrackPowerOn,
+                        nextState.IsShortCircuit,
+                        nextState.IsProgrammingMode);
+                }
 
                 _logger.LogInformation("SystemState received: MainCurrent={MainCurrent}mA, Temp={Temp}C, Voltage={Voltage}mV",
                     mainCurrent, temperature, supplyVoltage);
-                OnSystemStateChanged?.Invoke(CurrentSystemState);
-                QueueEvent(new SystemStateChangedEvent(
-                    CurrentSystemState.MainCurrent,
-                    CurrentSystemState.ProgCurrent,
-                    CurrentSystemState.FilteredMainCurrent,
-                    CurrentSystemState.Temperature,
-                    CurrentSystemState.SupplyVoltage,
-                    CurrentSystemState.VccVoltage,
-                    CurrentSystemState.CentralState,
-                    CurrentSystemState.CentralStateEx));
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
+
+                InvokeWhileCurrent(OnSystemStateChanged, IsStillCurrent, handler => handler(nextState));
+                QueueEventIfCurrent(new SystemStateChangedEvent(
+                    nextState.MainCurrent,
+                    nextState.ProgCurrent,
+                    nextState.FilteredMainCurrent,
+                    nextState.Temperature,
+                    nextState.SupplyVoltage,
+                    nextState.VccVoltage,
+                    nextState.CentralState,
+                    nextState.CentralStateEx), IsStillCurrent);
             }
             else
             {
@@ -178,38 +327,135 @@ public partial class Z21
             return;
         }
 
-        // Parse RBusFeedback (0x80) - occupancy detection
+        // Parse RBusFeedback (0x80) - occupancy detection (Z21 LAN Protocol §7.1: always 15 bytes)
         if (Z21MessageParser.IsRBusFeedback(content))
         {
+            if (content.Length != 15 || BinaryPrimitives.ReadUInt16LittleEndian(content) != 15)
+            {
+                _logger.LogWarning("Invalid R-Bus packet length {Length}: {Payload}", content.Length, Z21Protocol.ToHex(content));
+                return;
+            }
+
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
-            _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
-            previousState ??= [];
-
-            var changedInPorts = activeInPorts
-                .Union(previousState)
-                .Where(inPort => activeInPorts.Contains(inPort) != previousState.Contains(inPort))
-                .Order();
-            foreach (var inPort in changedInPorts)
+            (int InPort, bool IsActive, bool PublishRisingCounter, bool PublishState)[] feedbackUpdates;
+            lock (_xBusStatusLock)
             {
-                var isActive = activeInPorts.Contains(inPort);
-                var correlationId = Guid.NewGuid();
-                if (isActive)
+                if (!IsStillCurrent())
                 {
-                    var feedback = new FeedbackResult(content, inPort);
-                    correlationId = feedback.CorrelationId;
-                    Received?.Invoke(feedback);
-                    QueueEvent(new FeedbackReceivedEvent(inPort, correlationId));
+                    return;
                 }
 
-                QueueEvent(new FeedbackStateChangedEvent(inPort, isActive, correlationId));
+                ConfirmPhysicalEndpointTransitionLocked();
+                _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousPhysical);
+                previousPhysical ??= [];
+                _observedPhysicalPortsByGroup.TryGetValue(groupNumber, out var observedPhysical);
+                observedPhysical ??= [];
+                _publishedSessionFeedbackStatesByGroup.TryGetValue(groupNumber, out var sessionPublished);
+                sessionPublished ??= [];
+
+                // Emit physical rising edges AND retry/re-sync session state for all known ports in this group
+                // (including steady-inactive ports across same-station reconnects and queue-saturated retries).
+                feedbackUpdates = activeInPorts
+                    .Union(previousPhysical)
+                    .Union(observedPhysical)
+                    .Order()
+                    .Select(inPort =>
+                    {
+                        var isActive = activeInPorts.Contains(inPort);
+                        var wasPhysical = previousPhysical.Contains(inPort);
+                        var hasSessionState = sessionPublished.TryGetValue(inPort, out var publishedActive);
+                        var publishRisingCounter = isActive && !wasPhysical;
+                        var publishState = isActive != wasPhysical
+                            || !hasSessionState
+                            || publishedActive != isActive;
+                        return (inPort, isActive, publishRisingCounter, publishState);
+                    })
+                    .Where(update => update.publishRisingCounter || update.publishState)
+                    .ToArray();
+            }
+
+            foreach (var (inPort, isActive, publishRisingCounter, publishState) in feedbackUpdates)
+            {
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
+
+                var correlationId = Guid.NewGuid();
+                FeedbackResult? feedback = null;
+                if (publishRisingCounter)
+                {
+                    feedback = new FeedbackResult(content, inPort);
+                    correlationId = feedback.CorrelationId;
+                }
+
+                // Persist physical occupancy BEFORE invoking synchronous Received callbacks so a session
+                // invalidation mid-callback never causes the same physical occupancy to double-count later.
+                lock (_xBusStatusLock)
+                {
+                    if (!IsStillCurrent())
+                    {
+                        return;
+                    }
+
+                    if (!_feedbackStatesByGroup.TryGetValue(groupNumber, out var physicalState))
+                    {
+                        physicalState = [];
+                        _feedbackStatesByGroup[groupNumber] = physicalState;
+                    }
+
+                    if (!_observedPhysicalPortsByGroup.TryGetValue(groupNumber, out var observedState))
+                    {
+                        observedState = [];
+                        _observedPhysicalPortsByGroup[groupNumber] = observedState;
+                    }
+
+                    observedState.Add(inPort);
+                    if (isActive)
+                    {
+                        physicalState.Add(inPort);
+                    }
+                    else
+                    {
+                        physicalState.Remove(inPort);
+                    }
+                }
+
+                if (feedback != null)
+                {
+                    InvokeWhileCurrent(Received, IsStillCurrent, handler => handler(feedback));
+                    QueueEventIfCurrent(new FeedbackReceivedEvent(inPort, correlationId), IsStillCurrent, dropOnReconnect: false);
+                }
+
+                if (publishState)
+                {
+                    lock (_xBusStatusLock)
+                    {
+                        if (!IsStillCurrent())
+                        {
+                            return;
+                        }
+
+                        if (_eventPipeline.TryEnqueue(new FeedbackStateChangedEvent(inPort, isActive, correlationId)))
+                        {
+                            if (!_publishedSessionFeedbackStatesByGroup.TryGetValue(groupNumber, out var sessionState))
+                            {
+                                sessionState = [];
+                                _publishedSessionFeedbackStatesByGroup[groupNumber] = sessionState;
+                            }
+
+                            sessionState[inPort] = isActive;
+                        }
+                    }
+                }
+
                 _logger.LogDebug(
                     "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
                     inPort,
                     isActive);
             }
 
-            _feedbackStatesByGroup[groupNumber] = activeInPorts;
             return;
         }
 
@@ -219,9 +465,13 @@ public partial class Z21
             if (Z21MessageParser.TryParseSerialNumber(content, out var serialNumber))
             {
                 // Z21 is responding - mark as connected
-                SetConnectedIfNotAlready();
+                SetConnectedIfNotAlready(IsStillCurrent);
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
 
-                UpdateAndPublishVersionInfo(versionInfo => versionInfo.SerialNumber = serialNumber);
+                UpdateAndPublishVersionInfo(IsStillCurrent, versionInfo => versionInfo.SerialNumber = serialNumber);
                 _logger.LogInformation("Z21 Serial Number: {SerialNumber}", serialNumber);
             }
             return;
@@ -232,7 +482,12 @@ public partial class Z21
         {
             if (Z21MessageParser.TryParseHwInfo(content, out var hwType, out var fwVersion))
             {
-                UpdateAndPublishVersionInfo(versionInfo =>
+                if (!IsStillCurrent())
+                {
+                    return;
+                }
+
+                UpdateAndPublishVersionInfo(IsStillCurrent, versionInfo =>
                 {
                     versionInfo.HardwareTypeCode = hwType;
                     versionInfo.FirmwareVersionCode = fwVersion;
