@@ -415,6 +415,14 @@ internal static class InterlockingContradictedConfirmationTests
     [TestCase(2, TestName = "{m}(seed 2)")]
     [TestCase(3, TestName = "{m}(seed 3)")]
     [TestCase(4, TestName = "{m}(seed 4)")]
+    [TestCase(5, TestName = "{m}(seed 5)")]
+    [TestCase(6, TestName = "{m}(seed 6)")]
+    [TestCase(7, TestName = "{m}(seed 7)")]
+    [TestCase(8, TestName = "{m}(seed 8)")]
+    [TestCase(9, TestName = "{m}(seed 9)")]
+    [TestCase(10, TestName = "{m}(seed 10)")]
+    [TestCase(11, TestName = "{m}(seed 11)")]
+    [TestCase(12, TestName = "{m}(seed 12)")]
     public static async Task RandomSequences_NeverLeaveAConfirmedPositionThatContradictsTheLatestReports(int seed)
     {
         var random = new Seeded(seed);
