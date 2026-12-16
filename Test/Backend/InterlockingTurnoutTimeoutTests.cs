@@ -19,26 +19,29 @@ using Moq;
 /// All timing runs on a fake clock; nothing sleeps.
 /// </summary>
 [TestFixture]
-internal sealed class InterlockingTurnoutTimeoutTests
+internal static partial class InterlockingTurnoutTimeoutTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
     [Test]
-    public async Task NoReply_FailsAtDeadlineAndPublishesOnce_ThenAcceptsNextCommand()
+    public static async Task NoReply_FailsAtDeadlineAndPublishesOnce_ThenAcceptsNextCommand()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
 
         fixture.Clock.Advance(Deadline - TimeSpan.FromMilliseconds(1));
-        await fixture.Runtime.WhenIdleAsync();
-        Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Pending));
-        Assert.That(fixture.TimeoutSnapshots, Is.Empty);
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
+        var justBefore = fixture.LifecycleOf(fixture.TurnoutA);
+        var timeoutsJustBefore = fixture.TimeoutSnapshots.Count;
 
         fixture.Clock.Advance(TimeSpan.FromMilliseconds(1));
-        await fixture.Runtime.WhenIdleAsync();
-        var next = await fixture.CommandAsync(fixture.TurnoutA);
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
+        var next = await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
+        Assert.That(justBefore, Is.EqualTo(TurnoutLifecycle.Pending));
+        Assert.That(timeoutsJustBefore, Is.Zero);
         Assert.That(fixture.TimeoutSnapshots, Has.Count.EqualTo(1));
         Assert.That(fixture.TimeoutSnapshots[0].Snapshot.Turnouts[fixture.TurnoutA].Lifecycle, Is.EqualTo(TurnoutLifecycle.Failed));
         Assert.That(next.Code, Is.Not.EqualTo("turnout.command.busy"));
@@ -46,19 +49,20 @@ internal sealed class InterlockingTurnoutTimeoutTests
     }
 
     [Test]
-    public async Task ReplyBeforeDeadline_Confirms_AndTimerLaterChangesAndPublishesNothing()
+    public static async Task ReplyBeforeDeadline_Confirms_AndTimerLaterChangesAndPublishesNothing()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         fixture.Clock.Advance(TimeSpan.FromSeconds(2));
         fixture.Reply(499, true);
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         var published = fixture.Snapshots.Count;
         var revision = fixture.Runtime.Current.Revision;
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(10));
         fixture.Clock.FireDisposedTimers();
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Confirmed));
@@ -68,16 +72,17 @@ internal sealed class InterlockingTurnoutTimeoutTests
 
     [TestCase(true, TurnoutPosition.Straight, TestName = "{m}(same position)")]
     [TestCase(false, TurnoutPosition.DivergingLeft, TestName = "{m}(other position)")]
-    public async Task ReplyAfterExpiry_ConfirmsTheReportedPosition(bool outputPosition, TurnoutPosition expected)
+    public static async Task ReplyAfterExpiry_ConfirmsTheReportedPosition(bool outputPosition, TurnoutPosition expected)
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         fixture.Clock.Advance(Deadline);
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Failed));
 
         fixture.Reply(499, outputPosition);
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         var state = fixture.Runtime.Current.Turnouts[fixture.TurnoutA];
         using var scope = Assert.EnterMultipleScope();
@@ -86,34 +91,36 @@ internal sealed class InterlockingTurnoutTimeoutTests
     }
 
     [Test]
-    public async Task NotSwitchedReplyWhilePending_KeepsTheOriginalDeadline()
+    public static async Task NotSwitchedReplyWhilePending_KeepsTheOriginalDeadline()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         fixture.Clock.Advance(TimeSpan.FromSeconds(3));
         fixture.EventBus.Publish(new TurnoutInfoChangedEvent(499, false, Guid.NewGuid(), IsSwitched: false));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Pending));
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(2));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Failed));
     }
 
     [Test]
-    public async Task TwoPendingTurnouts_ExpireEachAtItsOwnDeadline()
+    public static async Task TwoPendingTurnouts_ExpireEachAtItsOwnDeadline()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         fixture.Clock.Advance(TimeSpan.FromSeconds(2));
-        await fixture.CommandAsync(fixture.TurnoutB);
+        await fixture.CommandAsync(fixture.TurnoutB).ConfigureAwait(false);
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(3));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         var afterFirst = (fixture.LifecycleOf(fixture.TurnoutA), fixture.LifecycleOf(fixture.TurnoutB));
         fixture.Clock.Advance(TimeSpan.FromSeconds(2));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(afterFirst, Is.EqualTo((TurnoutLifecycle.Failed, TurnoutLifecycle.Pending)));
@@ -123,31 +130,32 @@ internal sealed class InterlockingTurnoutTimeoutTests
 
     [TestCase(true, TestName = "{m}(after confirmation)")]
     [TestCase(false, TestName = "{m}(after expiry)")]
-    public async Task NewCommand_IsNotExpiredByTheOldTimer(bool confirmFirst)
+    public static async Task NewCommand_IsNotExpiredByTheOldTimer(bool confirmFirst)
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         if (confirmFirst)
         {
             fixture.Clock.Advance(TimeSpan.FromSeconds(1));
             fixture.Reply(499, true);
-            await fixture.Runtime.WhenIdleAsync();
+            await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         }
         else
         {
             fixture.Clock.Advance(Deadline);
-            await fixture.Runtime.WhenIdleAsync();
+            await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         }
         fixture.Clock.Advance(TimeSpan.FromSeconds(1));
         var timeoutsBefore = fixture.TimeoutSnapshots.Count;
-        await fixture.CommandAsync(fixture.TurnoutA);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
 
         fixture.Clock.Advance(Deadline - TimeSpan.FromMilliseconds(1));
         fixture.Clock.FireDisposedTimers();
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         var stillPending = fixture.LifecycleOf(fixture.TurnoutA);
         fixture.Clock.Advance(TimeSpan.FromMilliseconds(1));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(stillPending, Is.EqualTo(TurnoutLifecycle.Pending));
@@ -156,30 +164,31 @@ internal sealed class InterlockingTurnoutTimeoutTests
     }
 
     [Test]
-    public async Task SlowDispatch_DoesNotExpireWhileRequested_AndTheDeadlineStartsAfterDispatch()
+    public static async Task SlowDispatch_DoesNotExpireWhileRequested_AndTheDeadlineStartsAfterDispatch()
     {
-        await using var fixture = await CreateFixtureAsync();
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Z21.Setup(z21 => z21.SetTurnoutAsync(100, 0, true, false, It.IsAny<CancellationToken>()))
             .Returns(async (int _, int _, bool _, bool _, CancellationToken token) =>
             {
                 started.TrySetResult();
-                await release.Task.WaitAsync(token);
+                await release.Task.WaitAsync(token).ConfigureAwait(false);
             });
         var command = fixture.CommandAsync(fixture.TurnoutA);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(8));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         var whileRequested = fixture.LifecycleOf(fixture.TurnoutA);
         release.TrySetResult();
-        await command.WaitAsync(TimeSpan.FromSeconds(5));
+        await command.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         fixture.Clock.Advance(Deadline - TimeSpan.FromMilliseconds(1));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         var justBefore = fixture.LifecycleOf(fixture.TurnoutA);
         fixture.Clock.Advance(TimeSpan.FromMilliseconds(1));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(whileRequested, Is.EqualTo(TurnoutLifecycle.Requested));
@@ -188,28 +197,29 @@ internal sealed class InterlockingTurnoutTimeoutTests
     }
 
     [Test]
-    public async Task DeferredReplyForPendingTurnout_StillConfirmsAfterItsDeadlinePassedDuringAnotherDispatch()
+    public static async Task DeferredReplyForPendingTurnout_StillConfirmsAfterItsDeadlinePassedDuringAnotherDispatch()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Z21.Setup(z21 => z21.SetTurnoutAsync(101, 0, true, false, It.IsAny<CancellationToken>()))
             .Returns(async (int _, int _, bool _, bool _, CancellationToken token) =>
             {
                 started.TrySetResult();
-                await release.Task.WaitAsync(token);
+                await release.Task.WaitAsync(token).ConfigureAwait(false);
             });
         var commandB = fixture.CommandAsync(fixture.TurnoutB);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         fixture.Reply(499, true);
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         fixture.Clock.Advance(Deadline);
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         release.TrySetResult();
-        await commandB.WaitAsync(TimeSpan.FromSeconds(5));
-        await fixture.Runtime.WhenIdleAsync();
+        await commandB.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Confirmed));
     }
@@ -217,23 +227,23 @@ internal sealed class InterlockingTurnoutTimeoutTests
     [TestCase(Interruption.ConnectionLost, TestName = "{m}(connection lost)")]
     [TestCase(Interruption.ProjectSwitch, TestName = "{m}(project switch)")]
     [TestCase(Interruption.Dispose, TestName = "{m}(dispose)")]
-    public async Task LateTimerCallback_AfterInterruption_ChangesNothingAndLogsNoError(Interruption interruption)
+    public static async Task LateTimerCallback_AfterInterruption_ChangesNothingAndLogsNoError(Interruption interruption)
     {
-        var fixture = await CreateFixtureAsync();
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
         try
         {
-            await fixture.CommandAsync(fixture.TurnoutA);
+            await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
             switch (interruption)
             {
                 case Interruption.ConnectionLost:
                     fixture.EventBus.Publish(new Z21ConnectionLostEvent());
-                    await fixture.Runtime.WhenIdleAsync();
+                    await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
                     break;
                 case Interruption.ProjectSwitch:
-                    await fixture.Runtime.ActivateAsync(fixture.Definition);
+                    await fixture.Runtime.ActivateAsync(fixture.Definition).ConfigureAwait(false);
                     break;
                 default:
-                    await fixture.Runtime.DisposeAsync();
+                    await fixture.Runtime.DisposeAsync().ConfigureAwait(false);
                     break;
             }
             var published = fixture.Snapshots.Count;
@@ -243,7 +253,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
             fixture.Clock.Advance(TimeSpan.FromSeconds(30));
             fixture.Clock.FireDisposedTimers();
             if (interruption != Interruption.Dispose)
-                await fixture.Runtime.WhenIdleAsync();
+                await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
             using var scope = Assert.EnterMultipleScope();
             Assert.That(fixture.Snapshots, Has.Count.EqualTo(published));
@@ -254,22 +264,23 @@ internal sealed class InterlockingTurnoutTimeoutTests
         }
         finally
         {
-            await fixture.DisposeAsync();
+            await fixture.DisposeAsync().ConfigureAwait(false);
         }
     }
 
     [Test]
-    public async Task TimerFiringBeforeTheWallClockReachesTheDeadline_ReArmsInsteadOfForgettingTheCommand()
+    public static async Task TimerFiringBeforeTheWallClockReachesTheDeadline_ReArmsInsteadOfForgettingTheCommand()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
         fixture.Clock.Skew = TimeSpan.FromSeconds(-1);
 
         fixture.Clock.Advance(Deadline);
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
         var early = fixture.LifecycleOf(fixture.TurnoutA);
         fixture.Clock.Advance(TimeSpan.FromSeconds(1));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(early, Is.EqualTo(TurnoutLifecycle.Pending));
@@ -278,13 +289,14 @@ internal sealed class InterlockingTurnoutTimeoutTests
     }
 
     [Test]
-    public async Task Expiry_NeverSendsAnotherCommand()
+    public static async Task Expiry_NeverSendsAnotherCommand()
     {
-        await using var fixture = await CreateFixtureAsync();
-        await fixture.CommandAsync(fixture.TurnoutA);
+        var fixture = await CreateFixtureAsync().ConfigureAwait(false);
+        await using var fixtureLifetime = fixture.ConfigureAwait(false);
+        await fixture.CommandAsync(fixture.TurnoutA).ConfigureAwait(false);
 
         fixture.Clock.Advance(TimeSpan.FromMinutes(1));
-        await fixture.Runtime.WhenIdleAsync();
+        await fixture.Runtime.WhenIdleAsync().ConfigureAwait(false);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(fixture.LifecycleOf(fixture.TurnoutA), Is.EqualTo(TurnoutLifecycle.Failed));
@@ -292,7 +304,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
             It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    public enum Interruption
+    internal enum Interruption
     {
         ConnectionLost,
         ProjectSwitch,
@@ -319,10 +331,9 @@ internal sealed class InterlockingTurnoutTimeoutTests
             .Returns(Task.CompletedTask);
         var clock = new TimerProbeTimeProvider(new DateTimeOffset(2026, 7, 20, 10, 0, 0, TimeSpan.Zero));
         var logger = new CapturingLogger();
-        var runtime = new InterlockingRuntimeService(z21.Object, eventBus, clock, logger);
-        var fixture = new Fixture(runtime, eventBus, z21, clock, logger, definition, turnoutA, turnoutB);
+        var fixture = new Fixture(eventBus, z21, clock, logger, definition, turnoutA, turnoutB);
         eventBus.Subscribe<InterlockingRuntimeSnapshotChangedEvent>(fixture.Snapshots.Add);
-        await runtime.ActivateAsync(definition);
+        await fixture.Runtime.ActivateAsync(definition).ConfigureAwait(false);
         return fixture;
     }
 
@@ -360,8 +371,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
         };
     }
 
-    private sealed class Fixture(
-        InterlockingRuntimeService runtime,
+    private sealed partial class Fixture(
         EventBus eventBus,
         Mock<IZ21> z21,
         TimerProbeTimeProvider clock,
@@ -370,7 +380,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
         Guid turnoutA,
         Guid turnoutB) : IAsyncDisposable
     {
-        public InterlockingRuntimeService Runtime { get; } = runtime;
+        public InterlockingRuntimeService Runtime { get; } = new(z21.Object, eventBus, clock, logger);
         public EventBus EventBus { get; } = eventBus;
         public Mock<IZ21> Z21 { get; } = z21;
         public TimerProbeTimeProvider Clock { get; } = clock;
@@ -398,7 +408,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
     }
 
     /// <summary>A fake clock that also records timers, so late callbacks of disposed timers can be replayed.</summary>
-    private sealed class TimerProbeTimeProvider(DateTimeOffset start) : TimeProvider
+    private sealed partial class TimerProbeTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private readonly ManualTimeProvider _inner = new(start);
         private readonly List<ProbeTimer> _timers = [];
@@ -430,7 +440,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
                 timer.FireLate();
         }
 
-        private sealed class ProbeTimer(ITimer inner, TimerCallback callback, object? state) : ITimer
+        private sealed partial class ProbeTimer(ITimer inner, TimerCallback callback, object? state) : ITimer
         {
             public bool IsDisposed { get; private set; }
 
@@ -452,7 +462,7 @@ internal sealed class InterlockingTurnoutTimeoutTests
         }
     }
 
-    private sealed class CapturingLogger : ILogger<InterlockingRuntimeService>
+    private sealed partial class CapturingLogger : ILogger<InterlockingRuntimeService>
     {
         private readonly List<string> _entries = [];
 
