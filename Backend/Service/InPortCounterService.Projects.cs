@@ -16,17 +16,23 @@ public sealed partial class InPortCounterService
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _configuredOccupancyContributorsByPort = [];
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _occupiedMappingsByPort = [];
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _clearMappingsByPort = [];
+    private readonly HashSet<uint> _pendingSwitchAbortReplayPorts = [];
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
     private bool _switchingProject;
-    private bool _pendingOccupancyReplayAfterSwitchAbort;
 
     /// <summary>
     /// Flushes the previous mobile project's counts and restores the selected project's own store.
     /// Hosts with one counter service per runtime need no switch and retain their existing store.
     /// The owning runtime serializes project activation and closes the previous connection first.
     /// </summary>
-    public async Task SelectProjectAsync(Guid projectId, CancellationToken cancellationToken = default)
+    public Task SelectProjectAsync(Guid projectId, CancellationToken cancellationToken = default) =>
+        SelectProjectAsync(projectId, onStoreCommitted: null, cancellationToken);
+
+    internal async Task SelectProjectAsync(
+        Guid projectId,
+        Action? onStoreCommitted,
+        CancellationToken cancellationToken = default)
     {
         if (_projectStoreFactory is null || _counterProjectId == projectId) return;
         cancellationToken.ThrowIfCancellationRequested();
@@ -80,11 +86,12 @@ public sealed partial class InPortCounterService
                 // Old store drain is finished and the new project store is active; allow pre-load
                 // feedback buffering while TryInitializeAsync loads the new project's saved counts.
                 committedStoreSwap = true;
-                _pendingOccupancyReplayAfterSwitchAbort = false;
+                _pendingSwitchAbortReplayPorts.Clear();
                 _switchingProject = false;
             }
 
             DisposeSourcesIsolated(sourcesToDispose);
+            onStoreCommitted?.Invoke();
 
             // The store swap is committed. Finish its load so the runtime can activate the same project,
             // even if this caller cancels; cancellation remains honored before the swap.
@@ -96,18 +103,14 @@ public sealed partial class InPortCounterService
             lock (_sync)
             {
                 _switchingProject = false;
-                if (!committedStoreSwap && !_disposed && _pendingOccupancyReplayAfterSwitchAbort)
+                if (!committedStoreSwap && !_disposed && _pendingSwitchAbortReplayPorts.Count > 0)
                 {
-                    _pendingOccupancyReplayAfterSwitchAbort = false;
-                    var observedPorts = _occupiedMappingsByPort.Keys
-                        .Union(_clearMappingsByPort.Keys)
-                        .Order()
-                        .ToArray();
-                    foreach (var inPort in observedPorts)
+                    foreach (var inPort in _pendingSwitchAbortReplayPorts.Order())
                     {
                         EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
                     }
 
+                    _pendingSwitchAbortReplayPorts.Clear();
                     if (!_publishingCounts && _pendingCounts.Count > 0)
                     {
                         _publishingCounts = true;
@@ -194,7 +197,8 @@ public sealed partial class InPortCounterService
 
     internal Task CompleteProjectSourceUpdateAsync(
         ReconciledSourcesWork work,
-        bool publishSnapshot)
+        bool publishSnapshot,
+        bool applyInterlockingOccupancy = true)
     {
         ArgumentNullException.ThrowIfNull(work);
 
@@ -203,30 +207,33 @@ public sealed partial class InPortCounterService
         {
             DisposeSourcesIsolated(work.ToDispose);
 
-            foreach (var z21Source in work.ToSeedOccupancy)
+            if (applyInterlockingOccupancy)
             {
-                z21Source.SeedInitialOccupancy();
-            }
-
-            if (work.ReplayObservedOccupancy)
-            {
-                lock (_sync)
+                foreach (var z21Source in work.ToSeedOccupancy)
                 {
-                    if (!_disposed)
-                    {
-                        var observedPorts = _occupiedMappingsByPort.Keys
-                            .Union(_clearMappingsByPort.Keys)
-                            .Order()
-                            .ToArray();
-                        foreach (var inPort in observedPorts)
-                        {
-                            EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
-                        }
+                    z21Source.SeedInitialOccupancy();
+                }
 
-                        if (!_publishingCounts && _pendingCounts.Count > 0)
+                if (work.ReplayObservedOccupancy)
+                {
+                    lock (_sync)
+                    {
+                        if (!_disposed)
                         {
-                            _publishingCounts = true;
-                            startPublishing = true;
+                            var observedPorts = _occupiedMappingsByPort.Keys
+                                .Union(_clearMappingsByPort.Keys)
+                                .Order()
+                                .ToArray();
+                            foreach (var inPort in observedPorts)
+                            {
+                                EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
+                            }
+
+                            if (!_publishingCounts && _pendingCounts.Count > 0)
+                            {
+                                _publishingCounts = true;
+                                startPublishing = true;
+                            }
                         }
                     }
                 }
@@ -612,7 +619,7 @@ public sealed partial class InPortCounterService
                 AddContributor(_occupiedMappingsByPort, inPort, contributor);
                 if (_switchingProject)
                 {
-                    _pendingOccupancyReplayAfterSwitchAbort = true;
+                    _pendingSwitchAbortReplayPorts.Add(inPort);
                     return;
                 }
 
@@ -647,7 +654,7 @@ public sealed partial class InPortCounterService
                 AddContributor(_clearMappingsByPort, inPort, contributor);
                 if (_switchingProject)
                 {
-                    _pendingOccupancyReplayAfterSwitchAbort = true;
+                    _pendingSwitchAbortReplayPorts.Add(inPort);
                     return;
                 }
 
@@ -762,7 +769,7 @@ public sealed partial class InPortCounterService
             RemoveSourceContributors(_clearMappingsByPort, inPort, sourceInstanceId);
             if (_switchingProject)
             {
-                _pendingOccupancyReplayAfterSwitchAbort = true;
+                _pendingSwitchAbortReplayPorts.Add(inPort);
                 continue;
             }
 

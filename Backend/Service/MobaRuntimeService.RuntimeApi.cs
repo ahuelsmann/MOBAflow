@@ -91,7 +91,11 @@ public sealed partial class MobaRuntimeService
 
         if (_activeProjectContext?.ActiveProject.Id != activeProject.Id)
         {
-            await _inPortCounters.SelectProjectAsync(activeProject.Id, cancellationToken).ConfigureAwait(false);
+            await _inPortCounters.SelectProjectAsync(
+                    activeProject.Id,
+                    () => ReplaceActiveProjectContext(null),
+                    cancellationToken)
+                .ConfigureAwait(false);
             _locomotiveStates.Clear();
             _lastLocomotiveDriveCommandAt.Clear();
             _lastLocomotiveFunctionCommandAt.Clear();
@@ -126,17 +130,31 @@ public sealed partial class MobaRuntimeService
 
         // Once the project switch or context replacement is committed, finish interlocking and
         // source activation together so cancellation cannot leave the project without feedback.
-        if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
+        var interlockingActivated = false;
+        try
         {
-            await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, CancellationToken.None).ConfigureAwait(false);
+            if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
+            {
+                await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            interlockingActivated = true;
         }
-        else
+        finally
         {
-            await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, CancellationToken.None).ConfigureAwait(false);
+            // Dispose retired sources even if interlocking activation fails, while seeding
+            // occupancy only once interlocking is active for this project.
+            await _inPortCounters.CompleteProjectSourceUpdateAsync(
+                    sourceWork,
+                    publishSnapshot: false,
+                    applyInterlockingOccupancy: interlockingActivated)
+                .ConfigureAwait(false);
         }
-        // Activate interlocking before seeding/completing sources so cached R-BUS occupancy seeds
-        // into the live interlocking state (including retained Z21 sources).
-        await _inPortCounters.CompleteProjectSourceUpdateAsync(sourceWork, publishSnapshot: false).ConfigureAwait(false);
+
         if (_z21.IsConnected)
             await _interlockingRuntime.SynchronizeAsync(CancellationToken.None).ConfigureAwait(false);
 

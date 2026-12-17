@@ -655,6 +655,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _queuedOccupancySeqByPort.Clear();
             _recentZ21CorrelationOrder.Clear();
             _recentZ21Correlations.Clear();
+            _pendingSwitchAbortReplayPorts.Clear();
             _journeyFeedbackHandler = null;
             sourcesToDispose = DetachAllSourcesLocked();
         }

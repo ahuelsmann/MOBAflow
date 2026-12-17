@@ -281,8 +281,8 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             }
 
             if (context is not null
-                && counterData.ConfiguredProjectId is { } configuredProjectId
-                && configuredProjectId != context.ActiveProject.Id)
+                && ((counterData.CounterProjectId is { } counterProjectId && counterProjectId != context.ActiveProject.Id)
+                    || (counterData.ConfiguredProjectId is { } configuredProjectId && configuredProjectId != context.ActiveProject.Id)))
             {
                 continue;
             }

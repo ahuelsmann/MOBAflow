@@ -166,6 +166,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             {
                 state.StationarySignature = null;
                 state.IsExplicitPassActive = false;
+                state.ConfirmedOccupancyEpoch = null;
                 state.LastAcceptedBySignature.Clear();
                 state.ActiveSignatures.Clear();
                 state.ActiveExplicitPassSignatures.Clear();
@@ -214,7 +215,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
 
             foreach (var (channelKey, mappedPorts) in _channelToInPorts)
             {
-                if (!_channelStates.TryGetValue(channelKey, out var state) || state.StationarySignature is null)
+                if (!_channelStates.TryGetValue(channelKey, out var state)
+                    || state.ConfirmedOccupancyEpoch != _connectionEpoch)
                 {
                     continue;
                 }
@@ -316,6 +318,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.LastAcceptedSequence = sequence;
                 state.StationarySignature = null;
                 state.IsExplicitPassActive = false;
+                state.ConfirmedOccupancyEpoch = null;
                 state.LastAcceptedBySignature.Clear();
                 state.ActiveSignatures.Clear();
                 state.ActiveExplicitPassSignatures.Clear();
@@ -337,6 +340,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                     return;
                 }
 
+                state.ConfirmedOccupancyEpoch = _connectionEpoch;
                 mappedPorts = ports;
                 identity = FeedbackVehicleIdentity.None;
                 emitObservation = false;
@@ -378,6 +382,10 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 emitObservation = true;
                 emitOccupancy = Capabilities.SupportsOccupancyState;
                 occupancyValue = true;
+                if (emitOccupancy)
+                {
+                    state.ConfirmedOccupancyEpoch = _connectionEpoch;
+                }
             }
 
             var resolvedCorrelation = NormalizeCorrelation(correlationId);
@@ -566,5 +574,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         public string? StationarySignature { get; set; }
 
         public bool IsExplicitPassActive { get; set; }
+
+        public long? ConfirmedOccupancyEpoch { get; set; }
     }
 }
