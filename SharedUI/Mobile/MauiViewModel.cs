@@ -1124,8 +1124,9 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
         IsMobaflowConnectionEnabled && IsRestApiReachable && IsRuntimeHubConnected;
 
     private bool MatchesSelectedProject(MobaRuntimeSnapshot snapshot) =>
-        _projectContext.SelectedProject?.Model.Id is not { } selectedProjectId
-        || snapshot.ProjectId == selectedProjectId;
+        _projectContext.SelectedProject?.Model.Id is { } selectedProjectId
+            ? snapshot.ProjectId == selectedProjectId
+            : !_hasDeselectedProject;
 
     private bool MatchesSelectedLocalProject(MobaRuntimeSnapshot snapshot) =>
         _projectContext.SelectedProject?.Model.Id is { } selectedProjectId

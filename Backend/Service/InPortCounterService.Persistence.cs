@@ -11,7 +11,7 @@ using Moba.Feedback.Base;
 public sealed partial class InPortCounterService
 {
     private IInPortCounterStore? _store;
-    private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision)> _feedbackBeforeLoad = new();
+    private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision, long VehicleBindingRevision)> _feedbackBeforeLoad = new();
     private Task<bool>? _loadTask;
     private bool _initialized;
     private bool _loadFailed;
@@ -82,7 +82,11 @@ public sealed partial class InPortCounterService
                 // activations continue flowing to downstream whistle, platform, and track-plan consumers.
                 while (_feedbackBeforeLoad.TryDequeue(out var pending))
                 {
-                    if (!IsPendingObservationCurrentLocked(pending.Registration, pending.Observation, pending.InputRevision))
+                    if (!IsPendingObservationCurrentLocked(
+                            pending.Registration,
+                            pending.Observation,
+                            pending.InputRevision,
+                            pending.VehicleBindingRevision))
                     {
                         continue;
                     }
@@ -117,7 +121,11 @@ public sealed partial class InPortCounterService
             _persistenceError = null;
             while (_feedbackBeforeLoad.TryDequeue(out var pending))
             {
-                if (IsPendingObservationCurrentLocked(pending.Registration, pending.Observation, pending.InputRevision))
+                if (IsPendingObservationCurrentLocked(
+                        pending.Registration,
+                        pending.Observation,
+                        pending.InputRevision,
+                        pending.VehicleBindingRevision))
                 {
                     AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc, pending.Registration);
                 }
@@ -135,7 +143,8 @@ public sealed partial class InPortCounterService
     private bool IsPendingObservationCurrentLocked(
         ActiveSourceRegistration? registration,
         FeedbackRawObservation observation,
-        long inputRevision)
+        long inputRevision,
+        long vehicleBindingRevision)
     {
         if (registration is { IsDetached: true }
             || !_counters.ContainsKey(observation.InPort)
@@ -144,8 +153,14 @@ public sealed partial class InPortCounterService
             return false;
         }
 
-        return registration?.Source is not SimulatedFeedbackSourceBase
-            || observation.BindingRevision == registration.ExpectedBindingRevision;
+        if (registration?.Source is SimulatedFeedbackSourceBase
+            && observation.BindingRevision != registration.ExpectedBindingRevision)
+        {
+            return false;
+        }
+
+        return registration?.Source.Capabilities.SupportsVehicleIdentity != true
+            || vehicleBindingRevision == _vehicleBindingRevision;
     }
 
     private void EnsureInitialized()

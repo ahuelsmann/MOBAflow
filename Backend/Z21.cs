@@ -155,6 +155,18 @@ public partial class Z21 : IZ21, IAsyncDisposable
         }
     }
 
+    internal int[] GetKnownOccupiedRawPorts()
+    {
+        lock (_feedbackStateSync)
+        {
+            return _feedbackStatesByGroup.Values
+                .SelectMany(ports => ports)
+                .Distinct()
+                .Order()
+                .ToArray();
+        }
+    }
+
     internal void MarkFeedbackReconnectPending()
     {
         lock (_feedbackStateSync)

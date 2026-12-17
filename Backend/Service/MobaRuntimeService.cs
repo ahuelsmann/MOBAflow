@@ -208,11 +208,14 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
         _activeProjectContext = nextContext;
     }
 
-    private void PublishSnapshot()
+    private void PublishSnapshot() =>
+        _ = TryPublishSnapshotCore();
+
+    private bool TryPublishSnapshotCore()
     {
         if (!TryCreateConsistentSnapshot(out var snapshot, out var capturedVersion))
         {
-            return;
+            return false;
         }
 
         lock (_snapshotPublishSync)
@@ -220,16 +223,38 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             if (Volatile.Read(ref _activeProjectMutationCount) != 0
                 || Volatile.Read(ref _projectSnapshotVersion) != capturedVersion)
             {
-                return;
+                return false;
             }
 
             Current = snapshot;
         }
 
         _eventBus.Publish(new RuntimeSnapshotChangedEvent(snapshot));
+        return true;
     }
 
-    private bool TryCreateConsistentSnapshot(out MobaRuntimeSnapshot snapshot, out long capturedVersion)
+    private void PublishRejectedSimulationStatusSnapshot()
+    {
+        if (TryPublishSnapshotCore())
+        {
+            return;
+        }
+
+        var snapshot = MobaRuntimeSnapshotBuilder.Create(
+            CreateTelemetryState(),
+            activeProjectContext: null,
+            inPortCounters: [],
+            inPortCounterPersistenceError: null,
+            feedbackSources: []);
+        lock (_snapshotPublishSync)
+        {
+            Current = snapshot;
+        }
+
+        _eventBus.Publish(new RuntimeSnapshotChangedEvent(snapshot));
+    }
+
+    private MobaRuntimeTelemetryState CreateTelemetryState()
     {
         var telemetry = new MobaRuntimeTelemetryState
         {
@@ -261,6 +286,13 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             telemetry.LocomotiveStates[address] = state;
         }
 
+        return telemetry;
+    }
+
+    private bool TryCreateConsistentSnapshot(out MobaRuntimeSnapshot snapshot, out long capturedVersion)
+    {
+        var telemetry = CreateTelemetryState();
+
         for (var attempt = 0; attempt < 3; attempt++)
         {
             capturedVersion = Volatile.Read(ref _projectSnapshotVersion);
@@ -280,8 +312,9 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
                 continue;
             }
 
-            if (context is not null
-                && ((counterData.CounterProjectId is { } counterProjectId && counterProjectId != context.ActiveProject.Id)
+            if (context is null
+                ? counterData.CounterProjectId is not null
+                : ((counterData.CounterProjectId is { } counterProjectId && counterProjectId != context.ActiveProject.Id)
                     || (counterData.ConfiguredProjectId is { } configuredProjectId && configuredProjectId != context.ActiveProject.Id)))
             {
                 continue;

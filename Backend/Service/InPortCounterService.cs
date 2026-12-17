@@ -339,7 +339,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             if (!_loadFailed)
             {
                 _feedbackBeforeLoad.Enqueue((registration, observation, nowUtc,
-                    _inputRevisions.GetValueOrDefault(inPort)));
+                    _inputRevisions.GetValueOrDefault(inPort),
+                    _vehicleBindingRevision));
                 return;
             }
 
@@ -549,10 +550,24 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     {
         lock (_sync)
         {
-            return !_disposed
-                && !_switchingProject
-                && sourceRegistration is not { IsDetached: true }
-                && (observationGuard is not { } obsGuard || IsGuardCurrentLocked(obsGuard))
+            if (_disposed || sourceRegistration is { IsDetached: true })
+            {
+                return false;
+            }
+
+            if (_switchingProject)
+            {
+                // Preserve queued occupancy transitions suppressed mid-switch so aborting before commit replays them.
+                if (occupancyGuard is { } abortedOccGuard
+                    && IsOccupancyOrderSequenceCurrentLocked(abortedOccGuard))
+                {
+                    _pendingSwitchAbortReplayPorts.Add(abortedOccGuard.InPort);
+                }
+
+                return false;
+            }
+
+            return (observationGuard is not { } obsGuard || IsGuardCurrentLocked(obsGuard))
                 && (occupancyGuard is not { } occGuard || IsOccupancyOrderCurrentLocked(occGuard));
         }
     }
@@ -560,7 +575,10 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private bool IsOccupancyOrderCurrentLocked(OccupancyOrderGuard guard) =>
         !_disposed
         && !_switchingProject
-        && guard.OccupancyEpoch == _occupancyEpoch
+        && IsOccupancyOrderSequenceCurrentLocked(guard);
+
+    private bool IsOccupancyOrderSequenceCurrentLocked(OccupancyOrderGuard guard) =>
+        guard.OccupancyEpoch == _occupancyEpoch
         && (guard.IsQueued
             ? guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort)
             : guard.QueuedSequence == _queuedOccupancySeqByPort.GetValueOrDefault(guard.InPort));

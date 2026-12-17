@@ -20,6 +20,7 @@ public sealed partial class MauiViewModel
     private IReadOnlyList<LocomotiveFleetSnapshot>? _pendingLocomotiveFleet;
     private IReadOnlyList<LocomotiveFleetSnapshot>? _lastPublishedLocomotiveFleet;
     private Guid? _shownProjectId;
+    private bool _hasDeselectedProject;
 
     private void WireProjectContextForControlTab()
     {
@@ -175,6 +176,15 @@ public sealed partial class MauiViewModel
         }
 
         var projectId = _projectContext.SelectedProject?.Model.Id;
+        if (projectId is not null)
+        {
+            _hasDeselectedProject = false;
+        }
+        else if (_shownProjectId is not null)
+        {
+            _hasDeselectedProject = true;
+        }
+
         if (_shownProjectId is { } previous && previous != projectId)
         {
             // Locomotives and signals of the previous project must not stay controllable under the new project id.

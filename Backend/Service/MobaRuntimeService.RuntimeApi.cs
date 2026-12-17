@@ -108,31 +108,31 @@ public sealed partial class MobaRuntimeService
         // Once the project switch is committed, retire the previous JourneyManager and switch
         // feedback sources BEFORE attaching the new JourneyManager so live pulses never match
         // superseded source mappings or bindings against new journey trigger rules.
-        InPortCounterService.ReconciledSourcesWork sourceWork;
-        Interlocked.Increment(ref _activeProjectMutationCount);
-        try
-        {
-            ReplaceActiveProjectContext(null);
-            sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
-
-            var journeyManager = _journeyManagerFactory.Create(activeProject, _executionContextFactory.Create(), _inPortCounters);
-            journeyManager.StationChanged += OnJourneyStationChanged;
-            journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
-
-            var nextContext = new ActiveProjectContext(activeProject, journeyManager);
-            ReplaceActiveProjectContext(nextContext);
-        }
-        finally
-        {
-            Interlocked.Increment(ref _projectSnapshotVersion);
-            Interlocked.Decrement(ref _activeProjectMutationCount);
-        }
-
-        // Once the project switch or context replacement is committed, finish interlocking and
-        // source activation together so cancellation cannot leave the project without feedback.
+        InPortCounterService.ReconciledSourcesWork? sourceWork = null;
         var interlockingActivated = false;
         try
         {
+            Interlocked.Increment(ref _activeProjectMutationCount);
+            try
+            {
+                ReplaceActiveProjectContext(null);
+                sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
+
+                var journeyManager = _journeyManagerFactory.Create(activeProject, _executionContextFactory.Create(), _inPortCounters);
+                journeyManager.StationChanged += OnJourneyStationChanged;
+                journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
+
+                var nextContext = new ActiveProjectContext(activeProject, journeyManager);
+                ReplaceActiveProjectContext(nextContext);
+            }
+            finally
+            {
+                Interlocked.Increment(ref _projectSnapshotVersion);
+                Interlocked.Decrement(ref _activeProjectMutationCount);
+            }
+
+            // Once the project switch or context replacement is committed, finish interlocking and
+            // source activation together so cancellation cannot leave the project without feedback.
             if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
             {
                 await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, CancellationToken.None).ConfigureAwait(false);
@@ -146,13 +146,16 @@ public sealed partial class MobaRuntimeService
         }
         finally
         {
-            // Dispose retired sources even if interlocking activation fails, while seeding
-            // occupancy only once interlocking is active for this project.
-            await _inPortCounters.CompleteProjectSourceUpdateAsync(
-                    sourceWork,
-                    publishSnapshot: false,
-                    applyInterlockingOccupancy: interlockingActivated)
-                .ConfigureAwait(false);
+            // Always dispose retired sources even if journey construction or interlocking activation
+            // fails, while seeding occupancy only once interlocking is active for this project.
+            if (sourceWork is not null)
+            {
+                await _inPortCounters.CompleteProjectSourceUpdateAsync(
+                        sourceWork,
+                        publishSnapshot: false,
+                        applyInterlockingOccupancy: interlockingActivated)
+                    .ConfigureAwait(false);
+            }
         }
 
         if (_z21.IsConnected)
@@ -549,7 +552,7 @@ public sealed partial class MobaRuntimeService
         if (activeProjectId is not { } expectedProjectId)
         {
             _statusText = "Error: No active project. Load or select a project first.";
-            PublishSnapshot();
+            PublishRejectedSimulationStatusSnapshot();
             return Task.CompletedTask;
         }
 

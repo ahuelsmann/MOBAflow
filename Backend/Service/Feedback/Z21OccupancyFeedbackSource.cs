@@ -73,6 +73,16 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         _z21.OnConnectionLost += OnZ21ConnectionLost;
         if (_z21 is Z21 concreteZ21)
         {
+            // Seed already-known active hardware inputs so replacing a runtime adapter while Z21 is
+            // disconnected treats stationary trains as already observed rather than recounting them.
+            foreach (var knownRawPort in concreteZ21.GetKnownOccupiedRawPorts())
+            {
+                foreach (var mappedInPort in ResolveMappedPorts(knownRawPort))
+                {
+                    _observedOccupiedMappings.Add((knownRawPort, mappedInPort));
+                }
+            }
+
             concreteZ21.RBusStationaryOccupied += OnZ21StationaryOccupied;
             concreteZ21.RBusGroupSnapshotReceived += OnZ21GroupSnapshotReceived;
             concreteZ21.RBusConnectionEnded += OnZ21RBusConnectionEnded;

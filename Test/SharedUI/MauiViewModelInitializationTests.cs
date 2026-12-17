@@ -449,6 +449,61 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public void DeselectingLastProject_RejectsSubsequentRemoteFeedbackForPreviousProject()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A" };
+        var solution = new Moba.Domain.Solution { Projects = [projectA] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var settings = new UiSettings();
+        settings.RestApi.IsConnectionEnabled = true;
+        settings.RestApi.CurrentIpAddress = "192.168.0.50";
+        settings.RestApi.Port = 5001;
+
+        var dependencies = CreateDependencies(settings);
+        dependencies.PhotoUploadMock
+            .Setup(service => service.HealthCheckAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync(true);
+        var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
+        hubClientMock.SetupGet(client => client.IsConnected).Returns(true);
+        hubClientMock.SetupGet(client => client.HasActiveHost).Returns(true);
+        var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+
+        var viewModel = CreateViewModel(
+            dependencies,
+            eventBus,
+            runtimeHubRemoteClient: hubClientMock.Object,
+            coordinator: coordinator,
+            projectContext: projectContext);
+        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.IsRestApiReachable = true;
+        viewModel.SetRuntimeHubConnected(true);
+        viewModel.SetRemoteZ21Connected(true);
+
+        var remoteSnapshotForA = new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("cam-a", "Cam A", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        };
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(remoteSnapshotForA));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam A (Connected)"));
+
+        projectContext.SelectedProject = null;
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(remoteSnapshotForA));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.FeedbackSources, Is.Empty);
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("No feedback modules active"));
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,
