@@ -344,6 +344,13 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             else if (isReconnectSnapshot && state.ActiveSignatures.Contains(signature))
             {
                 state.LastAcceptedSequence = sequence;
+                if (_coalescingWindow > TimeSpan.Zero)
+                {
+                    var nowUtc = _timeProvider.GetUtcNow();
+                    PruneExpiredSignatures(state.LastAcceptedBySignature, nowUtc, _coalescingWindow);
+                    state.LastAcceptedBySignature[signature] = nowUtc;
+                }
+
                 if (!Capabilities.SupportsOccupancyState)
                 {
                     return;

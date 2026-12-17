@@ -200,6 +200,9 @@ public sealed class ProjectRuntimeHost(
     public async Task LoadAsync(IReadOnlyList<Project> projects, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(projects);
+        var entries = projects
+            .Select(project => (Identity: project, Snapshot: MobaRuntimeService.CloneForRuntime(project)))
+            .ToArray();
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -207,12 +210,12 @@ public sealed class ProjectRuntimeHost(
             lock (_runtimes)
             {
                 _order.Clear();
-                _order.AddRange(projects.Select(project => project.Id));
+                _order.AddRange(entries.Select(entry => entry.Snapshot.Id));
             }
 
-            foreach (var project in projects)
+            foreach (var entry in entries)
             {
-                await AddCoreAsync(project, cancellationToken).ConfigureAwait(false);
+                await AddCoreAsync(entry.Identity, entry.Snapshot, cancellationToken).ConfigureAwait(false);
             }
 
             await _factory.DisconnectUnusedAsync().ConfigureAwait(false);
@@ -248,19 +251,20 @@ public sealed class ProjectRuntimeHost(
     public async Task AddAsync(Project project, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
+        var snapshot = MobaRuntimeService.CloneForRuntime(project);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             lock (_runtimes)
             {
-                if (!_order.Contains(project.Id))
+                if (!_order.Contains(snapshot.Id))
                 {
-                    _order.Add(project.Id);
+                    _order.Add(snapshot.Id);
                 }
             }
 
-            await AddCoreAsync(project, cancellationToken).ConfigureAwait(false);
-            await ReconcileZ21OwnersAsync([Get(project.Id)?.Z21Key], cancellationToken).ConfigureAwait(false);
+            await AddCoreAsync(project, snapshot, cancellationToken).ConfigureAwait(false);
+            await ReconcileZ21OwnersAsync([Get(snapshot.Id)?.Z21Key], cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -294,21 +298,22 @@ public sealed class ProjectRuntimeHost(
     public async Task ReplaceAsync(Project project, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
+        var snapshot = MobaRuntimeService.CloneForRuntime(project);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var previousKey = Get(project.Id)?.Z21Key;
+            var previousKey = Get(snapshot.Id)?.Z21Key;
             lock (_runtimes)
             {
-                if (!_order.Contains(project.Id))
+                if (!_order.Contains(snapshot.Id))
                 {
-                    _order.Add(project.Id);
+                    _order.Add(snapshot.Id);
                 }
             }
 
-            await RemoveCoreAsync(project.Id, stopLocomotives: true, cancellationToken).ConfigureAwait(false);
-            await AddCoreAsync(project, cancellationToken).ConfigureAwait(false);
-            await ReconcileZ21OwnersAsync([previousKey, Get(project.Id)?.Z21Key], cancellationToken).ConfigureAwait(false);
+            await RemoveCoreAsync(snapshot.Id, stopLocomotives: true, cancellationToken).ConfigureAwait(false);
+            await AddCoreAsync(project, snapshot, cancellationToken).ConfigureAwait(false);
+            await ReconcileZ21OwnersAsync([previousKey, Get(snapshot.Id)?.Z21Key], cancellationToken).ConfigureAwait(false);
             await _factory.DisconnectUnusedAsync().ConfigureAwait(false);
         }
         finally
@@ -342,19 +347,19 @@ public sealed class ProjectRuntimeHost(
         _gate.Dispose();
     }
 
-    private async Task AddCoreAsync(Project project, CancellationToken cancellationToken)
+    private async Task AddCoreAsync(Project identityProject, Project detachedSnapshot, CancellationToken cancellationToken)
     {
-        var runtime = _factory.Create(project);
+        var runtime = _factory.Create(identityProject, detachedSnapshot);
         lock (_runtimes)
         {
-            _runtimes[project.Id] = runtime;
-            _snapshotSubscriptions[project.Id] =
+            _runtimes[detachedSnapshot.Id] = runtime;
+            _snapshotSubscriptions[detachedSnapshot.Id] =
                 runtime.Connection.EventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
         }
 
-        if (_requestedSelection == project.Id)
+        if (_requestedSelection == detachedSnapshot.Id)
         {
-            SelectCore(project.Id);
+            SelectCore(detachedSnapshot.Id);
         }
 
         try
@@ -364,7 +369,7 @@ public sealed class ProjectRuntimeHost(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // A runtime that cannot start shows its state; the other projects keep running.
-            LogRuntimeStartFailed(_logger, project.Name, ex);
+            LogRuntimeStartFailed(_logger, detachedSnapshot.Name, ex);
         }
     }
 
@@ -398,7 +403,7 @@ public sealed class ProjectRuntimeHost(
 
             foreach (var runtime in sharing)
             {
-                await AddCoreAsync(runtime.Project, cancellationToken).ConfigureAwait(false);
+                await AddCoreAsync(runtime.Project, runtime.ProjectSnapshot, cancellationToken).ConfigureAwait(false);
             }
         }
     }

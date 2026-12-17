@@ -33,6 +33,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
 
     private InterlockingDefinition? _definition;
     private Guid? _activeProjectId;
+    private long? _activeActivationRevision;
     private SemanticTurnoutRuntimeCoordinator? _coordinator;
     private List<TurnoutInfoChangedEvent>? _deferredTurnoutObservations;
     private CancellationTokenSource _projectCancellation = new();
@@ -80,12 +81,23 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     }
 
     public Task ActivateAsync(InterlockingDefinition definition, CancellationToken cancellationToken = default) =>
-        ActivateAsyncCore(definition, projectId: null, cancellationToken);
+        ActivateAsyncCore(definition, projectId: null, activationRevision: null, cancellationToken);
 
     public Task ActivateAsync(InterlockingDefinition definition, Guid projectId, CancellationToken cancellationToken = default) =>
-        ActivateAsyncCore(definition, projectId, cancellationToken);
+        ActivateAsyncCore(definition, projectId, activationRevision: null, cancellationToken);
 
-    private async Task ActivateAsyncCore(InterlockingDefinition definition, Guid? projectId, CancellationToken cancellationToken)
+    internal Task ActivateAsync(
+        InterlockingDefinition definition,
+        Guid projectId,
+        long activationRevision,
+        CancellationToken cancellationToken = default) =>
+        ActivateAsyncCore(definition, projectId, activationRevision, cancellationToken);
+
+    private async Task ActivateAsyncCore(
+        InterlockingDefinition definition,
+        Guid? projectId,
+        long? activationRevision,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(definition);
         var coordinator = new SemanticTurnoutRuntimeCoordinator(
@@ -102,6 +114,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 _projectCancellation = new CancellationTokenSource();
                 _definition = definition;
                 _activeProjectId = projectId;
+                _activeActivationRevision = activationRevision;
                 _coordinator = coordinator;
                 RearmExpiryTimerLocked();
                 _deferredTurnoutObservations = null;
@@ -411,6 +424,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             var observationIdentity = observation.TransitionId ?? observation.CorrelationId;
             if (_definition == null || observation.CorrelationId == Guid.Empty ||
                 (_activeProjectId is { } activeProjectId && observation.ProjectId is { } eventProjectId && activeProjectId != eventProjectId) ||
+                (_activeActivationRevision is { } activeRevision && observation.ActivationRevision is { } eventRevision && activeRevision != eventRevision) ||
                 !_processedFeedbackObservations.Add((observation.InPort, observationIdentity, observation.IsActive, observation.IsInvalidated)))
                 return Task.CompletedTask;
             _processedObservations.Add(observation.CorrelationId);

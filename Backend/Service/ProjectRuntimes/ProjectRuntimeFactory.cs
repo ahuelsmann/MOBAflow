@@ -29,66 +29,98 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
     public ProjectRuntime Create(Project project)
     {
         ArgumentNullException.ThrowIfNull(project);
+        return CreateCore(project, MobaRuntimeService.CloneForRuntime(project));
+    }
+
+    internal ProjectRuntime Create(Project identityProject, Project detachedSnapshot)
+    {
+        ArgumentNullException.ThrowIfNull(identityProject);
+        ArgumentNullException.ThrowIfNull(detachedSnapshot);
+        return CreateCore(identityProject, detachedSnapshot);
+    }
+
+    private ProjectRuntime CreateCore(Project identityProject, Project project)
+    {
         var shared = _services;
         var lease = _connections.Acquire(project);
-        var bus = lease.EventBus;
-        var z21 = lease.Z21;
-        var loggers = shared.LoggerFactory;
+        InPortCounterService? counters = null;
+        InterlockingRuntimeService? interlocking = null;
+        MobaRuntimeService? runtime = null;
+        LocomotiveWhistleAutomationService? whistle = null;
+        try
+        {
+            var bus = lease.EventBus;
+            var z21 = lease.Z21;
+            var loggers = shared.LoggerFactory;
 
-        var sourceComposer = new FeedbackSourceComposer(
-            z21,
-            shared.Settings,
-            shared.FeedbackSourceProviders);
-        var counters = ProjectRuntimeComposition.CreateCounterService(
-            sourceComposer,
-            shared.Settings,
-            shared.TimeProvider,
-            loggers,
-            shared.CounterPersistence(project.Id),
-            bus,
-            project);
-        var interlocking = new InterlockingRuntimeService(
-            z21,
-            bus,
-            shared.TimeProvider,
-            loggers.CreateLogger<InterlockingRuntimeService>());
-        var workflowService = ProjectRuntimeComposition.CreateWorkflowService(
-            shared.ActionExecutor,
-            shared.WorkflowDependencies,
-            bus);
-        var executionContext = ProjectRuntimeComposition.CreateActionExecutionContext(
-            z21,
-            shared.SharedExecutionContext.SpeechOutput,
-            shared.SharedExecutionContext.SoundPlayer);
-        var unavailableReason = lease.ConflictProjectName is { } owner
-            ? $"Z21 {Z21ConnectionRegistry.ToKey(project.Z21)} is already used by project '{owner}'"
-            : null;
-        var runtime = new MobaRuntimeService(
-            new MobaRuntimeServiceDependencies
+            var sourceComposer = new FeedbackSourceComposer(
+                z21,
+                shared.Settings,
+                shared.FeedbackSourceProviders);
+            counters = ProjectRuntimeComposition.CreateCounterService(
+                sourceComposer,
+                shared.Settings,
+                shared.TimeProvider,
+                loggers,
+                shared.CounterPersistence(project.Id),
+                bus,
+                project);
+            interlocking = new InterlockingRuntimeService(
+                z21,
+                bus,
+                shared.TimeProvider,
+                loggers.CreateLogger<InterlockingRuntimeService>());
+            var workflowService = ProjectRuntimeComposition.CreateWorkflowService(
+                shared.ActionExecutor,
+                shared.WorkflowDependencies,
+                bus);
+            var executionContext = ProjectRuntimeComposition.CreateActionExecutionContext(
+                z21,
+                shared.SharedExecutionContext.SpeechOutput,
+                shared.SharedExecutionContext.SoundPlayer);
+            var unavailableReason = lease.ConflictProjectName is { } owner
+                ? $"Z21 {Z21ConnectionRegistry.ToKey(project.Z21)} is already used by project '{owner}'"
+                : null;
+            runtime = new MobaRuntimeService(
+                new MobaRuntimeServiceDependencies
+                {
+                    Z21 = z21,
+                    ExecutionContextFactory = new ActionExecutionContextFactory(executionContext),
+                    Settings = shared.Settings,
+                    EventBus = bus,
+                    JourneyManagerFactory = ProjectRuntimeComposition.CreateJourneyManagerFactory(
+                        workflowService,
+                        shared.StopTransitionService,
+                        shared.RuntimeStateStore,
+                        bus,
+                        shared.TimeProvider,
+                        loggers),
+                    InterlockingRuntime = interlocking,
+                    InPortCounterService = counters,
+                    EndpointSource = new ProjectZ21EndpointSource(project, unavailableReason, shared.TransportPolicy)
+                },
+                loggers.CreateLogger<MobaRuntimeService>());
+            whistle = ProjectRuntimeComposition.CreateWhistleAutomationService(
+                bus,
+                new MobaRuntimeLocomotiveFunctionCommandGateway(runtime),
+                loggers,
+                shared.TimeProvider);
+
+            return new ProjectRuntime(identityProject, project, runtime, lease, counters, interlocking, whistle);
+        }
+        catch
+        {
+            whistle?.Dispose();
+            runtime?.Dispose();
+            counters?.Dispose();
+            if (interlocking is not null)
             {
-                Z21 = z21,
-                ExecutionContextFactory = new ActionExecutionContextFactory(executionContext),
-                Settings = shared.Settings,
-                EventBus = bus,
-                JourneyManagerFactory = ProjectRuntimeComposition.CreateJourneyManagerFactory(
-                    workflowService,
-                    shared.StopTransitionService,
-                    shared.RuntimeStateStore,
-                    bus,
-                    shared.TimeProvider,
-                    loggers),
-                InterlockingRuntime = interlocking,
-                InPortCounterService = counters,
-                EndpointSource = new ProjectZ21EndpointSource(project, unavailableReason, shared.TransportPolicy)
-            },
-            loggers.CreateLogger<MobaRuntimeService>());
-        var whistle = ProjectRuntimeComposition.CreateWhistleAutomationService(
-            bus,
-            new MobaRuntimeLocomotiveFunctionCommandGateway(runtime),
-            loggers,
-            shared.TimeProvider);
+                _ = Task.Run(async () => await interlocking.DisposeAsync().ConfigureAwait(false));
+            }
 
-        return new ProjectRuntime(project, runtime, lease, counters, interlocking, whistle);
+            lease.Release();
+            throw;
+        }
     }
 
     /// <summary>
@@ -152,6 +184,7 @@ public sealed class ProjectRuntimeServices
 public sealed class ProjectRuntime : IAsyncDisposable
 {
     private readonly Project _project;
+    private volatile Project _snapshot;
     private readonly MobaRuntimeService _service;
     private readonly InPortCounterService _counters;
     private readonly LocomotiveWhistleAutomationService _whistle;
@@ -159,6 +192,7 @@ public sealed class ProjectRuntime : IAsyncDisposable
 
     internal ProjectRuntime(
         Project project,
+        Project snapshot,
         MobaRuntimeService runtime,
         Z21ConnectionLease connection,
         InPortCounterService counters,
@@ -166,8 +200,9 @@ public sealed class ProjectRuntime : IAsyncDisposable
         LocomotiveWhistleAutomationService whistle)
     {
         _project = project;
+        _snapshot = snapshot;
         _service = runtime;
-        Z21Key = Z21ConnectionRegistry.ToKey(project.Z21);
+        Z21Key = Z21ConnectionRegistry.ToKey(snapshot.Z21);
         Runtime = runtime;
         Connection = connection;
         _counters = counters;
@@ -182,6 +217,8 @@ public sealed class ProjectRuntime : IAsyncDisposable
     public string? Z21Key { get; }
 
     internal Project Project => _project;
+
+    internal Project ProjectSnapshot => _snapshot;
 
     internal InPortCounterService Counters => _counters;
 
@@ -220,8 +257,9 @@ public sealed class ProjectRuntime : IAsyncDisposable
     /// </summary>
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        _whistle.Activate(_project);
-        await Runtime.ActivateProjectAsync(_project, cancellationToken).ConfigureAwait(false);
+        var snapshot = _snapshot;
+        _whistle.Activate(snapshot);
+        await Runtime.ActivateProjectAsync(snapshot, cancellationToken).ConfigureAwait(false);
         await Runtime.StartAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -235,9 +273,12 @@ public sealed class ProjectRuntime : IAsyncDisposable
     /// <summary>Refreshes the project's saved definitions while keeping running commands.</summary>
     public async Task UpdateAsync(Project project, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(project);
         cancellationToken.ThrowIfCancellationRequested();
-        _whistle.UpdateDefinitions(project);
-        await Runtime.UpdateProjectAsync(project, cancellationToken).ConfigureAwait(false);
+        var snapshot = MobaRuntimeService.CloneForRuntime(project);
+        _snapshot = snapshot;
+        _whistle.UpdateDefinitions(snapshot);
+        await Runtime.UpdateProjectAsync(snapshot, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

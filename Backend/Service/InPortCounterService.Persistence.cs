@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Backend.Service;
 
-using Common.Events;
 using Contracts.Runtime;
 using Feedback;
 using Interface;
@@ -249,13 +248,11 @@ public sealed partial class InPortCounterService
                     var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: false);
                     _pendingCounts.Enqueue(new PendingPublication(
                         null,
-                        new FeedbackStateChangedEvent(
-                            checked((int)inPort),
-                            IsActive: false,
+                        CreateStateChangedEventLocked(
+                            inPort,
+                            isActive: false,
                             Guid.NewGuid(),
-                            IsInvalidated: true,
-                            ProjectId: ResolveCurrentProjectIdLocked(),
-                            TransitionId: Guid.NewGuid()),
+                            isInvalidated: true),
                         OccupancyGuard: orderGuard));
                 }
             }

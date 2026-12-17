@@ -121,7 +121,10 @@ public sealed partial class MobaRuntimeService
             try
             {
                 ReplaceActiveProjectContext(null);
-                sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
+                sourceWork = _inPortCounters.BeginProjectSourceUpdate(
+                    activeProject,
+                    seedRetainedOccupancy: true,
+                    advanceActivationRevision: true);
                 journeyManager.AttachFeedbackHandler();
 
                 var nextContext = new ActiveProjectContext(activeProject, journeyManager);
@@ -138,7 +141,11 @@ public sealed partial class MobaRuntimeService
             // source activation together so cancellation cannot leave the project without feedback.
             if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
             {
-                await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, CancellationToken.None).ConfigureAwait(false);
+                await concreteInterlocking.ActivateAsync(
+                    activeProject.Interlocking,
+                    activeProject.Id,
+                    sourceWork.ActivationRevision,
+                    CancellationToken.None).ConfigureAwait(false);
             }
             else
             {
@@ -237,7 +244,7 @@ public sealed partial class MobaRuntimeService
     }
 
     /// <summary>Creates an isolated runtime copy using the canonical JSON serialization with preserved entity Ids.</summary>
-    private static Project CloneForRuntime(Project editableProject)
+    internal static Project CloneForRuntime(Project editableProject)
     {
         if (editableProject.FeedbackSources is null)
         {

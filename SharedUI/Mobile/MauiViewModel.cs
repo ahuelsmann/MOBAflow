@@ -1039,7 +1039,7 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             RefreshSignalBoxElements(_runtimeProjection.MergeCachedAspects(snapshot.SignalBoxElements));
         }
 
-        if (!IsRemoteFeedbackStreamReachable && ShouldApplyLocalProjectSnapshot() && MatchesSelectedLocalProject(snapshot))
+        if (!ShouldSuppressLocalFeedbackSources && ShouldApplyLocalProjectSnapshot() && MatchesSelectedLocalProject(snapshot))
         {
             ApplyFeedbackSources(snapshot.FeedbackSources);
         }
@@ -1106,6 +1106,7 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
         if ((_mobileRuntimeCoordinator.PreferRemoteRuntime || IsRemoteFeedbackStreamReachable)
             && MatchesSelectedProject(snapshot))
         {
+            _hasRemoteFeedbackSnapshotForSelection = IsRemoteFeedbackStreamReachable;
             ApplyFeedbackSources(snapshot.FeedbackSources);
         }
 
@@ -1122,6 +1123,9 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
 
     private bool IsRemoteFeedbackStreamReachable =>
         IsMobaflowConnectionEnabled && IsRestApiReachable && IsRuntimeHubConnected;
+
+    private bool ShouldSuppressLocalFeedbackSources =>
+        IsRemoteFeedbackStreamReachable && _hasRemoteFeedbackSnapshotForSelection;
 
     private bool MatchesSelectedProject(MobaRuntimeSnapshot snapshot) =>
         _projectContext.SelectedProject?.Model.Id is { } selectedProjectId

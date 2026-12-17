@@ -504,6 +504,78 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public void SelectingProjectWithReachableRemoteStreamButNoMatchingRemoteSnapshot_KeepsLocalFeedbackStatusUntilRemoteResponds()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A" };
+        var projectB = new Moba.Domain.Project { Name = "Layout B" };
+        var solution = new Moba.Domain.Solution { Projects = [projectA, projectB] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var settings = new UiSettings();
+        settings.RestApi.IsConnectionEnabled = true;
+        settings.RestApi.CurrentIpAddress = "192.168.0.50";
+        settings.RestApi.Port = 5001;
+
+        var dependencies = CreateDependencies(settings);
+        dependencies.PhotoUploadMock
+            .Setup(service => service.HealthCheckAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync(true);
+        var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
+        hubClientMock.SetupGet(client => client.IsConnected).Returns(true);
+        hubClientMock.SetupGet(client => client.HasActiveHost).Returns(false);
+        var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+
+        var localSnapshotForA = new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("cam-local", "Cam Local", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        };
+        dependencies.MobaRuntimeMock.SetupGet(runtime => runtime.Current).Returns(localSnapshotForA);
+
+        var viewModel = CreateViewModel(
+            dependencies,
+            eventBus,
+            runtimeHubRemoteClient: hubClientMock.Object,
+            coordinator: coordinator,
+            projectContext: projectContext);
+        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.IsRestApiReachable = true;
+        viewModel.SetRuntimeHubConnected(true);
+        viewModel.SetRemoteZ21Connected(false);
+
+        // Local snapshot arrives while REST + SignalR are reachable, before any remote snapshot for Project A exists.
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(localSnapshotForA));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam Local (Connected)"));
+
+        // Remote snapshot for another project must not suppress local status for Project A.
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            ProjectId = projectB.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("cam-b", "Cam B", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        }));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam Local (Connected)"));
+
+        // Once a remote snapshot arrives for selected Project A, the panel switches to remote feedback status.
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("cam-remote", "Cam Remote", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        }));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam Remote (Connected)"));
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,

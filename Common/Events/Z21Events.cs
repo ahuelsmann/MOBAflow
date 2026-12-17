@@ -675,7 +675,8 @@ public sealed record FeedbackStateChangedEvent(
     FeedbackSourceType SourceType = FeedbackSourceType.Occupancy,
     bool IsZ21Backed = true,
     Guid? ProjectId = null,
-    Guid? TransitionId = null) : EventBase;
+    Guid? TransitionId = null,
+    long? ActivationRevision = null) : EventBase;
 
 /// <summary>
 /// Ordered raw turnout observation received from Z21. <see cref="FunctionAddress"/> is the raw zero-based FAdr

@@ -6959,6 +6959,245 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
     }
 
     [Test]
+    public static async Task ReactivateSameProject_RejectsStaleClearEventFromEarlierActivation()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 11, 0, 0, TimeSpan.Zero));
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        SimulatedCameraFeedbackSource? camera = null;
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(camProvider, s => camera = (SimulatedCameraFeedbackSource)s)]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+        var interlocking = new InterlockingRuntimeService(
+            z21.Object, eventBus, timeProvider, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            timeProvider,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = interlocking,
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        var projectId = Guid.NewGuid();
+        var blockId = Guid.NewGuid();
+        var blockDef = new InterlockingDefinition
+        {
+            Blocks =
+            [
+                new BlockDefinition
+                {
+                    Id = blockId,
+                    Name = "B1",
+                    FeedbackInputs =
+                    [
+                        new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Occupied, ActiveState = true },
+                        new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Clear, ActiveState = false }
+                    ]
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(new Project
+        {
+            Id = projectId,
+            Name = "StaleActivationProj",
+            Interlocking = blockDef,
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-1",
+                    Name = "Cam 1",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        FeedbackStateChangedEvent? capturedClear = null;
+        eventBus.Subscribe<FeedbackStateChangedEvent>(e =>
+        {
+            if (!e.IsActive && !e.IsInvalidated && e.InPort == 1)
+            {
+                capturedClear = e;
+            }
+        });
+
+        camera!.SubmitDetection("Z1", (string[])["L1"], sequence: 1);
+        await WaitUntilAsync(() => interlocking.Current.Blocks[blockId].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        camera.ReportDeparture("Z1");
+        await WaitUntilAsync(() => interlocking.Current.Blocks[blockId].Occupancy == BlockOccupancy.Free && capturedClear is not null).ConfigureAwait(false);
+
+        // Reactivate the same project without the detector mapped to InPort 1; block must stay Unknown.
+        await runtime.ActivateProjectAsync(new Project
+        {
+            Id = projectId,
+            Name = "StaleActivationProj",
+            Interlocking = blockDef,
+            FeedbackSources = []
+        }).ConfigureAwait(false);
+
+        Assert.That(interlocking.Current.Blocks[blockId].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+
+        // Replay the delayed Clear event from the earlier activation (same ProjectId, old ActivationRevision).
+        eventBus.Publish(capturedClear!);
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+
+        Assert.That(interlocking.Current.Blocks[blockId].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+    }
+
+    [Test]
+    public static void SimulatedRfid_ReconnectSnapshotAfterElapsedCoalescing_RestartsCoalescingForStationaryTag()
+    {
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 11, 5, 0, TimeSpan.Zero));
+        var provider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        using var rfid = (SimulatedRfidFeedbackSource)provider.Create(new FeedbackSourceConfig(
+            "rfid-coalesce",
+            "RFID Coalesce",
+            FeedbackSourceType.Rfid,
+            SimulatedRfidFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "reader-1", InPort = 1 }],
+            Array.Empty<FeedbackVehicleBinding>(),
+            TimeSpan.FromSeconds(10),
+            "fp-rfid-coalesce"));
+
+        var observations = new List<FeedbackRawObservation>();
+        rfid.ObservationProduced += observations.Add;
+
+        rfid.SubmitTagRead("reader-1", "TAG-42", sequence: 1);
+        Assert.That(observations, Has.Count.EqualTo(1));
+
+        rfid.SetHealth(FeedbackSourceConnectionState.Disconnected, "offline", "Disconnect");
+        timeProvider.Advance(TimeSpan.FromSeconds(30));
+        rfid.SetHealth(FeedbackSourceConnectionState.Connected);
+
+        rfid.SubmitTagRead("reader-1", "TAG-42", sequence: 2, isReconnectSnapshot: true);
+        rfid.SubmitTagRead("reader-1", "TAG-42", sequence: 3, isReconnectSnapshot: false);
+        Assert.That(observations, Has.Count.EqualTo(1));
+
+        timeProvider.Advance(TimeSpan.FromSeconds(11));
+        rfid.SubmitTagRead("reader-1", "TAG-42", sequence: 4, isReconnectSnapshot: false);
+        Assert.That(observations, Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public static async Task ProjectRuntimeHost_ReplaceAsync_SnapshotsEditorListsBeforeAsyncHandoff()
+    {
+        var appBus = new EventBus(NullLogger<EventBus>.Instance);
+        var registry = new Moba.Backend.Service.ProjectRuntimes.Z21ConnectionRegistry(
+            () => new ForwardingEventBus(new EventBus(NullLogger<EventBus>.Instance), appBus),
+            _ => Mock.Of<IZ21>());
+        await using var registryLifetime = registry.ConfigureAwait(false);
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStore = true;
+        var services = new Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeServices
+        {
+            Settings = CreateSettings(countOfFeedbackPoints: 4),
+            ActionExecutor = Mock.Of<IActionExecutor>(),
+            WorkflowDependencies = new WorkflowServiceDependencies
+            {
+                Validator = Mock.Of<IWorkflowValidator>(),
+                EffectPlanner = Mock.Of<IWorkflowEffectPlanner>(),
+                EventBus = Mock.Of<IEventBus>(),
+                TraceStore = Mock.Of<IWorkflowTraceStore>(),
+                TimeProvider = TimeProvider.System,
+                Logger = NullLogger<WorkflowService>.Instance
+            },
+            SharedExecutionContext = new ActionExecutionContext { Z21 = Mock.Of<IZ21>() },
+            StopTransitionService = new JourneyStopTransitionService(),
+            RuntimeStateStore = Mock.Of<IJourneyRuntimeStateStore>(),
+            TimeProvider = TimeProvider.System,
+            LoggerFactory = NullLoggerFactory.Instance,
+            CounterPersistence = _ =>
+            {
+                if (firstStore)
+                {
+                    firstStore = false;
+                    return InPortCounterPersistence.InStore(new BlockingSaveStoreWithSignal(saveStarted, releaseSave.Task));
+                }
+
+                return InPortCounterPersistence.InMemory;
+            }
+        };
+
+        var host = new Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeHost(
+            new Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeFactory(registry, services),
+            NullLogger<Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeHost>.Instance,
+            new Moba.Backend.Service.Validation.LocomotiveTrainReferenceAnalyzer());
+        await using var hostLifetime = host.ConfigureAwait(false);
+
+        var project = new Project
+        {
+            Name = "SnapshotBeforeAsync",
+            Z21 = { IpAddress = "127.0.0.1" },
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "early-src",
+                    Name = "Early Cam",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+                }
+            ]
+        };
+
+        await host.AddAsync(project).ConfigureAwait(false);
+        host.Get(project.Id)!.Counters.Set(1, 2);
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Start ReplaceAsync; it blocks in RemoveCoreAsync flushing the first runtime's pending counter save.
+        var replaceTask = host.ReplaceAsync(project);
+
+        // Concurrent UI edit mutates the caller's Project lists while ReplaceAsync is awaiting teardown.
+        var lateLoco = new Locomotive { Name = "LateEditLoco" };
+        project.Locomotives.Add(lateLoco);
+        project.FeedbackSources.Add(new FeedbackSourceDefinition
+        {
+            SourceInstanceId = "late-src",
+            Name = "Late Cam",
+            SourceType = FeedbackSourceType.Camera,
+            ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z2", InPort = 2 }]
+        });
+
+        releaseSave.TrySetResult();
+        await replaceTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var rebuilt = host.Get(project.Id)!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rebuilt.Project, Is.SameAs(project));
+            Assert.That(rebuilt.Runtime.Current.FeedbackSources.Select(s => s.SourceInstanceId), Is.EqualTo((string[])["early-src"]));
+            Assert.That(rebuilt.Runtime.Current.LocomotiveFleet, Is.Empty);
+        }
+    }
+
+    [Test]
     public static async Task SimulatedCamera_ConfirmedClearThenInventoryShrinkAndExpand_RestoresFreeState()
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);

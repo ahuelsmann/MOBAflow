@@ -294,6 +294,7 @@ public sealed partial class MauiViewModel
 
         if (feedbackStreamEnded)
         {
+            _hasRemoteFeedbackSnapshotForSelection = false;
             ApplyFeedbackSources(MatchesSelectedLocalProject(_runtimeSnapshots.Current)
                 ? _runtimeSnapshots.Current.FeedbackSources
                 : []);

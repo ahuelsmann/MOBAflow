@@ -21,6 +21,7 @@ public sealed partial class MauiViewModel
     private IReadOnlyList<LocomotiveFleetSnapshot>? _lastPublishedLocomotiveFleet;
     private Guid? _shownProjectId;
     private bool _hasDeselectedProject;
+    private bool _hasRemoteFeedbackSnapshotForSelection;
 
     private void WireProjectContextForControlTab()
     {
@@ -185,6 +186,11 @@ public sealed partial class MauiViewModel
             _hasDeselectedProject = true;
         }
 
+        if (_shownProjectId != projectId)
+        {
+            _hasRemoteFeedbackSnapshotForSelection = false;
+        }
+
         if (_shownProjectId is { } previous && previous != projectId)
         {
             // Locomotives and signals of the previous project must not stay controllable under the new project id.
@@ -202,7 +208,7 @@ public sealed partial class MauiViewModel
             _uiDispatcher.InvokeOnUi(() =>
             {
                 ApplyFeedbackSources(
-                    !IsRemoteFeedbackStreamReachable
+                    !ShouldSuppressLocalFeedbackSources
                     && ShouldApplyLocalProjectSnapshot()
                     && MatchesSelectedLocalProject(_runtimeSnapshots.Current)
                         ? _runtimeSnapshots.Current.FeedbackSources
