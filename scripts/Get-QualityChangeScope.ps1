@@ -114,6 +114,7 @@ $mutationLaneInputPatterns = [ordered] @{
         '^Test/TestData/Z21Packets\.cs$',
         '^Test/TestData/Recording/',
         '^Test/TestFile/solution\.json$',
+        '^MOBAflow/Samples/simulated-layout\.json$',
         '^MutationTest/Backend/',
         '^MutationTest/stryker-backend-config\.json$'
     )

@@ -1,0 +1,108 @@
+{
+  "name": "Simulated Layout",
+  "schemaVersion": 4,
+  "projects": [
+    {
+      "id": "a7c1f0d2-4760-4e5a-9d10-000000000001",
+      "name": "Simulated Layout",
+      "z21": {
+        "ipAddress": "192.0.2.21",
+        "port": 21105
+      },
+      "locomotives": [
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000010",
+          "name": "Sample Locomotive",
+          "pos": 1,
+          "digitalAddress": 3
+        }
+      ],
+      "trains": [
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000020",
+          "name": "Sample Train",
+          "description": "One locomotive for trying out the simulated Z21",
+          "vehicles": [
+            {
+              "vehicleId": "a7c1f0d2-4760-4e5a-9d10-000000000010",
+              "vehicleKind": 0
+            }
+          ]
+        }
+      ],
+      "workflows": [
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000030",
+          "name": "Advance to next stop",
+          "description": "Moves the journey to its next stop",
+          "actions": [
+            {
+              "id": "a7c1f0d2-4760-4e5a-9d10-000000000031",
+              "name": "Next stop",
+              "number": 1,
+              "type": 7,
+              "delayAfterMs": 0,
+              "changeJourneyStop": {
+                "moveToNextStop": true
+              }
+            }
+          ]
+        }
+      ],
+      "stations": [
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000041",
+          "name": "North Station"
+        },
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000042",
+          "name": "Lakeside"
+        },
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000043",
+          "name": "South Station"
+        }
+      ],
+      "journeys": [
+        {
+          "id": "a7c1f0d2-4760-4e5a-9d10-000000000050",
+          "name": "North to South",
+          "description": "Advances one stop on each of the first two activations of InPort 1",
+          "isActive": true,
+          "stations": [
+            {
+              "id": "a7c1f0d2-4760-4e5a-9d10-000000000041",
+              "name": "North Station"
+            },
+            {
+              "id": "a7c1f0d2-4760-4e5a-9d10-000000000042",
+              "name": "Lakeside"
+            },
+            {
+              "id": "a7c1f0d2-4760-4e5a-9d10-000000000043",
+              "name": "South Station"
+            }
+          ],
+          "eventPlan": {
+            "events": [
+              {
+                "id": "a7c1f0d2-4760-4e5a-9d10-000000000051",
+                "inPort": 1,
+                "count": 1,
+                "workflowId": "a7c1f0d2-4760-4e5a-9d10-000000000030",
+                "enabled": true
+              },
+              {
+                "id": "a7c1f0d2-4760-4e5a-9d10-000000000052",
+                "inPort": 1,
+                "count": 2,
+                "workflowId": "a7c1f0d2-4760-4e5a-9d10-000000000030",
+                "enabled": true
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
