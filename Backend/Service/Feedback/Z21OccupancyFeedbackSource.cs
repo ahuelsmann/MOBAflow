@@ -105,7 +105,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         ArgumentNullException.ThrowIfNull(bindings);
     }
 
-    internal void SeedInitialOccupancy()
+    internal void SeedInitialOccupancy(IReadOnlySet<uint>? onlyInPorts = null)
     {
         if (_z21 is not Z21 concreteZ21)
         {
@@ -145,10 +145,10 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
                 foreach (var rawInPort in activePorts)
                 {
-                    EnqueueOccupiedSnapshotLocked(rawInPort, Guid.NewGuid());
+                    EnqueueOccupiedSnapshotLocked(rawInPort, Guid.NewGuid(), onlyInPorts);
                 }
 
-                EnqueueSharedClearSnapshotsForGroupLocked(groupNumber, activePorts.ToHashSet());
+                EnqueueSharedClearSnapshotsForGroupLocked(groupNumber, activePorts.ToHashSet(), onlyInPorts);
             }
         }
 
@@ -218,11 +218,16 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         DrainNotifications();
     }
 
-    private void EnqueueOccupiedSnapshotLocked(int rawInPort, Guid correlationId)
+    private void EnqueueOccupiedSnapshotLocked(int rawInPort, Guid correlationId, IReadOnlySet<uint>? onlyInPorts = null)
     {
         var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
         foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
         {
+            if (onlyInPorts is not null && !onlyInPorts.Contains(mappedInPort))
+            {
+                continue;
+            }
+
             _pendingNotifications.Enqueue((
                 null,
                 new FeedbackOccupancyChanged(
@@ -235,7 +240,10 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         }
     }
 
-    private void EnqueueSharedClearSnapshotsForGroupLocked(int groupNumber, IReadOnlySet<int> activeRawPorts)
+    private void EnqueueSharedClearSnapshotsForGroupLocked(
+        int groupNumber,
+        IReadOnlySet<int> activeRawPorts,
+        IReadOnlySet<uint>? onlyInPorts = null)
     {
         if (_isDefaultOneToOne || _sharedExplicitMappings.Length == 0)
         {
@@ -244,6 +252,11 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
         foreach (var (rawInPort, channel, mappedInPort) in _sharedExplicitMappings)
         {
+            if (onlyInPorts is not null && !onlyInPorts.Contains(mappedInPort))
+            {
+                continue;
+            }
+
             var rawGroup = (rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
             if (rawGroup != groupNumber || activeRawPorts.Contains(rawInPort))
             {

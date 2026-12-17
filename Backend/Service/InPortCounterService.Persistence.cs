@@ -3,6 +3,7 @@ namespace Moba.Backend.Service;
 
 using Common.Events;
 using Contracts.Runtime;
+using Feedback;
 using Interface;
 using Microsoft.Extensions.Logging;
 using Moba.Feedback.Base;
@@ -127,10 +128,20 @@ public sealed partial class InPortCounterService
     private void OnFeedbackPointsChanged(object? sender, EventArgs args)
     {
         bool startPublishing;
+        List<Z21OccupancyFeedbackSource> z21SourcesToSeed = [];
+        HashSet<uint> addedPorts;
         lock (_sync)
         {
             if (_disposed) return;
-            ReconcileInputsLocked();
+            addedPorts = ReconcileInputsLocked();
+            if (!_switchingProject && addedPorts.Count > 0)
+            {
+                z21SourcesToSeed = _activeSources
+                    .Select(entry => entry.Source)
+                    .OfType<Z21OccupancyFeedbackSource>()
+                    .ToList();
+            }
+
             if (_initialized && !_switchingProject) QueueSaveLocked();
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing)
@@ -144,10 +155,15 @@ public sealed partial class InPortCounterService
             PublishPendingCounts();
         }
 
+        foreach (var z21Source in z21SourcesToSeed)
+        {
+            z21Source.SeedInitialOccupancy(addedPorts);
+        }
+
         PublishSnapshotChanged();
     }
 
-    private void ReconcileInputsLocked()
+    private HashSet<uint> ReconcileInputsLocked()
     {
         var count = _settings.Counter.CountOfFeedbackPoints;
         foreach (var inPort in _counters.Keys.Where(inPort => inPort > count).ToArray())
@@ -173,10 +189,17 @@ public sealed partial class InPortCounterService
             }
         }
 
+        var addedPorts = new HashSet<uint>();
         for (uint inPort = 1; inPort <= count; inPort++)
-            _counters.TryAdd(inPort, new InPortCounterSnapshot(inPort, 0, null, null));
+        {
+            if (_counters.TryAdd(inPort, new InPortCounterSnapshot(inPort, 0, null, null)))
+            {
+                addedPorts.Add(inPort);
+            }
+        }
 
         RebuildConfiguredOccupancyContributorsLocked();
+        return addedPorts;
     }
 
     // Only one writer runs. While it is busy, retain the latest complete snapshot.

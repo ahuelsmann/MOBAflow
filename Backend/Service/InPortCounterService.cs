@@ -267,12 +267,10 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
                 // Persistence counting stays disabled on load failure, while raw whistle/track-plan activations keep flowing.
                 var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
-                _pendingCounts.Enqueue(new PendingPublication(
-                    null,
+                EnqueueObservationBusEventLocked(
                     CreateReceivedEvent(observation, inPort),
                     guard,
-                    registration?.EnqueueBusDispatch,
-                    SourceRegistration: registration));
+                    registration);
             }
             else
             {
@@ -287,6 +285,24 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         {
             PublishPendingCounts();
         }
+    }
+
+    private void EnqueueObservationBusEventLocked(
+        FeedbackReceivedEvent receivedEvent,
+        ObservationGuard guard,
+        ActiveSourceRegistration? sourceRegistration)
+    {
+        if (sourceRegistration?.EnqueueBusDispatch is { } enqueueBusDispatch)
+        {
+            EnqueueQueuedBusDispatchLocked(enqueueBusDispatch, receivedEvent, sourceRegistration, guard, occupancyGuard: null);
+            return;
+        }
+
+        _pendingCounts.Enqueue(new PendingPublication(
+            null,
+            receivedEvent,
+            guard,
+            sourceRegistration));
     }
 
     private void AcceptObservationLocked(
@@ -307,12 +323,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             && elapsed.HasValue
             && elapsed.Value.TotalSeconds < _settings.Counter.TimerIntervalSeconds)
         {
-            _pendingCounts.Enqueue(new PendingPublication(
-                null,
-                receivedEvent,
-                guard,
-                enqueueBusDispatch,
-                SourceRegistration: sourceRegistration));
+            EnqueueObservationBusEventLocked(receivedEvent, guard, sourceRegistration);
             return;
         }
 
@@ -320,12 +331,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         if (previous.Count == ulong.MaxValue)
         {
             LogCounterSaturated(_logger, inPort);
-            _pendingCounts.Enqueue(new PendingPublication(
-                null,
-                receivedEvent,
-                guard,
-                enqueueBusDispatch,
-                SourceRegistration: sourceRegistration));
+            EnqueueObservationBusEventLocked(receivedEvent, guard, sourceRegistration);
             return;
         }
 
@@ -349,12 +355,14 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             observation.VehicleIdentity,
             guard.Generation,
             guard.InputRevision);
-        _pendingCounts.Enqueue(new PendingPublication(
-            counted,
-            receivedEvent,
-            guard,
-            enqueueBusDispatch,
-            SourceRegistration: sourceRegistration));
+        if (enqueueBusDispatch is not null)
+        {
+            _pendingCounts.Enqueue(new PendingPublication(counted, null, guard, sourceRegistration));
+            EnqueueQueuedBusDispatchLocked(enqueueBusDispatch, receivedEvent, sourceRegistration, guard, occupancyGuard: null);
+            return;
+        }
+
+        _pendingCounts.Enqueue(new PendingPublication(counted, receivedEvent, guard, sourceRegistration));
     }
 
     private static FeedbackReceivedEvent CreateReceivedEvent(FeedbackRawObservation observation, uint inPort) =>
@@ -404,25 +412,10 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                     PublishSnapshotChanged();
                 }
 
-                if (shouldPublishBusEvent && next.BusEvent is { } busEvent)
+                if (shouldPublishBusEvent && next.BusEvent is { } busEvent
+                    && IsBusDispatchCurrent(next.SourceRegistration, next.Guard, occupancyGuard: null))
                 {
-                    if (next.EnqueueBusDispatch is { } enqueue)
-                    {
-                        var sourceToCheck = next.SourceRegistration;
-                        var guardToCheck = next.Guard;
-                        var occGuardToCheck = next.OccupancyGuard;
-                        enqueue(() =>
-                        {
-                            if (IsBusDispatchCurrent(sourceToCheck, guardToCheck, occGuardToCheck))
-                            {
-                                PublishBusEvent(busEvent);
-                            }
-                        });
-                    }
-                    else
-                    {
-                        PublishBusEvent(busEvent);
-                    }
+                    PublishBusEvent(busEvent);
                 }
             }
         }
@@ -436,6 +429,22 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 }
             }
         }
+    }
+
+    private void EnqueueQueuedBusDispatchLocked(
+        Func<Action, bool> enqueueBusDispatch,
+        IEvent busEvent,
+        ActiveSourceRegistration? sourceRegistration,
+        ObservationGuard? observationGuard,
+        OccupancyOrderGuard? occupancyGuard)
+    {
+        enqueueBusDispatch(() =>
+        {
+            if (IsBusDispatchCurrent(sourceRegistration, observationGuard, occupancyGuard))
+            {
+                PublishBusEvent(busEvent);
+            }
+        });
     }
 
     private bool IsBusDispatchCurrent(
@@ -550,10 +559,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             sourcesToDispose = DetachAllSourcesLocked();
         }
 
-        foreach (var source in sourcesToDispose)
-        {
-            source.Dispose();
-        }
+        DisposeSourcesIsolated(sourcesToDispose);
 
         _settings.Counter.FeedbackPointsChanged -= OnFeedbackPointsChanged;
         GC.SuppressFinalize(this);
@@ -563,8 +569,6 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         FeedbackCountedObservation? Counted,
         IEvent? BusEvent,
         ObservationGuard? Guard = null,
-        Func<Action, bool>? EnqueueBusDispatch = null,
-        OccupancyOrderGuard? OccupancyGuard = null,
         ActiveSourceRegistration? SourceRegistration = null);
 
     private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);

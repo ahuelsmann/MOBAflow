@@ -213,15 +213,15 @@
                     FontSize="14"
                     Text="Feedback"
                     TextColor="{DynamicResource TextPrimary}"
-                    VerticalOptions="Center" />
+                    VerticalOptions="Start" />
                 <Label
                     Grid.Column="1"
                     FontSize="12"
-                    LineBreakMode="TailTruncation"
+                    LineBreakMode="WordWrap"
                     SemanticProperties.Description="{Binding FeedbackSourcesStatusText}"
                     Text="{Binding FeedbackSourcesStatusText}"
                     TextColor="{Binding FeedbackSourcesIndicatorResourceKey, Converter={StaticResource ThemeResourceKeyConverter}}"
-                    VerticalOptions="Center" />
+                    VerticalOptions="Start" />
             </Grid>
         </VerticalStackLayout>
     </Border>

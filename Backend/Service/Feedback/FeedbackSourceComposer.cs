@@ -69,8 +69,13 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
 
     public IReadOnlyList<FeedbackSourceBindingPlan> Compose(Project? project)
     {
+        var validLocomotiveIds = (project?.Locomotives ?? [])
+            .Where(locomotive => locomotive is not null && locomotive.Id != Guid.Empty)
+            .Select(locomotive => locomotive.Id)
+            .ToHashSet();
         var vehicleBindings = (project?.FeedbackVehicleBindings ?? [])
-            .Where(binding => binding is not null)
+            .Where(binding => binding is not null
+                && (project is null || validLocomotiveIds.Contains(binding.LocomotiveId)))
             .ToArray();
 
         if (project is not null && project.FeedbackSources is null)
