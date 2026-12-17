@@ -37,6 +37,7 @@ public sealed class SimulatedZ21LogFile : IAsyncDisposable
     private readonly Channel<Line> _queue = Channel.CreateBounded<Line>(
         new BoundedChannelOptions(QueueCapacity) { SingleReader = true });
     private readonly Task _writer;
+    private volatile Task _overflowReport = Task.CompletedTask;
     private int _simulatorCount;
     private volatile bool _isAbandoned;
 
@@ -90,7 +91,7 @@ public sealed class SimulatedZ21LogFile : IAsyncDisposable
         _queue.Writer.TryComplete();
         try
         {
-            await _writer.WaitAsync(DisposeTimeout, _timeProvider).ConfigureAwait(false);
+            await Task.WhenAll(_writer, _overflowReport).WaitAsync(DisposeTimeout, _timeProvider).ConfigureAwait(false);
         }
         catch (TimeoutException ex)
         {
@@ -110,7 +111,7 @@ public sealed class SimulatedZ21LogFile : IAsyncDisposable
         if (!_queue.Writer.TryWrite(line) && _queue.Writer.TryComplete())
         {
             _status.SetEndReason(reason);
-            _ = Task.Run(() => End(reason, null));
+            _overflowReport = Task.Run(() => End(reason, null));
         }
     }
 

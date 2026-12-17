@@ -362,6 +362,44 @@ internal static partial class SimulatedZ21LogFileTests
     }
 
     [Test]
+    public static async Task TheDisposal_WaitsForTheReportOfAFullQueue()
+    {
+        using var stream = new HangingStream();
+        using var reporting = new SemaphoreSlim(0);
+        using var mayReport = new ManualResetEventSlim();
+        _status.Changed += (_, _) =>
+        {
+            if (_status.EndReason is not null)
+            {
+                reporting.Release();
+                mayReport.Wait(Timeout);
+            }
+        };
+        var log = CreateLog(_ => stream);
+        using var transport = await ConnectAsync(log).ConfigureAwait(false);
+        await transport.SendAsync(Handshake).ConfigureAwait(false);
+        await stream.WriteStarted.WaitAsync(Timeout).ConfigureAwait(false);
+        for (var index = 0; index <= SimulatedZ21LogFile.QueueCapacity; index++)
+        {
+            await transport.SendAsync(GetSerialNumber).ConfigureAwait(false);
+        }
+
+        var isReporting = await reporting.WaitAsync(Timeout).ConfigureAwait(false);
+        stream.Release();
+        await stream.Closed.WaitAsync(Timeout).ConfigureAwait(false);
+        var disposal = log.DisposeAsync().AsTask();
+        var first = await Task.WhenAny(disposal, Task.Delay(200)).ConfigureAwait(false);
+        mayReport.Set();
+        await disposal.WaitAsync(Timeout).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(isReporting, Is.True);
+            Assert.That(first, Is.Not.SameAs(disposal), "The app must not exit before the lost commands are reported.");
+        }
+    }
+
+    [Test]
     public static async Task ACommandAfterTheDisposal_IsIgnored()
     {
         var log = CreateLog();

@@ -3,6 +3,7 @@
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Test")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Backend.MutationTests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Common.MutationTests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("SharedUI.MutationTests")]
 
 namespace Moba.Backend.Interface;
 
