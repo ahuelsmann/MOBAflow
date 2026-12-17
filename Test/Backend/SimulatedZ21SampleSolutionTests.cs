@@ -33,7 +33,9 @@ internal static class SimulatedZ21SampleSolutionTests
         var project = await LoadProjectAsync().ConfigureAwait(false);
         var diagnostics = new ProjectDiagnosticsService(
             new DigitalAddressConflictDetector(new DefaultMultiplexerProvider()),
-            new InterlockingDefinitionValidator(), new LocomotiveTrainReferenceAnalyzer());
+            new InterlockingDefinitionValidator(),
+            new LocomotiveTrainReferenceAnalyzer(),
+            new AppSettings());
 
         using (Assert.EnterMultipleScope())
         {
