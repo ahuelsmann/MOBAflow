@@ -235,6 +235,12 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
 
     private void PublishRejectedSimulationStatusSnapshot()
     {
+        var capturedVersion = Volatile.Read(ref _projectSnapshotVersion);
+        if (Volatile.Read(ref _activeProjectMutationCount) != 0)
+        {
+            return;
+        }
+
         if (TryPublishSnapshotCore())
         {
             return;
@@ -248,6 +254,13 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             feedbackSources: []);
         lock (_snapshotPublishSync)
         {
+            if (Volatile.Read(ref _activeProjectMutationCount) != 0
+                || Volatile.Read(ref _projectSnapshotVersion) != capturedVersion
+                || _activeProjectContext is not null)
+            {
+                return;
+            }
+
             Current = snapshot;
         }
 
@@ -313,7 +326,7 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             }
 
             if (context is null
-                ? counterData.CounterProjectId is not null
+                ? (counterData.CounterProjectId is not null || counterData.ConfiguredProjectId is not null)
                 : ((counterData.CounterProjectId is { } counterProjectId && counterProjectId != context.ActiveProject.Id)
                     || (counterData.ConfiguredProjectId is { } configuredProjectId && configuredProjectId != context.ActiveProject.Id)))
             {

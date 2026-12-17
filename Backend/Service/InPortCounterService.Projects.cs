@@ -107,7 +107,7 @@ public sealed partial class InPortCounterService
                 {
                     foreach (var inPort in _pendingSwitchAbortReplayPorts.Order())
                     {
-                        EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
+                        EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null, allowRemovedPortInvalidation: true);
                     }
 
                     _pendingSwitchAbortReplayPorts.Clear();
@@ -635,17 +635,17 @@ public sealed partial class InPortCounterService
                     IsZ21Backed: isZ21Backed,
                     ProjectId: ResolveCurrentProjectIdLocked(),
                     TransitionId: Guid.NewGuid());
-                if (enqueue is not null)
-                {
-                    EnqueueQueuedBusDispatchLocked(enqueue, occupiedEvent, registration, observationGuard: null, orderGuard);
-                }
-                else
+                if (enqueue is null)
                 {
                     _pendingCounts.Enqueue(new PendingPublication(
                         null,
                         occupiedEvent,
                         SourceRegistration: registration,
                         OccupancyGuard: orderGuard));
+                }
+                else if (!TryEnqueueQueuedBusDispatchLocked(enqueue, occupiedEvent, registration, observationGuard: null, orderGuard))
+                {
+                    EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
                 }
             }
             else
@@ -688,17 +688,17 @@ public sealed partial class InPortCounterService
                         IsZ21Backed: isZ21Backed,
                         ProjectId: ResolveCurrentProjectIdLocked(),
                         TransitionId: Guid.NewGuid());
-                if (enqueue is not null)
-                {
-                    EnqueueQueuedBusDispatchLocked(enqueue, clearEvent, registration, observationGuard: null, orderGuard);
-                }
-                else
+                if (enqueue is null)
                 {
                     _pendingCounts.Enqueue(new PendingPublication(
                         null,
                         clearEvent,
                         SourceRegistration: registration,
                         OccupancyGuard: orderGuard));
+                }
+                else if (!TryEnqueueQueuedBusDispatchLocked(enqueue, clearEvent, registration, observationGuard: null, orderGuard))
+                {
+                    EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
                 }
             }
 
@@ -790,10 +790,41 @@ public sealed partial class InPortCounterService
         return [.. affectedPorts.Order()];
     }
 
-    private void EnqueueReconciledPortOccupancyLocked(uint inPort, Func<Action, bool>? enqueueBusDispatch)
+    private void EnqueueReconciledPortOccupancyLocked(
+        uint inPort,
+        Func<Action, bool>? enqueueBusDispatch,
+        bool allowRemovedPortInvalidation = false)
     {
-        if (!_counters.ContainsKey(inPort) || inPort > int.MaxValue)
+        if (inPort > int.MaxValue)
         {
+            return;
+        }
+
+        if (!_counters.ContainsKey(inPort))
+        {
+            if (!allowRemovedPortInvalidation)
+            {
+                return;
+            }
+
+            var removedEvent = new FeedbackStateChangedEvent(
+                checked((int)inPort),
+                IsActive: false,
+                Guid.NewGuid(),
+                IsInvalidated: true,
+                ProjectId: ResolveCurrentProjectIdLocked(),
+                TransitionId: Guid.NewGuid());
+            var removedGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: enqueueBusDispatch is not null);
+            if (enqueueBusDispatch is not null
+                && TryEnqueueQueuedBusDispatchLocked(enqueueBusDispatch, removedEvent, sourceRegistration: null, observationGuard: null, removedGuard))
+            {
+                return;
+            }
+
+            var removedFallbackGuard = enqueueBusDispatch is null
+                ? removedGuard
+                : NextOccupancyOrderGuardLocked(inPort, isQueued: false);
+            _pendingCounts.Enqueue(new PendingPublication(null, removedEvent, OccupancyGuard: removedFallbackGuard));
             return;
         }
 
@@ -810,7 +841,8 @@ public sealed partial class InPortCounterService
                 Guid.NewGuid(),
                 SourceType: occType,
                 IsZ21Backed: isZ21Backed,
-                ProjectId: ResolveCurrentProjectIdLocked());
+                ProjectId: ResolveCurrentProjectIdLocked(),
+                TransitionId: Guid.NewGuid());
         }
         else
         {
@@ -828,7 +860,8 @@ public sealed partial class InPortCounterService
                     Guid.NewGuid(),
                     SourceType: clearType,
                     IsZ21Backed: clearZ21Backed,
-                    ProjectId: ResolveCurrentProjectIdLocked())
+                    ProjectId: ResolveCurrentProjectIdLocked(),
+                    TransitionId: Guid.NewGuid())
                 : new FeedbackStateChangedEvent(
                     checked((int)inPort),
                     IsActive: false,
@@ -836,16 +869,20 @@ public sealed partial class InPortCounterService
                     IsInvalidated: true,
                     SourceType: clearType,
                     IsZ21Backed: clearZ21Backed,
-                    ProjectId: ResolveCurrentProjectIdLocked());
+                    ProjectId: ResolveCurrentProjectIdLocked(),
+                    TransitionId: Guid.NewGuid());
         }
 
-        if (enqueueBusDispatch is not null)
+        if (enqueueBusDispatch is not null
+            && TryEnqueueQueuedBusDispatchLocked(enqueueBusDispatch, reconciledEvent, sourceRegistration: null, observationGuard: null, orderGuard))
         {
-            EnqueueQueuedBusDispatchLocked(enqueueBusDispatch, reconciledEvent, sourceRegistration: null, observationGuard: null, orderGuard);
             return;
         }
 
-        _pendingCounts.Enqueue(new PendingPublication(null, reconciledEvent, OccupancyGuard: orderGuard));
+        var fallbackGuard = enqueueBusDispatch is null
+            ? orderGuard
+            : NextOccupancyOrderGuardLocked(inPort, isQueued: false);
+        _pendingCounts.Enqueue(new PendingPublication(null, reconciledEvent, OccupancyGuard: fallbackGuard));
     }
 
     private OccupancyOrderGuard NextOccupancyOrderGuardLocked(uint inPort, bool isQueued)

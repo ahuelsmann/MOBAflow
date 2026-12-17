@@ -64,7 +64,17 @@ public sealed class JourneyManagerFactory(
 
     internal IAutomationWorkScheduler? WorkScheduler { get; init; }
 
-    public IJourneyManager Create(Project project, ActionExecutionContext executionContext, InPortCounterService counters)
+    public IJourneyManager Create(Project project, ActionExecutionContext executionContext, InPortCounterService counters) =>
+        CreateCore(project, executionContext, counters, deferFeedbackHandlerAttachment: false);
+
+    internal JourneyManager CreateDeferred(Project project, ActionExecutionContext executionContext, InPortCounterService counters) =>
+        CreateCore(project, executionContext, counters, deferFeedbackHandlerAttachment: true);
+
+    private JourneyManager CreateCore(
+        Project project,
+        ActionExecutionContext executionContext,
+        InPortCounterService counters,
+        bool deferFeedbackHandlerAttachment)
     {
         var scheduler = WorkScheduler ?? new ProductionAutomationWorkScheduler(_timeProvider);
         return new JourneyManager(
@@ -78,7 +88,8 @@ public sealed class JourneyManagerFactory(
                 ExecutionCoordinator = new WorkflowExecutionCoordinator(_workflowService, _timeProvider, scheduler),
                 InPortCounterService = counters,
                 TimeProvider = _timeProvider,
-                WorkScheduler = scheduler
+                WorkScheduler = scheduler,
+                DeferFeedbackHandlerAttachment = deferFeedbackHandlerAttachment
             },
             _loggerFactory.CreateLogger<JourneyManager>());
     }

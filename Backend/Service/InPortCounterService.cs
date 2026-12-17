@@ -338,9 +338,25 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             var inPort = observation.InPort;
             if (!_loadFailed)
             {
+                var inputRevision = _inputRevisions.GetValueOrDefault(inPort);
+                var dispatchedAtIntake = false;
+                if (registration?.EnqueueBusDispatch is { } intakeDispatch)
+                {
+                    // Reserve Z21 FIFO order at intake while deferring counter counting until saved counts load.
+                    var intakeGuard = new ObservationGuard(inPort, _generation, inputRevision);
+                    TryEnqueueQueuedBusDispatchLocked(
+                        intakeDispatch,
+                        CreateReceivedEvent(observation, inPort),
+                        registration,
+                        intakeGuard,
+                        occupancyGuard: null);
+                    dispatchedAtIntake = true;
+                }
+
                 _feedbackBeforeLoad.Enqueue((registration, observation, nowUtc,
-                    _inputRevisions.GetValueOrDefault(inPort),
-                    _vehicleBindingRevision));
+                    inputRevision,
+                    _vehicleBindingRevision,
+                    dispatchedAtIntake));
                 return;
             }
 
@@ -363,7 +379,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     {
         if (sourceRegistration?.EnqueueBusDispatch is { } enqueueBusDispatch)
         {
-            EnqueueQueuedBusDispatchLocked(enqueueBusDispatch, receivedEvent, sourceRegistration, guard, occupancyGuard: null);
+            TryEnqueueQueuedBusDispatchLocked(enqueueBusDispatch, receivedEvent, sourceRegistration, guard, occupancyGuard: null);
             return;
         }
 
@@ -377,7 +393,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private void AcceptObservationLocked(
         FeedbackRawObservation observation,
         DateTimeOffset nowUtc,
-        ActiveSourceRegistration? sourceRegistration = null)
+        ActiveSourceRegistration? sourceRegistration = null,
+        bool skipBusEventDispatch = false)
     {
         var inPort = observation.InPort;
         if (!_counters.TryGetValue(inPort, out var previous)) return;
@@ -395,7 +412,11 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             && elapsed.HasValue
             && elapsed.Value.TotalSeconds < _settings.Counter.TimerIntervalSeconds)
         {
-            EnqueueObservationBusEventLocked(receivedEvent, guard, sourceRegistration);
+            if (!skipBusEventDispatch)
+            {
+                EnqueueObservationBusEventLocked(receivedEvent, guard, sourceRegistration);
+            }
+
             return;
         }
 
@@ -403,7 +424,11 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         if (previous.Count == ulong.MaxValue)
         {
             LogCounterSaturated(_logger, inPort);
-            EnqueueObservationBusEventLocked(receivedEvent, guard, sourceRegistration);
+            if (!skipBusEventDispatch)
+            {
+                EnqueueObservationBusEventLocked(receivedEvent, guard, sourceRegistration);
+            }
+
             return;
         }
 
@@ -430,10 +455,16 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             mappingRevision,
             vehicleBindingRevision,
             requiresVehicleBindingMatch);
+        if (skipBusEventDispatch)
+        {
+            _pendingCounts.Enqueue(new PendingPublication(counted, null, guard, sourceRegistration));
+            return;
+        }
+
         if (enqueueBusDispatch is not null)
         {
             _pendingCounts.Enqueue(new PendingPublication(counted, null, guard, sourceRegistration));
-            EnqueueQueuedBusDispatchLocked(enqueueBusDispatch, receivedEvent, sourceRegistration, guard, occupancyGuard: null);
+            TryEnqueueQueuedBusDispatchLocked(enqueueBusDispatch, receivedEvent, sourceRegistration, guard, occupancyGuard: null);
             return;
         }
 
@@ -505,15 +536,30 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
     }
 
-    private void EnqueueQueuedBusDispatchLocked(
+    private bool TryEnqueueQueuedBusDispatchLocked(
         Func<Action, bool> enqueueBusDispatch,
         IEvent busEvent,
         ActiveSourceRegistration? sourceRegistration,
         ObservationGuard? observationGuard,
         OccupancyOrderGuard? occupancyGuard)
     {
-        enqueueBusDispatch(() =>
+        var accepted = enqueueBusDispatch(() =>
             DispatchBusEventIfCurrent(busEvent, sourceRegistration, observationGuard, occupancyGuard));
+        if (!accepted && occupancyGuard is { IsQueued: true } rejectedGuard)
+        {
+            // Only supersede an earlier non-queued update once the Z21 queue actually accepts the dispatch.
+            var previousSequence = rejectedGuard.QueuedSequence - 1;
+            if (previousSequence <= 0)
+            {
+                _queuedOccupancySeqByPort.Remove(rejectedGuard.InPort);
+            }
+            else
+            {
+                _queuedOccupancySeqByPort[rejectedGuard.InPort] = previousSequence;
+            }
+        }
+
+        return accepted;
     }
 
     private void DispatchBusEventIfCurrent(

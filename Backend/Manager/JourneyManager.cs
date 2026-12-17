@@ -40,6 +40,8 @@ public sealed class JourneyManagerDependencies
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
     internal IAutomationWorkScheduler? WorkScheduler { get; init; }
+
+    internal bool DeferFeedbackHandlerAttachment { get; init; }
 }
 
 /// <summary>
@@ -126,6 +128,19 @@ public partial class JourneyManager : IJourneyManager
         foreach (var journey in project.Journeys)
         {
             _states[journey.Id] = CreateInitialState(project.Id, journey);
+        }
+
+        if (!dependencies.DeferFeedbackHandlerAttachment)
+        {
+            _inPortCounterService.SetJourneyFeedbackHandler(OnInPortCounted);
+        }
+    }
+
+    internal void AttachFeedbackHandler()
+    {
+        lock (_stateSync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
         }
 
         _inPortCounterService.SetJourneyFeedbackHandler(OnInPortCounted);

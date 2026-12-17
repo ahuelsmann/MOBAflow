@@ -6507,7 +6507,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
     }
 
     [Test]
-    public static async Task ActivateProjectAsync_WhenJourneyCreationThrows_StillDisposesRetiredSources()
+    public static async Task ActivateProjectAsync_WhenJourneyCreationThrows_PreservesRunningProjectAndSources()
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
         var z21 = new Mock<IZ21>();
@@ -6533,6 +6533,17 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
                 ? NullLogger.Instance
                 : throw new InvalidOperationException("Simulated journey creation failure"));
 
+        var workflowId = Guid.NewGuid();
+        var station1 = new Station { Name = "S1" };
+        var station2 = new Station { Name = "S2" };
+        var feedbackEvaluated = 0;
+        eventBus.Subscribe<JourneyRuntimeTransitionEvent>(e =>
+        {
+            if (e.Kind == JourneyRuntimeTransitionKind.FeedbackAccepted && e.InPort == 1)
+            {
+                Interlocked.Increment(ref feedbackEvaluated);
+            }
+        });
         var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
             Mock.Of<IWorkflowService>(),
             Mock.Of<IJourneyStopTransitionService>(),
@@ -6556,10 +6567,22 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
             NullLogger<MobaRuntimeService>.Instance);
 
         var projectId = Guid.NewGuid();
+        var journey = new Journey
+        {
+            Name = "J1",
+            IsActive = true,
+            Stations = [station1, station2],
+            EventPlan = new JourneyEventPlan
+            {
+                Events = [new JourneyEvent { InPort = 1, Count = 1, WorkflowId = workflowId, Enabled = true }]
+            }
+        };
         await runtime.ActivateProjectAsync(new Project
         {
             Id = projectId,
             Name = "JourneyFailProject",
+            Workflows = [new Workflow { Id = workflowId, Name = "W1" }],
+            Journeys = [journey],
             FeedbackSources =
             [
                 new FeedbackSourceDefinition
@@ -6579,6 +6602,8 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
             {
                 Id = projectId,
                 Name = "JourneyFailProject",
+                Workflows = [new Workflow { Id = workflowId, Name = "W1" }],
+                Journeys = [journey],
                 FeedbackSources =
                 [
                     new FeedbackSourceDefinition
@@ -6597,7 +6622,340 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         {
         }
 
-        Assert.That(oldSource.Disposed, Is.True);
+        // Running project and sources must remain alive and continue evaluating feedback.
+        oldSource.EmitObservation(1);
+        await WaitUntilAsync(() => Volatile.Read(ref feedbackEvaluated) == 1).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(oldSource.Disposed, Is.False);
+            Assert.That(runtime.Current.ProjectId, Is.EqualTo(projectId));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+        }
+    }
+
+    [Test]
+    public static async Task SharedPort_RejectedZ21QueueDispatch_PreservesCameraOccupancyAndReconcilesState()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 10, 0, 0, TimeSpan.Zero));
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        SimulatedCameraFeedbackSource? camera = null;
+        var rejectZ21Queue = false;
+        var baseComposer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(camProvider, s => camera = (SimulatedCameraFeedbackSource)s)]);
+        var composer = new DispatchOverrideComposer(
+            baseComposer,
+            sourceId => string.Equals(sourceId, "z21-shared", StringComparison.Ordinal)
+                ? dispatch =>
+                {
+                    if (rejectZ21Queue)
+                    {
+                        return false;
+                    }
+
+                    _ = Task.Run(dispatch);
+                    return true;
+                }
+            : null);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+        var interlocking = new InterlockingRuntimeService(
+            z21.Object, eventBus, timeProvider, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+
+        var block1Id = Guid.NewGuid();
+        var block2Id = Guid.NewGuid();
+        await interlocking.ActivateAsync(new InterlockingDefinition
+        {
+            Blocks =
+            [
+                new BlockDefinition
+                {
+                    Id = block1Id,
+                    Name = "B1",
+                    FeedbackInputs =
+                    [
+                        new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Occupied, ActiveState = true },
+                        new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Clear, ActiveState = false }
+                    ]
+                },
+                new BlockDefinition
+                {
+                    Id = block2Id,
+                    Name = "B2",
+                    FeedbackInputs =
+                    [
+                        new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied, ActiveState = true },
+                        new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Clear, ActiveState = false }
+                    ]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "SharedQueueReject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-shared",
+                    Name = "Cam",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1, AllowSharedInPort = true }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-shared",
+                    Name = "Z21",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "1", InPort = 1, AllowSharedInPort = true }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        // Hold _pendingCounts worker thread busy on an unrelated InPort 2 event while InPort 1 updates queue.
+        var barrierEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseBarrier = new ManualResetEventSlim();
+        eventBus.Subscribe<FeedbackReceivedEvent>(e =>
+        {
+            if (e.InPort == 2)
+            {
+                barrierEntered.TrySetResult();
+                releaseBarrier.Wait(TimeSpan.FromSeconds(5));
+            }
+        });
+
+        try
+        {
+            var holdTask = Task.Run(() => counters.SimulateFeedback(2));
+            await barrierEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            // Camera emits Occupied on shared InPort 1 while _pendingCounts worker is blocked,
+            // then Z21 queue rejects an Occupied transition for the same port.
+            camera!.SubmitDetection("Z1", (string[])["L1"], sequence: 1);
+            rejectZ21Queue = true;
+            RaiseZ21Received(z21, new FeedbackResult([0x0F, 0x00, 0x80, 0x00, 0x00, 0x01], 1));
+            releaseBarrier.Set();
+            await holdTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            await WaitUntilAsync(() => interlocking.Current.Blocks[block1Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        }
+        finally
+        {
+            releaseBarrier.Set();
+        }
+    }
+
+    [Test]
+    public static async Task InventoryShrunkDuringAbortedProjectSwitch_InvalidatesRemovedPortOnAbort()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 3);
+        var switchSaveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var switchReleaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var projectAId = Guid.NewGuid();
+        var projectBId = Guid.NewGuid();
+        var blockingStoreA = new BlockingSaveStoreWithSignal(switchSaveStarted, switchReleaseSave.Task);
+        var storeB = new InMemoryCounterStore();
+
+        var switchComposer = new FeedbackSourceComposer(z21.Object, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var switchCounters = new InPortCounterService(
+            switchComposer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance,
+            InPortCounterPersistence.PerProject(id => id == projectAId ? blockingStoreA : storeB), eventBus);
+        var interlocking = new InterlockingRuntimeService(
+            z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+
+        var block2Id = Guid.NewGuid();
+        await interlocking.ActivateAsync(new InterlockingDefinition
+        {
+            Blocks =
+            [
+                new BlockDefinition
+                {
+                    Id = block2Id,
+                    Name = "B2",
+                    FeedbackInputs =
+                    [
+                        new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied, ActiveState = true },
+                        new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Clear, ActiveState = false }
+                    ]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        using var switchCts = new CancellationTokenSource();
+        await switchCounters.SelectProjectAsync(projectAId).ConfigureAwait(false);
+        await switchCounters.ConfigureProjectSourcesAsync(new Project { Id = projectAId, Name = "ProjA" }).ConfigureAwait(false);
+        switchCounters.Set(2, 1);
+        await switchSaveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        RaiseZ21Received(z21, new FeedbackResult([0x0F, 0x00, 0x80, 0x00, 0x00, 0x02], 2));
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block2Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+
+        var switchTask = switchCounters.SelectProjectAsync(projectBId, switchCts.Token);
+        settings.Counter.CountOfFeedbackPoints = 1;
+        await switchCts.CancelAsync().ConfigureAwait(false);
+        switchReleaseSave.TrySetResult();
+
+        try
+        {
+            await switchTask.ConfigureAwait(false);
+            Assert.Fail("Expected OperationCanceledException");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block2Id].Occupancy == BlockOccupancy.Unknown).ConfigureAwait(false);
+    }
+
+    [Test]
+    public static async Task DesktopPreActivationSourceHealthChange_DoesNotPublishEmptyProjectSnapshot()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var source = new ControllableSource("pre-src", FeedbackSourceType.Rfid);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("prov-pre", FeedbackSourceType.Rfid, source)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = Mock.Of<IInterlockingRuntime>(),
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        var publishedSnapshots = new List<MobaRuntimeSnapshot>();
+        eventBus.Subscribe<RuntimeSnapshotChangedEvent>(e => publishedSnapshots.Add(e.Snapshot));
+
+        var project = new Project
+        {
+            Name = "DesktopPreActivate",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "pre-src",
+                    Name = "Pre Source",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-pre",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        };
+
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        source.SetHealth(FeedbackSourceConnectionState.Disconnected, "offline", "Disconnected before activation");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(publishedSnapshots.Where(s => s.ProjectId == Guid.Empty && s.FeedbackSources.Count > 0), Is.Empty);
+            Assert.That(runtime.Current.FeedbackSources, Is.Empty);
+        }
+    }
+
+    [Test]
+    public static async Task DesktopTakeoverConnectedZ21_DuringCounterLoad_PreservesZ21FifoOrderWithTurnoutEvents()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        var blockingStore = new BlockingLoadStore();
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InStore(blockingStore), eventBus);
+
+        var observedTypes = new List<string>();
+        var feedbackCount = 0;
+        var allObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        eventBus.Subscribe<FeedbackReceivedEvent>(e =>
+        {
+            Interlocked.Increment(ref feedbackCount);
+            lock (observedTypes)
+            {
+                observedTypes.Add($"Feedback:{e.InPort}");
+                if (observedTypes.Count >= 2)
+                {
+                    allObserved.TrySetResult();
+                }
+            }
+        });
+        eventBus.Subscribe<TurnoutInfoChangedEvent>(e =>
+        {
+            lock (observedTypes)
+            {
+                observedTypes.Add($"Turnout:{e.FunctionAddress}");
+                if (observedTypes.Count >= 2)
+                {
+                    allObserved.TrySetResult();
+                }
+            }
+        });
+
+        var initTask = counters.TryInitializeAsync();
+        await blockingStore.LoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Raise R-BUS activation before turnout packet while counter store load is still pending.
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+        udp.RaiseReceived([0x09, 0x00, 0x40, 0x00, 0x43, 0x00, 0x04, 0x02, 0x45]);
+
+        await allObserved.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        blockingStore.CompleteLoad(new Dictionary<uint, ulong> { [5] = 10 });
+        await initTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await z21.DisposeAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(observedTypes, Is.EqualTo((string[])["Feedback:5", "Turnout:4"]));
+            Assert.That(feedbackCount, Is.EqualTo(1));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 5).Count, Is.EqualTo(11UL));
+        }
+    }
+
+    private sealed class DispatchOverrideComposer(
+        IFeedbackSourceComposer inner,
+        Func<string, Func<Action, bool>?> dispatchResolver) : IFeedbackSourceComposer
+    {
+        public IReadOnlyList<FeedbackSourceBindingPlan> Compose(Project? project) =>
+            inner.Compose(project)
+                .Select(plan => dispatchResolver(plan.SourceInstanceId) is { } dispatcher
+                    ? plan with { EnqueueBusDispatch = dispatcher }
+                    : plan)
+                .ToArray();
     }
 
     [Test]

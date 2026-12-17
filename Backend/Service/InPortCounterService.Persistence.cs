@@ -11,7 +11,7 @@ using Moba.Feedback.Base;
 public sealed partial class InPortCounterService
 {
     private IInPortCounterStore? _store;
-    private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision, long VehicleBindingRevision)> _feedbackBeforeLoad = new();
+    private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision, long VehicleBindingRevision, bool BusEventDispatchedAtIntake)> _feedbackBeforeLoad = new();
     private Task<bool>? _loadTask;
     private bool _initialized;
     private bool _loadFailed;
@@ -82,7 +82,8 @@ public sealed partial class InPortCounterService
                 // activations continue flowing to downstream whistle, platform, and track-plan consumers.
                 while (_feedbackBeforeLoad.TryDequeue(out var pending))
                 {
-                    if (!IsPendingObservationCurrentLocked(
+                    if (pending.BusEventDispatchedAtIntake
+                        || !IsPendingObservationCurrentLocked(
                             pending.Registration,
                             pending.Observation,
                             pending.InputRevision,
@@ -127,7 +128,11 @@ public sealed partial class InPortCounterService
                         pending.InputRevision,
                         pending.VehicleBindingRevision))
                 {
-                    AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc, pending.Registration);
+                    AcceptObservationLocked(
+                        pending.Observation,
+                        pending.ReceivedAtUtc,
+                        pending.Registration,
+                        skipBusEventDispatch: pending.BusEventDispatchedAtIntake);
                 }
             }
             QueueSaveLocked();
@@ -226,7 +231,7 @@ public sealed partial class InPortCounterService
         var count = _settings.Counter.CountOfFeedbackPoints;
         foreach (var inPort in _counters.Keys.Where(inPort => inPort > count).ToArray())
         {
-            var hadOccupancy = !_switchingProject && (_occupiedMappingsByPort.ContainsKey(inPort) || _clearMappingsByPort.ContainsKey(inPort));
+            var hadOccupancy = _occupiedMappingsByPort.ContainsKey(inPort) || _clearMappingsByPort.ContainsKey(inPort);
             _counters.Remove(inPort);
             _configuredOccupancyContributorsByPort.Remove(inPort);
             _occupiedMappingsByPort.Remove(inPort);
@@ -235,16 +240,24 @@ public sealed partial class InPortCounterService
             _inputRevisions[inPort] = _inputRevisions.GetValueOrDefault(inPort) + 1;
             if (hadOccupancy && inPort <= int.MaxValue)
             {
-                var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: false);
-                _pendingCounts.Enqueue(new PendingPublication(
-                    null,
-                    new FeedbackStateChangedEvent(
-                        checked((int)inPort),
-                        IsActive: false,
-                        Guid.NewGuid(),
-                        IsInvalidated: true,
-                        ProjectId: ResolveCurrentProjectIdLocked()),
-                    OccupancyGuard: orderGuard));
+                if (_switchingProject)
+                {
+                    _pendingSwitchAbortReplayPorts.Add(inPort);
+                }
+                else
+                {
+                    var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: false);
+                    _pendingCounts.Enqueue(new PendingPublication(
+                        null,
+                        new FeedbackStateChangedEvent(
+                            checked((int)inPort),
+                            IsActive: false,
+                            Guid.NewGuid(),
+                            IsInvalidated: true,
+                            ProjectId: ResolveCurrentProjectIdLocked(),
+                            TransitionId: Guid.NewGuid()),
+                        OccupancyGuard: orderGuard));
+                }
             }
         }
 

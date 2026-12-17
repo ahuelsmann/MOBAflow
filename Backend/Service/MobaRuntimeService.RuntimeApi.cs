@@ -105,10 +105,15 @@ public sealed partial class MobaRuntimeService
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        // Once the project switch is committed, retire the previous JourneyManager and switch
-        // feedback sources BEFORE attaching the new JourneyManager so live pulses never match
-        // superseded source mappings or bindings against new journey trigger rules.
+        // Prepare the replacement JourneyManager before committing source or context changes so a
+        // construction failure on same-project reactivation keeps the running project and sources active,
+        // while deferring handler attachment until feedback sources and bindings match the new project.
+        var journeyManager = _journeyManagerFactory.CreateDeferred(activeProject, _executionContextFactory.Create(), _inPortCounters);
+        journeyManager.StationChanged += OnJourneyStationChanged;
+        journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
+
         InPortCounterService.ReconciledSourcesWork? sourceWork = null;
+        var contextCommitted = false;
         var interlockingActivated = false;
         try
         {
@@ -117,13 +122,11 @@ public sealed partial class MobaRuntimeService
             {
                 ReplaceActiveProjectContext(null);
                 sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
-
-                var journeyManager = _journeyManagerFactory.Create(activeProject, _executionContextFactory.Create(), _inPortCounters);
-                journeyManager.StationChanged += OnJourneyStationChanged;
-                journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
+                journeyManager.AttachFeedbackHandler();
 
                 var nextContext = new ActiveProjectContext(activeProject, journeyManager);
                 ReplaceActiveProjectContext(nextContext);
+                contextCommitted = true;
             }
             finally
             {
@@ -146,8 +149,15 @@ public sealed partial class MobaRuntimeService
         }
         finally
         {
-            // Always dispose retired sources even if journey construction or interlocking activation
-            // fails, while seeding occupancy only once interlocking is active for this project.
+            if (!contextCommitted)
+            {
+                journeyManager.StationChanged -= OnJourneyStationChanged;
+                journeyManager.FeedbackReceived -= OnJourneyRuntimeChanged;
+                journeyManager.Dispose();
+            }
+
+            // Always dispose retired sources even if interlocking activation fails,
+            // while seeding occupancy only once interlocking is active for this project.
             if (sourceWork is not null)
             {
                 await _inPortCounters.CompleteProjectSourceUpdateAsync(
