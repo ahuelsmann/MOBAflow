@@ -229,9 +229,9 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
     internal void SimulateFeedback(int inPort, Guid? expectedProjectId)
     {
-        if (inPort < 1 || inPort > 512)
+        if (inPort < 1)
         {
-            throw new ArgumentOutOfRangeException(nameof(inPort), "InPort must be between 1 and 512.");
+            throw new ArgumentOutOfRangeException(nameof(inPort), "InPort must be at least 1.");
         }
 
         var observation = new FeedbackRawObservation(

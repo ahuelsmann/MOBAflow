@@ -19,6 +19,7 @@ public sealed partial class InPortCounterService
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
     private bool _switchingProject;
+    private bool _pendingOccupancyReplayAfterSwitchAbort;
 
     /// <summary>
     /// Flushes the previous mobile project's counts and restores the selected project's own store.
@@ -38,6 +39,7 @@ public sealed partial class InPortCounterService
         }
 
         List<IFeedbackSource> sourcesToDispose = [];
+        var committedStoreSwap = false;
         try
         {
             if (previousLoad is not null)
@@ -77,6 +79,8 @@ public sealed partial class InPortCounterService
                 ReconcileInputsLocked();
                 // Old store drain is finished and the new project store is active; allow pre-load
                 // feedback buffering while TryInitializeAsync loads the new project's saved counts.
+                committedStoreSwap = true;
+                _pendingOccupancyReplayAfterSwitchAbort = false;
                 _switchingProject = false;
             }
 
@@ -88,7 +92,34 @@ public sealed partial class InPortCounterService
         }
         finally
         {
-            lock (_sync) { _switchingProject = false; }
+            var startPublishingAfterAbort = false;
+            lock (_sync)
+            {
+                _switchingProject = false;
+                if (!committedStoreSwap && !_disposed && _pendingOccupancyReplayAfterSwitchAbort)
+                {
+                    _pendingOccupancyReplayAfterSwitchAbort = false;
+                    var observedPorts = _occupiedMappingsByPort.Keys
+                        .Union(_clearMappingsByPort.Keys)
+                        .Order()
+                        .ToArray();
+                    foreach (var inPort in observedPorts)
+                    {
+                        EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
+                    }
+
+                    if (!_publishingCounts && _pendingCounts.Count > 0)
+                    {
+                        _publishingCounts = true;
+                        startPublishingAfterAbort = true;
+                    }
+                }
+            }
+
+            if (startPublishingAfterAbort)
+            {
+                PublishPendingCounts();
+            }
         }
     }
 
@@ -264,25 +295,47 @@ public sealed partial class InPortCounterService
     {
         lock (_sync)
         {
-            return Array.AsReadOnly(_activeSources
-                .Select(entry =>
-                {
-                    var health = entry.Source.CurrentHealth;
-                    var effectiveHealth = entry.ConfigurationFault is { } configFault
-                        && health.State == FeedbackSourceConnectionState.Connected
-                        ? configFault
-                        : health;
-                    return new FeedbackSourceStatusSnapshot(
-                        entry.SourceInstanceId,
-                        effectiveHealth.DisplayName,
-                        entry.Source.SourceType,
-                        effectiveHealth.State,
-                        effectiveHealth.ErrorCode,
-                        effectiveHealth.ErrorMessage);
-                })
-                .ToArray());
+            return GetSourceStatusesLocked();
         }
     }
+
+    internal CounterRuntimeDataSnapshot GetRuntimeDataSnapshot()
+    {
+        lock (_sync)
+        {
+            return new CounterRuntimeDataSnapshot(
+                _counterProjectId,
+                _configuredProjectId,
+                _switchingProject,
+                Array.AsReadOnly(_counters.Values.OrderBy(counter => counter.InPort).ToArray()),
+                _persistenceError,
+                GetSourceStatusesLocked());
+        }
+    }
+
+    private System.Collections.ObjectModel.ReadOnlyCollection<FeedbackSourceStatusSnapshot> GetSourceStatusesLocked() =>
+        Array.AsReadOnly(_activeSources
+            .Select(entry =>
+            {
+                var health = entry.Source.CurrentHealth;
+                var effectiveHealth = entry.ConfigurationFault ?? health;
+                return new FeedbackSourceStatusSnapshot(
+                    entry.SourceInstanceId,
+                    effectiveHealth.DisplayName,
+                    entry.Source.SourceType,
+                    effectiveHealth.State,
+                    effectiveHealth.ErrorCode,
+                    effectiveHealth.ErrorMessage);
+            })
+            .ToArray());
+
+    internal sealed record CounterRuntimeDataSnapshot(
+        Guid? CounterProjectId,
+        Guid? ConfiguredProjectId,
+        bool IsSwitchingProject,
+        IReadOnlyList<InPortCounterSnapshot> Counters,
+        string? PersistenceError,
+        IReadOnlyList<FeedbackSourceStatusSnapshot> SourceStatuses);
 
     private (
         List<IFeedbackSource> ToDispose,
@@ -534,7 +587,6 @@ public sealed partial class InPortCounterService
         lock (_sync)
         {
             if (_disposed
-                || _switchingProject
                 || registration.IsDetached
                 || (_projectStoreFactory is not null && _counterProjectId is null)
                 || occupancy.InPort == 0
@@ -558,6 +610,12 @@ public sealed partial class InPortCounterService
             {
                 RemoveContributor(_clearMappingsByPort, inPort, contributor);
                 AddContributor(_occupiedMappingsByPort, inPort, contributor);
+                if (_switchingProject)
+                {
+                    _pendingOccupancyReplayAfterSwitchAbort = true;
+                    return;
+                }
+
                 var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: enqueue is not null);
 
                 var sourceType = ResolveEffectiveSourceTypeLocked(inPort, registration.Source.SourceType);
@@ -568,7 +626,8 @@ public sealed partial class InPortCounterService
                     correlationId,
                     SourceType: sourceType,
                     IsZ21Backed: isZ21Backed,
-                    ProjectId: ResolveCurrentProjectIdLocked());
+                    ProjectId: ResolveCurrentProjectIdLocked(),
+                    TransitionId: Guid.NewGuid());
                 if (enqueue is not null)
                 {
                     EnqueueQueuedBusDispatchLocked(enqueue, occupiedEvent, registration, observationGuard: null, orderGuard);
@@ -586,6 +645,12 @@ public sealed partial class InPortCounterService
             {
                 RemoveContributor(_occupiedMappingsByPort, inPort, contributor);
                 AddContributor(_clearMappingsByPort, inPort, contributor);
+                if (_switchingProject)
+                {
+                    _pendingOccupancyReplayAfterSwitchAbort = true;
+                    return;
+                }
+
                 if (_occupiedMappingsByPort.TryGetValue(inPort, out var activeContributors) && activeContributors.Count > 0)
                 {
                     return;
@@ -605,7 +670,8 @@ public sealed partial class InPortCounterService
                         correlationId,
                         SourceType: sourceType,
                         IsZ21Backed: isZ21Backed,
-                        ProjectId: ResolveCurrentProjectIdLocked())
+                        ProjectId: ResolveCurrentProjectIdLocked(),
+                        TransitionId: Guid.NewGuid())
                     : new FeedbackStateChangedEvent(
                         checked((int)inPort),
                         IsActive: false,
@@ -613,7 +679,8 @@ public sealed partial class InPortCounterService
                         IsInvalidated: true,
                         SourceType: sourceType,
                         IsZ21Backed: isZ21Backed,
-                        ProjectId: ResolveCurrentProjectIdLocked());
+                        ProjectId: ResolveCurrentProjectIdLocked(),
+                        TransitionId: Guid.NewGuid());
                 if (enqueue is not null)
                 {
                     EnqueueQueuedBusDispatchLocked(enqueue, clearEvent, registration, observationGuard: null, orderGuard);
@@ -693,6 +760,12 @@ public sealed partial class InPortCounterService
         {
             RemoveSourceContributors(_occupiedMappingsByPort, inPort, sourceInstanceId);
             RemoveSourceContributors(_clearMappingsByPort, inPort, sourceInstanceId);
+            if (_switchingProject)
+            {
+                _pendingOccupancyReplayAfterSwitchAbort = true;
+                continue;
+            }
+
             EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch);
         }
     }

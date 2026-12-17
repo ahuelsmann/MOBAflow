@@ -58,7 +58,10 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
     private readonly IInterlockingRuntime _interlockingRuntime;
     private readonly InPortCounterService _inPortCounters;
 
-    private ActiveProjectContext? _activeProjectContext;
+    private volatile ActiveProjectContext? _activeProjectContext;
+    private int _activeProjectMutationCount;
+    private long _projectSnapshotVersion;
+    private readonly Lock _snapshotPublishSync = new();
     private Timer? _z21AutoConnectTimer;
     private int _autoConnectAttemptInProgress;
     private readonly SemaphoreSlim _startLock = new(1, 1);
@@ -207,12 +210,26 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
 
     private void PublishSnapshot()
     {
-        var snapshot = CreateSnapshot();
-        Current = snapshot;
+        if (!TryCreateConsistentSnapshot(out var snapshot, out var capturedVersion))
+        {
+            return;
+        }
+
+        lock (_snapshotPublishSync)
+        {
+            if (Volatile.Read(ref _activeProjectMutationCount) != 0
+                || Volatile.Read(ref _projectSnapshotVersion) != capturedVersion)
+            {
+                return;
+            }
+
+            Current = snapshot;
+        }
+
         _eventBus.Publish(new RuntimeSnapshotChangedEvent(snapshot));
     }
 
-    private MobaRuntimeSnapshot CreateSnapshot()
+    private bool TryCreateConsistentSnapshot(out MobaRuntimeSnapshot snapshot, out long capturedVersion)
     {
         var telemetry = new MobaRuntimeTelemetryState
         {
@@ -244,11 +261,43 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
             telemetry.LocomotiveStates[address] = state;
         }
 
-        return MobaRuntimeSnapshotBuilder.Create(
-            telemetry,
-            _activeProjectContext,
-            _inPortCounters.GetSnapshot(),
-            _inPortCounters.PersistenceError,
-            _inPortCounters.GetSourceStatuses());
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            capturedVersion = Volatile.Read(ref _projectSnapshotVersion);
+            if (Volatile.Read(ref _activeProjectMutationCount) != 0)
+            {
+                snapshot = MobaRuntimeSnapshot.Empty;
+                return false;
+            }
+
+            var context = _activeProjectContext;
+            var counterData = _inPortCounters.GetRuntimeDataSnapshot();
+            if (Volatile.Read(ref _activeProjectMutationCount) != 0
+                || Volatile.Read(ref _projectSnapshotVersion) != capturedVersion
+                || !ReferenceEquals(_activeProjectContext, context)
+                || counterData.IsSwitchingProject)
+            {
+                continue;
+            }
+
+            if (context is not null
+                && counterData.ConfiguredProjectId is { } configuredProjectId
+                && configuredProjectId != context.ActiveProject.Id)
+            {
+                continue;
+            }
+
+            snapshot = MobaRuntimeSnapshotBuilder.Create(
+                telemetry,
+                context,
+                counterData.Counters,
+                counterData.PersistenceError,
+                counterData.SourceStatuses);
+            return true;
+        }
+
+        snapshot = MobaRuntimeSnapshot.Empty;
+        capturedVersion = 0;
+        return false;
     }
 }

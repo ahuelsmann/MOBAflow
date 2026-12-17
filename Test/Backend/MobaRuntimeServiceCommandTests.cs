@@ -233,12 +233,15 @@ internal sealed partial class MobaRuntimeServiceCommandTests : IDisposable
         await runtime.SimulateFeedbackAsync(32).ConfigureAwait(false);
         var afterOutOfInventory = runtime.Current.StatusText;
         await runtime.SimulateFeedbackAsync(999).ConfigureAwait(false);
+        var afterHighPort = runtime.Current.StatusText;
+        await runtime.SimulateFeedbackAsync(0).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(afterValidPort, Is.EqualTo("Simulated feedback for InPort 4"));
             Assert.That(afterOutOfInventory, Does.StartWith("Error: InPort 32 is outside the configured feedback inventory"));
-            Assert.That(runtime.Current.StatusText, Does.StartWith("Error: InPort must be between 1 and 512"));
+            Assert.That(afterHighPort, Does.StartWith("Error: InPort 999 is outside the configured feedback inventory"));
+            Assert.That(runtime.Current.StatusText, Does.StartWith("Error: InPort must be at least 1"));
             z21.Verify(value => value.SimulateFeedback(It.IsAny<int>()), Times.Never);
         }
     }

@@ -168,6 +168,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.IsExplicitPassActive = false;
                 state.LastAcceptedBySignature.Clear();
                 state.ActiveSignatures.Clear();
+                state.ActiveExplicitPassSignatures.Clear();
             }
 
             if (Capabilities.SupportsOccupancyState)
@@ -317,6 +318,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.IsExplicitPassActive = false;
                 state.LastAcceptedBySignature.Clear();
                 state.ActiveSignatures.Clear();
+                state.ActiveExplicitPassSignatures.Clear();
                 if (!Capabilities.SupportsOccupancyState)
                 {
                     return;
@@ -344,15 +346,13 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             else
             {
                 var nowUtc = _timeProvider.GetUtcNow();
-                var sameSignature = string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase);
                 var withinCoalescingWindow = !isReconnectSnapshot
                     && _coalescingWindow > TimeSpan.Zero
                     && state.LastAcceptedBySignature.TryGetValue(signature, out var lastAccepted)
                     && (nowUtc - lastAccepted) < _coalescingWindow;
                 var suppressExplicitPass = !isReconnectSnapshot
                     && persistPassUntilDeparture
-                    && state.IsExplicitPassActive
-                    && sameSignature;
+                    && state.ActiveExplicitPassSignatures.Contains(signature);
                 if (suppressExplicitPass || withinCoalescingWindow)
                 {
                     state.LastAcceptedSequence = sequence;
@@ -363,6 +363,10 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.StationarySignature = signature;
                 state.IsExplicitPassActive = persistPassUntilDeparture;
                 state.ActiveSignatures.Add(signature);
+                if (persistPassUntilDeparture)
+                {
+                    state.ActiveExplicitPassSignatures.Add(signature);
+                }
                 if (_coalescingWindow > TimeSpan.Zero)
                 {
                     PruneExpiredSignatures(state.LastAcceptedBySignature, nowUtc, _coalescingWindow);
@@ -556,6 +560,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         public Dictionary<string, DateTimeOffset> LastAcceptedBySignature { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public HashSet<string> ActiveSignatures { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public HashSet<string> ActiveExplicitPassSignatures { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public string? StationarySignature { get; set; }
 

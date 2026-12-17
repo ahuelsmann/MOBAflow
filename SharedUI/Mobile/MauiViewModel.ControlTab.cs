@@ -187,6 +187,19 @@ public sealed partial class MauiViewModel
                 PublishFleetUpdate(_runtimeProjection.GetBestAvailableLocomotiveFleet(), publishEmpty: true);
             });
         }
+        else if (_shownProjectId != projectId)
+        {
+            _uiDispatcher.InvokeOnUi(() =>
+            {
+                ApplyFeedbackSources(
+                    !IsRemoteFeedbackStreamReachable
+                    && ShouldApplyLocalProjectSnapshot()
+                    && MatchesSelectedLocalProject(_runtimeSnapshots.Current)
+                        ? _runtimeSnapshots.Current.FeedbackSources
+                        : []);
+                ApplyBestAvailableLocomotiveFleet();
+            });
+        }
         else
         {
             _uiDispatcher.InvokeOnUi(ApplyBestAvailableLocomotiveFleet);

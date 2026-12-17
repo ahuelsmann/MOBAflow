@@ -104,15 +104,25 @@ public sealed partial class MobaRuntimeService
         // Once the project switch is committed, retire the previous JourneyManager and switch
         // feedback sources BEFORE attaching the new JourneyManager so live pulses never match
         // superseded source mappings or bindings against new journey trigger rules.
-        ReplaceActiveProjectContext(null);
-        var sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
+        InPortCounterService.ReconciledSourcesWork sourceWork;
+        Interlocked.Increment(ref _activeProjectMutationCount);
+        try
+        {
+            ReplaceActiveProjectContext(null);
+            sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
 
-        var journeyManager = _journeyManagerFactory.Create(activeProject, _executionContextFactory.Create(), _inPortCounters);
-        journeyManager.StationChanged += OnJourneyStationChanged;
-        journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
+            var journeyManager = _journeyManagerFactory.Create(activeProject, _executionContextFactory.Create(), _inPortCounters);
+            journeyManager.StationChanged += OnJourneyStationChanged;
+            journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
 
-        var nextContext = new ActiveProjectContext(activeProject, journeyManager);
-        ReplaceActiveProjectContext(nextContext);
+            var nextContext = new ActiveProjectContext(activeProject, journeyManager);
+            ReplaceActiveProjectContext(nextContext);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _projectSnapshotVersion);
+            Interlocked.Decrement(ref _activeProjectMutationCount);
+        }
 
         // Once the project switch or context replacement is committed, finish interlocking and
         // source activation together so cancellation cannot leave the project without feedback.
@@ -176,11 +186,21 @@ public sealed partial class MobaRuntimeService
 
         cancellationToken.ThrowIfCancellationRequested();
         InPortCounterService.ReconciledSourcesWork? reconciledWork = null;
-        // Reconcile source mappings in the same JourneyManager state lock so live observations
-        // can never combine pre-edit source mappings with post-edit journey trigger rules.
-        context.ReplaceDefinitions(
-            definitions,
-            () => reconciledWork = _inPortCounters.BeginProjectSourceUpdate(definitions));
+        Interlocked.Increment(ref _activeProjectMutationCount);
+        try
+        {
+            // Reconcile source mappings in the same JourneyManager state lock so live observations
+            // can never combine pre-edit source mappings with post-edit journey trigger rules.
+            context.ReplaceDefinitions(
+                definitions,
+                () => reconciledWork = _inPortCounters.BeginProjectSourceUpdate(definitions));
+        }
+        finally
+        {
+            Interlocked.Increment(ref _projectSnapshotVersion);
+            Interlocked.Decrement(ref _activeProjectMutationCount);
+        }
+
         await _inPortCounters.CompleteProjectSourceUpdateAsync(reconciledWork!, publishSnapshot: true).ConfigureAwait(false);
         PublishSnapshot();
     }

@@ -234,6 +234,7 @@ public partial class Z21
                 // Publish the current group bitmask immediately so concurrent source remapping /
                 // SeedInitialOccupancy reads live hardware state rather than a stale clear snapshot.
                 groupUpdateSeq = ++_feedbackStateSequence;
+                _hasAcceptedFeedbackOnAttempt = true;
                 _feedbackStatesByGroup[groupNumber] = activeInPorts;
                 _feedbackGroupUpdateSeq[groupNumber] = groupUpdateSeq;
                 _freshFeedbackGroupsOnConnection.Add(groupNumber);

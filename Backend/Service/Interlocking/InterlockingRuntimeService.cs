@@ -29,7 +29,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private readonly Dictionary<int, bool> _feedbackStates = [];
     private readonly Dictionary<int, bool> _feedbackZ21Backed = [];
     private readonly HashSet<Guid> _processedObservations = [];
-    private readonly HashSet<(int InPort, Guid CorrelationId)> _processedFeedbackObservations = [];
+    private readonly HashSet<(int InPort, Guid IdentityId, bool IsActive, bool IsInvalidated)> _processedFeedbackObservations = [];
 
     private InterlockingDefinition? _definition;
     private Guid? _activeProjectId;
@@ -408,9 +408,10 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         cancellationToken.ThrowIfCancellationRequested();
         lock (_stateSync)
         {
+            var observationIdentity = observation.TransitionId ?? observation.CorrelationId;
             if (_definition == null || observation.CorrelationId == Guid.Empty ||
                 (_activeProjectId is { } activeProjectId && observation.ProjectId is { } eventProjectId && activeProjectId != eventProjectId) ||
-                !_processedFeedbackObservations.Add((observation.InPort, observation.CorrelationId)))
+                !_processedFeedbackObservations.Add((observation.InPort, observationIdentity, observation.IsActive, observation.IsInvalidated)))
                 return Task.CompletedTask;
             _processedObservations.Add(observation.CorrelationId);
             if (observation.IsInvalidated)

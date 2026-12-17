@@ -95,6 +95,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly HashSet<int> _reportedFeedbackGroups = [];
     private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];
     private bool _acceptingRBusReports = true;
+    private bool _hasAcceptedFeedbackOnAttempt;
     private long _feedbackConnectionEpoch;
     private long _feedbackStateSequence;
     [ThreadStatic]
@@ -103,6 +104,8 @@ public partial class Z21 : IZ21, IAsyncDisposable
     internal event Action<int, Guid, long>? RBusStationaryOccupied;
 
     internal event Action<int, IReadOnlySet<int>, long>? RBusGroupSnapshotReceived;
+
+    internal event Action? RBusConnectionEnded;
 
     internal bool TryEnqueueRBusDispatch(Action publish) =>
         _eventPipeline.TryEnqueueDispatch("RBusFeedback", publish);
@@ -234,6 +237,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
             lock (_feedbackStateSync)
             {
                 _acceptingRBusReports = true;
+                _hasAcceptedFeedbackOnAttempt = false;
             }
 
             await _udp.ConnectAsync(address, port, _cancellationTokenSource.Token).ConfigureAwait(false);
@@ -323,12 +327,24 @@ public partial class Z21 : IZ21, IAsyncDisposable
             var wasConnected = _isConnected;
             _isConnected = false;
             _keepAliveFailures = 0;
+            bool hadAcceptedFeedback;
+            lock (_feedbackStateSync)
+            {
+                hadAcceptedFeedback = _hasAcceptedFeedbackOnAttempt;
+                _hasAcceptedFeedbackOnAttempt = false;
+            }
+
             MarkFeedbackReconnectPending();
 
             if (wasConnected)
             {
                 OnConnectedChanged?.Invoke(false);
                 QueueEvent(new Z21ConnectionLostEvent());
+            }
+            else if (hadAcceptedFeedback)
+            {
+                QueueEvent(new Z21ConnectionLostEvent());
+                RBusConnectionEnded?.Invoke();
             }
 
             // Step 6: Stop UDP (this sets _client = null)

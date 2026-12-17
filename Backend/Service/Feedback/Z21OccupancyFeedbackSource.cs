@@ -75,6 +75,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         {
             concreteZ21.RBusStationaryOccupied += OnZ21StationaryOccupied;
             concreteZ21.RBusGroupSnapshotReceived += OnZ21GroupSnapshotReceived;
+            concreteZ21.RBusConnectionEnded += OnZ21RBusConnectionEnded;
         }
     }
 
@@ -182,6 +183,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         {
             concreteZ21.RBusStationaryOccupied -= OnZ21StationaryOccupied;
             concreteZ21.RBusGroupSnapshotReceived -= OnZ21GroupSnapshotReceived;
+            concreteZ21.RBusConnectionEnded -= OnZ21RBusConnectionEnded;
         }
     }
 
@@ -602,6 +604,11 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         UpdateHealth(isConnected: false, forceEpochBumpOnDisconnect: true);
     }
 
+    private void OnZ21RBusConnectionEnded()
+    {
+        UpdateHealth(isConnected: false, forceEpochBumpOnDisconnect: true);
+    }
+
     private void UpdateHealth(bool isConnected, bool forceEpochBumpOnDisconnect)
     {
         var shouldDrain = false;
@@ -616,7 +623,8 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 ? FeedbackSourceConnectionState.Connected
                 : FeedbackSourceConnectionState.Disconnected;
             var stateChanged = _currentHealth.State != nextState;
-            if (!stateChanged && !(forceEpochBumpOnDisconnect && !isConnected))
+            var forceDisconnectNotice = forceEpochBumpOnDisconnect && !isConnected;
+            if (!stateChanged && !forceDisconnectNotice)
             {
                 return;
             }
@@ -632,7 +640,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 }
             }
 
-            if (stateChanged)
+            if (stateChanged || forceDisconnectNotice)
             {
                 _currentHealth = CreateHealth(_currentHealth.DisplayName, isConnected);
                 _pendingNotifications.Enqueue((null, null, _currentHealth, _connectionEpoch, -1, 0));
