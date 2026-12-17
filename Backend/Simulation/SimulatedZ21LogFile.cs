@@ -13,7 +13,7 @@ using System.Threading.Channels;
 /// exists only with <see cref="Z21TransportPolicy.SimulatorLogSwitch"/> and never disturbs the simulator: captures are
 /// only queued, one background writer owns the file, and any failure ends the log for this run with a visible reason.
 /// </summary>
-public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisposable
+public sealed class SimulatedZ21LogFile : IAsyncDisposable
 {
     /// <summary>The number of captures that may wait for the writer before the log ends.</summary>
     internal const int QueueCapacity = 1_000;
@@ -31,6 +31,7 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
 
     private readonly ILogger<SimulatedZ21LogFile> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly SimulatedZ21LogFileStatus _status;
     private readonly string _rootFolder;
     private readonly Func<string, Stream> _createFile;
     private readonly Channel<Line> _queue = Channel.CreateBounded<Line>(
@@ -38,16 +39,15 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
     private readonly Task _writer;
     private int _simulatorCount;
     private volatile bool _isAbandoned;
-    private volatile string? _filePath;
-    private volatile string? _endReason;
 
     /// <summary>Initializes a new instance of the <see cref="SimulatedZ21LogFile"/> class.</summary>
-    /// <param name="policy">Says whether this run writes a log file.</param>
+    /// <param name="status">Says whether this run writes a log file and tells the UI how it goes.</param>
     /// <param name="timeProvider">The clock of the file name and of the disposal deadline.</param>
     /// <param name="logger">Logs why the log ended early.</param>
-    public SimulatedZ21LogFile(Z21TransportPolicy policy, TimeProvider timeProvider, ILogger<SimulatedZ21LogFile> logger)
+    public SimulatedZ21LogFile(
+        SimulatedZ21LogFileStatus status, TimeProvider timeProvider, ILogger<SimulatedZ21LogFile> logger)
         : this(
-            policy,
+            status,
             timeProvider,
             logger,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -57,38 +57,29 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
 
     /// <summary>Initializes a new instance with another root folder and file factory; for tests.</summary>
     internal SimulatedZ21LogFile(
-        Z21TransportPolicy policy,
+        SimulatedZ21LogFileStatus status,
         TimeProvider timeProvider,
         ILogger<SimulatedZ21LogFile> logger,
         string rootFolder,
         Func<string, Stream> createFile)
     {
-        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
+        _status = status;
         _timeProvider = timeProvider;
         _logger = logger;
         _rootFolder = rootFolder;
         _createFile = createFile;
-        IsEnabled = policy.WritesSimulatorLog;
-        _writer = IsEnabled ? Task.Run(WriteAsync) : Task.CompletedTask;
+        _writer = status.IsEnabled ? Task.Run(WriteAsync) : Task.CompletedTask;
     }
-
-    /// <inheritdoc />
-    public bool IsEnabled { get; }
-
-    /// <inheritdoc />
-    public string? FilePath => _filePath;
-
-    /// <inheritdoc />
-    public string? EndReason => _endReason;
 
     /// <summary>
     /// Returns the sink of one simulated Z21, or null when this run writes no log file. Every simulated Z21 counts its
     /// own sequence, so each sink has its own number in the file.
     /// </summary>
     public ISimulatedZ21CaptureSink? CreateSink() =>
-        IsEnabled ? new Sink(this, Interlocked.Increment(ref _simulatorCount)) : null;
+        _status.IsEnabled ? new Sink(this, Interlocked.Increment(ref _simulatorCount)) : null;
 
     /// <summary>
     /// Writes the queued rest. After <see cref="DisposeTimeout"/> the rest is dropped; the writer still closes the file
@@ -118,7 +109,7 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
         const string reason = "commands arrived faster than the file could be written";
         if (!_queue.Writer.TryWrite(line) && _queue.Writer.TryComplete(new IOException(reason)))
         {
-            Interlocked.CompareExchange(ref _endReason, reason, null);
+            _status.SetEndReason(reason);
         }
     }
 
@@ -164,8 +155,8 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
         ThrowIfLink(applicationFolder);
         ThrowIfLink(folder);
         Directory.CreateDirectory(folder);
-        ThrowIfLink(applicationFolder);
-        ThrowIfLink(folder);
+        ThrowIfNotPlainFolder(applicationFolder);
+        ThrowIfNotPlainFolder(folder);
 
         var time = _timeProvider.GetLocalNow().ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
         var path = Path.Combine(
@@ -173,9 +164,9 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
         var stream = _createFile(path);
         try
         {
-            // Nothing is written if a folder was replaced by a link meanwhile.
-            ThrowIfLink(applicationFolder);
-            ThrowIfLink(folder);
+            // Nothing is written if a folder was replaced by a link or removed meanwhile.
+            ThrowIfNotPlainFolder(applicationFolder);
+            ThrowIfNotPlainFolder(folder);
         }
         catch
         {
@@ -183,8 +174,17 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
             throw;
         }
 
-        _filePath = path;
+        _status.SetFilePath(path);
         return stream;
+    }
+
+    private static void ThrowIfNotPlainFolder(string folder)
+    {
+        ThrowIfLink(folder);
+        if (!Directory.Exists(folder))
+        {
+            throw new IOException($"The folder '{folder}' is missing.");
+        }
     }
 
     private static void ThrowIfLink(string folder)
@@ -212,11 +212,12 @@ public sealed class SimulatedZ21LogFile : ISimulatedZ21LogFileStatus, IAsyncDisp
         return [.. json, (byte)'\n'];
     }
 
-    /// <summary>Keeps the first reason for the UI and logs this one.</summary>
+    /// <summary>Keeps the first reason for the UI, logs this one and tells the UI.</summary>
     private void End(string reason, Exception exception)
     {
-        Interlocked.CompareExchange(ref _endReason, reason, null);
+        _status.SetEndReason(reason);
         LogEnded(_logger, reason, exception);
+        _status.RaiseChanged();
     }
 
     private sealed record Line(int Simulator, SimulatedZ21WireFrame Frame, SimulatedZ21LogEntry Entry);

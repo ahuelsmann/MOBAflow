@@ -164,8 +164,10 @@
                     </ListView.ItemTemplate>
                 </ListView>
                 <TextBlock
+                    x:Name="LogFileTextBlock"
                     Grid.Row="2"
                     Margin="0,4,0,0"
+                    AutomationProperties.LiveSetting="Polite"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     IsTextSelectionEnabled="True"
                     Style="{StaticResource CaptionTextBlockStyle}"

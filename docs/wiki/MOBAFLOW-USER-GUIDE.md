@@ -114,7 +114,9 @@ and never sends anything to the network.
   per run, `%LOCALAPPDATA%\MOBAflow\simulator\z21-simulator-….jsonl`, one JSON
   object per line with the raw bytes (`hex`), the outcome and a description.
   **Monitor** shows the path, or why the log ended. The simulator keeps working if
-  the file cannot be written. Old files are not deleted automatically.
+  the file cannot be written. Old files are not deleted automatically. A .NET
+  script that reads the file while MOBAflow runs must open it with
+  `FileShare.ReadWrite`.
 - **Turned off again:** a project that is still assigned to the simulated Z21
   stays disconnected and shows **Simulated Z21 – simulator is turned off**.
 - **Driving:** the simulated Z21 keeps the speed and direction of every

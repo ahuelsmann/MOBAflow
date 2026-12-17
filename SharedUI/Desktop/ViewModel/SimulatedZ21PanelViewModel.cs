@@ -49,7 +49,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     private readonly ILogger<SimulatedZ21PanelViewModel> _logger;
     private readonly List<Guid> _eventBusSubscriptions = [];
     private readonly CancellationTokenSource _disposal = new();
-    private readonly ISimulatedZ21LogFileStatus _logFile;
+    private readonly SimulatedZ21LogFileStatus _logFile;
     private ISimulatedZ21? _shown;
     private long _lastSequence;
 
@@ -73,7 +73,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
     /// <param name="logger">Logs a refresh that failed.</param>
     public SimulatedZ21PanelViewModel(
         ISelectedSimulatedZ21 selected,
-        ISimulatedZ21LogFileStatus logFile,
+        SimulatedZ21LogFileStatus logFile,
         Z21TransportPolicy policy,
         IEventBus eventBus,
         LayoutPersistenceService layout,
@@ -106,10 +106,14 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         _eventBusSubscriptions.Add(_eventBus.Subscribe<Z21TrafficPacketLoggedEvent>(_ => ScheduleRefresh()));
         _eventBusSubscriptions.Add(_eventBus.Subscribe<RuntimeSnapshotChangedEvent>(_ => ScheduleRefresh()));
         _eventBusSubscriptions.Add(_eventBus.Subscribe<SelectedRuntimeChangedEvent>(_ => OnSelectedRuntimeChanged()));
+        _logFile.Changed += OnLogFileChanged;
     }
 
     /// <summary>Raised after every click on Occupied or Free, also when the result text stays the same.</summary>
     public event EventHandler? InjectionReported;
+
+    /// <summary>Raised when the log file ended while the page is visible.</summary>
+    public event EventHandler? LogFileEnded;
 
     /// <summary>Gets a value indicating whether this run has the simulated Z21; the panel does not exist otherwise.</summary>
     public bool IsAvailable { get; }
@@ -200,6 +204,7 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         }
 
         _eventBusSubscriptions.Clear();
+        _logFile.Changed -= OnLogFileChanged;
         _disposal.Cancel();
         _disposal.Dispose();
     }
@@ -318,14 +323,31 @@ public sealed partial class SimulatedZ21PanelViewModel : ObservableObject, IDisp
         ShowState(simulator);
         ShowNewLogEntries(simulator?.GetLog() ?? []);
         IsLogEmpty = LogRows.Count == 0;
-        LogFileText = _logFile switch
-        {
-            { IsEnabled: false } => string.Empty,
-            { EndReason: { } reason } => $"Log file ended: {reason}",
-            { FilePath: { } path } => $"Log file: {path}",
-            _ => "Log file: starts with the first command."
-        };
+        ShowLogFile();
     }
+
+    private void ShowLogFile() => LogFileText = _logFile switch
+    {
+        { IsEnabled: false } => string.Empty,
+        { EndReason: { } reason } => $"Log file ended: {reason}",
+        { FilePath: { } path } => $"Log file: {path}",
+        _ => "Log file: starts with the first command."
+    };
+
+    // The log file covers every simulated Z21 of the run, so it may change without traffic of the selected project.
+    private void OnLogFileChanged(object? sender, EventArgs e) => _uiDispatcher.InvokeOnUi(() =>
+    {
+        if (!_isActive)
+        {
+            return;
+        }
+
+        ShowLogFile();
+        if (_logFile.EndReason is not null)
+        {
+            LogFileEnded?.Invoke(this, EventArgs.Empty);
+        }
+    });
 
     private void ShowState(ISimulatedZ21? simulator)
     {

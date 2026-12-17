@@ -12,16 +12,3 @@ public interface ISimulatedZ21CaptureSink
     /// <param name="entry">What the simulated Z21 understood or why it refused the datagram.</param>
     void Capture(SimulatedZ21WireFrame frame, SimulatedZ21LogEntry entry);
 }
-
-/// <summary>What the log file of the simulated Z21 is doing, for the UI.</summary>
-public interface ISimulatedZ21LogFileStatus
-{
-    /// <summary>Gets a value indicating whether this run writes a log file.</summary>
-    bool IsEnabled { get; }
-
-    /// <summary>Gets the path of the file, or null before the first command.</summary>
-    string? FilePath { get; }
-
-    /// <summary>Gets why the log ended early, or null while it works.</summary>
-    string? EndReason { get; }
-}

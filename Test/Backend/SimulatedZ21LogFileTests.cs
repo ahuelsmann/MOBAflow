@@ -17,25 +17,31 @@ using System.Text.Json;
 /// any failure ends the log without disturbing the simulator.
 /// </summary>
 [TestFixture]
-internal sealed class SimulatedZ21LogFileTests
+internal static partial class SimulatedZ21LogFileTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly DateTimeOffset Start = new(2026, 12, 16, 15, 10, 0, 123, TimeSpan.Zero);
     private static readonly byte[] Handshake = [0x04, 0x00, 0x85, 0x00];
     private static readonly byte[] GetSerialNumber = [0x04, 0x00, 0x10, 0x00];
     private static readonly byte[] Malformed = [0x07, 0x00, 0x40, 0x00, 0x21, 0x81, 0xA1];
+    private static readonly Z21TransportPolicy WithLog = new(Z21TransportMode.SimulatorOnly) { WritesSimulatorLog = true };
     private static readonly string[] SwitchWithoutSimulator = ["--z21-simulator-log"];
     private static readonly string[] SwitchWithSimulator = ["--z21-simulator", "--Z21-Simulator-LOG"];
     private static readonly string[] SwitchWithSimulatorOnly = ["--z21-simulator-only", "--z21-simulator-log"];
     private static readonly string[] SwitchWithAValue = ["--z21-simulator", "--z21-simulator-log=true"];
 
-    private string _root = string.Empty;
+    private static string _root = string.Empty;
+    private static SimulatedZ21LogFileStatus _status = new(WithLog);
 
     [SetUp]
-    public void CreateRoot() => _root = Directory.CreateTempSubdirectory("moba-sim-log-").FullName;
+    public static void CreateRoot()
+    {
+        _root = Directory.CreateTempSubdirectory("moba-sim-log-").FullName;
+        _status = new SimulatedZ21LogFileStatus(WithLog);
+    }
 
     [TearDown]
-    public void DeleteRoot()
+    public static void DeleteRoot()
     {
         // A link is removed itself, never what it points to.
         foreach (var folder in (string[])[Path.Combine(_root, "MOBAflow", "simulator"), Path.Combine(_root, "MOBAflow")])
@@ -58,15 +64,15 @@ internal sealed class SimulatedZ21LogFileTests
     }
 
     [TestCaseSource(nameof(Switches))]
-    public void TheSwitch_CountsOnlyExactly_AndOnlyWithASimulator(string[] arguments, bool expected) =>
+    public static void TheSwitch_CountsOnlyExactly_AndOnlyWithASimulator(string[] arguments, bool expected) =>
         Assert.That(
             Z21TransportPolicy.FromStartup(settingEnabled: false, arguments).WritesSimulatorLog, Is.EqualTo(expected));
 
     [Test]
-    public async Task WithoutTheSwitch_ThereIsNoSink_AndNoFile()
+    public static async Task WithoutTheSwitch_ThereIsNoSink_AndNoFile()
     {
         var log = new SimulatedZ21LogFile(
-            new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled),
+            new SimulatedZ21LogFileStatus(new Z21TransportPolicy(Z21TransportMode.SimulatorEnabled)),
             TimeProvider.System,
             NullLogger<SimulatedZ21LogFile>.Instance,
             _root,
@@ -76,13 +82,12 @@ internal sealed class SimulatedZ21LogFileTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(log.CreateSink(), Is.Null);
-            Assert.That(log.IsEnabled, Is.False);
             Assert.That(Files(), Is.Empty);
         }
     }
 
     [Test]
-    public async Task WithoutACommand_NoFileIsCreated()
+    public static async Task WithoutACommand_NoFileIsCreated()
     {
         var log = CreateLog();
         log.CreateSink();
@@ -92,12 +97,12 @@ internal sealed class SimulatedZ21LogFileTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Files(), Is.Empty);
-            Assert.That(log.EndReason, Is.Null);
+            Assert.That(_status.EndReason, Is.Null);
         }
     }
 
     [Test]
-    public async Task EveryCommand_IsOneLineWithItsRawBytes_AlsoARefusedAndAnEmptyOne()
+    public static async Task EveryCommand_IsOneLineWithItsRawBytes_AlsoARefusedAndAnEmptyOne()
     {
         var log = CreateLog();
         using (var transport = await ConnectAsync(log).ConfigureAwait(false))
@@ -112,7 +117,7 @@ internal sealed class SimulatedZ21LogFileTests
         var lines = ReadLines();
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Path.GetFileName(log.FilePath), Does.Match(@"^z21-simulator-\d{8}-\d{6}-123-\d+\.jsonl$"));
+            Assert.That(Path.GetFileName(_status.FilePath), Does.Match(@"^z21-simulator-\d{8}-\d{6}-123-\d+\.jsonl$"));
             Assert.That(lines.Select(line => Text(line, "hex")), Is.EqualTo(
                 (string[])["04 00 85 00", "07 00 40 00 21 81 A1", string.Empty]));
             Assert.That(lines.Select(line => Text(line, "outcome")), Is.EqualTo((string[])["Accepted", "Rejected", "Rejected"]));
@@ -123,7 +128,7 @@ internal sealed class SimulatedZ21LogFileTests
     }
 
     [Test]
-    public async Task AReconnect_KeepsTheSimulatorNumber_AndASecondSimulatorHasItsOwn()
+    public static async Task AReconnect_KeepsTheSimulatorNumber_AndASecondSimulatorHasItsOwn()
     {
         var log = CreateLog();
         using (var first = await ConnectAsync(log).ConfigureAwait(false))
@@ -143,7 +148,7 @@ internal sealed class SimulatedZ21LogFileTests
     }
 
     [Test]
-    public async Task ConcurrentSends_AreWrittenInCaptureOrder()
+    public static async Task ConcurrentSends_AreWrittenInCaptureOrder()
     {
         var log = CreateLog();
         using (var transport = await ConnectAsync(log).ConfigureAwait(false))
@@ -158,7 +163,7 @@ internal sealed class SimulatedZ21LogFileTests
     }
 
     [Test]
-    public async Task TheFile_CanBeReadWhileTheLogIsStillOpen()
+    public static async Task TheFile_CanBeReadWhileTheLogIsStillOpen()
     {
         var log = CreateLog();
         await using var lifetime = log.ConfigureAwait(false);
@@ -166,31 +171,31 @@ internal sealed class SimulatedZ21LogFileTests
 
         await transport.SendAsync(Handshake).ConfigureAwait(false);
 
-        await WaitUntilAsync(() => log.FilePath is not null && ReadText(log.FilePath).EndsWith('\n')).ConfigureAwait(false);
-        Assert.That(log.EndReason, Is.Null);
+        await WaitUntilAsync(() => _status.FilePath is not null && ReadText(_status.FilePath).EndsWith('\n')).ConfigureAwait(false);
+        Assert.That(_status.EndReason, Is.Null);
     }
 
     [TestCase("MOBAflow")]
     [TestCase("simulator")]
-    public async Task ALinkedFolder_EndsTheLog_AndNothingIsWrittenBehindIt(string linked)
+    public static async Task ALinkedFolder_EndsTheLog_AndNothingIsWrittenBehindIt(string linked)
     {
         var target = Directory.CreateDirectory(Path.Combine(_root, "elsewhere")).FullName;
         var link = linked == "MOBAflow" ? Path.Combine(_root, linked) : Path.Combine(_root, "MOBAflow", linked);
         Directory.CreateDirectory(Path.GetDirectoryName(link)!);
         CreateLink(link, target);
 
-        var log = await SendAndDisposeAsync(CreateLog()).ConfigureAwait(false);
+        await SendAndDisposeAsync(CreateLog()).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(log.EndReason, Does.Contain("is a link"));
-            Assert.That(log.FilePath, Is.Null);
+            Assert.That(_status.EndReason, Does.Contain("is a link"));
+            Assert.That(_status.FilePath, Is.Null);
             Assert.That(Directory.EnumerateFileSystemEntries(target), Is.Empty);
         }
     }
 
     [Test]
-    public async Task AFolderReplacedByALinkWhileTheFileIsCreated_GetsNoLine()
+    public static async Task AFolderReplacedByALinkWhileTheFileIsCreated_GetsNoLine()
     {
         var target = Directory.CreateDirectory(Path.Combine(_root, "elsewhere")).FullName;
         var folder = Path.Combine(_root, "MOBAflow", "simulator");
@@ -205,24 +210,47 @@ internal sealed class SimulatedZ21LogFileTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(log.EndReason, Does.Contain("is a link"));
+            Assert.That(_status.EndReason, Does.Contain("is a link"));
+            Assert.That(Directory.EnumerateFiles(target).Select(file => new FileInfo(file).Length), Is.All.Zero);
+        }
+    }
+
+    [Test]
+    public static async Task AFolderLinkedOnlyWhileTheFileIsCreated_GetsNoLine()
+    {
+        var target = Directory.CreateDirectory(Path.Combine(_root, "elsewhere")).FullName;
+        var folder = Path.Combine(_root, "MOBAflow", "simulator");
+        var log = CreateLog(path =>
+        {
+            Directory.Delete(folder);
+            CreateLink(folder, target);
+            var stream = CreateFile(path);
+            Directory.Delete(folder);
+            return stream;
+        });
+
+        await SendAndDisposeAsync(log).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_status.EndReason, Does.Contain("is missing"));
             Assert.That(Directory.EnumerateFiles(target).Select(file => new FileInfo(file).Length), Is.All.Zero);
         }
     }
 
     [TestCase("")]
     [TestCase("  ")]
-    public async Task AnUnknownRootFolder_EndsTheLog(string root)
+    public static async Task AnUnknownRootFolder_EndsTheLog(string root)
     {
         var log = CreateLog(root: root);
 
         await SendAndDisposeAsync(log).ConfigureAwait(false);
 
-        Assert.That(log.EndReason, Does.Contain("unknown"));
+        Assert.That(_status.EndReason, Does.Contain("unknown"));
     }
 
     [Test]
-    public async Task AnExistingFile_IsNeverOverwritten()
+    public static async Task AnExistingFile_IsNeverOverwritten()
     {
         string? existing = null;
         var log = CreateLog(path =>
@@ -236,33 +264,33 @@ internal sealed class SimulatedZ21LogFileTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(log.EndReason, Is.Not.Null);
+            Assert.That(_status.EndReason, Is.Not.Null);
             Assert.That(await File.ReadAllTextAsync(existing!).ConfigureAwait(false), Is.EqualTo("kept"));
         }
     }
 
     [Test]
-    public async Task AWriteError_EndsTheLog_AndTheSimulatorKeepsWorking()
+    public static async Task AWriteError_EndsTheLog_AndTheSimulatorKeepsWorking()
     {
         var log = CreateLog(_ => new FaultyStream());
         using var transport = await ConnectAsync(log).ConfigureAwait(false);
 
         await transport.SendAsync(Handshake).ConfigureAwait(false);
-        await WaitUntilAsync(() => log.EndReason is not null).ConfigureAwait(false);
+        await WaitUntilAsync(() => _status.EndReason is not null).ConfigureAwait(false);
         await transport.SendAsync(GetSerialNumber).ConfigureAwait(false);
         await log.DisposeAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(log.EndReason, Is.EqualTo("Disk full."));
+            Assert.That(_status.EndReason, Is.EqualTo("Disk full."));
             Assert.That(transport.GetLog(), Has.Count.EqualTo(2));
         }
     }
 
     [Test]
-    public async Task AFullQueue_EndsTheLog_AndDisposalStopsWaitingForAHangingWriter()
+    public static async Task AFullQueue_EndsTheLog_AndDisposalStopsWaitingForAHangingWriter()
     {
-        var stream = new HangingStream();
+        using var stream = new HangingStream();
         var clock = new ManualTimeProvider(Start);
         var log = CreateLog(_ => stream, clock: clock);
         using var transport = await ConnectAsync(log).ConfigureAwait(false);
@@ -273,7 +301,7 @@ internal sealed class SimulatedZ21LogFileTests
             await transport.SendAsync(GetSerialNumber).ConfigureAwait(false);
         }
 
-        var reason = log.EndReason;
+        var reason = _status.EndReason;
         var disposal = log.DisposeAsync().AsTask();
         var waitedForTheWriter = !disposal.IsCompleted;
         clock.Advance(SimulatedZ21LogFile.DisposeTimeout);
@@ -293,11 +321,13 @@ internal sealed class SimulatedZ21LogFileTests
     }
 
     [Test]
-    public async Task AFullQueue_StillWritesWhatWasQueued_AndLogsOnlyFromTheWriter()
+    public static async Task AFullQueue_StillWritesWhatWasQueued_AndLogsOnlyFromTheWriter()
     {
-        var stream = new HangingStream();
+        using var stream = new HangingStream();
         var logger = new Mock<ILogger<SimulatedZ21LogFile>>();
         logger.Setup(value => value.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var changes = 0;
+        _status.Changed += (_, _) => changes++;
         var log = CreateLog(_ => stream, logger: logger.Object);
         using var transport = await ConnectAsync(log).ConfigureAwait(false);
         await transport.SendAsync(Handshake).ConfigureAwait(false);
@@ -308,19 +338,22 @@ internal sealed class SimulatedZ21LogFileTests
         }
 
         var loggedWhileSending = LogCount(logger);
+        var changedWhileSending = changes;
         stream.Release();
         await log.DisposeAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(loggedWhileSending, Is.Zero, "A logger must not run inside the simulator's serialized section.");
+            Assert.That(changedWhileSending, Is.EqualTo(1), "Only the opened file was reported; no callback while sending.");
+            Assert.That(changes, Is.EqualTo(2));
             Assert.That(LogCount(logger), Is.EqualTo(1));
             Assert.That(stream.WriteCount, Is.EqualTo(SimulatedZ21LogFile.QueueCapacity + 1));
         }
     }
 
     [Test]
-    public async Task ACommandAfterTheDisposal_IsIgnored()
+    public static async Task ACommandAfterTheDisposal_IsIgnored()
     {
         var log = CreateLog();
         using var transport = await ConnectAsync(log).ConfigureAwait(false);
@@ -332,12 +365,12 @@ internal sealed class SimulatedZ21LogFileTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(ReadLines(), Has.Count.EqualTo(1));
-            Assert.That(log.EndReason, Is.Null);
+            Assert.That(_status.EndReason, Is.Null);
         }
     }
 
     [Test]
-    public async Task AFailingSink_CostsTheAppNoReply_AndIsDropped()
+    public static async Task AFailingSink_CostsTheAppNoReply_AndIsDropped()
     {
         var sink = new FailingSink();
         using var transport = new SimulatedZ21Transport(
@@ -373,7 +406,7 @@ internal sealed class SimulatedZ21LogFileTests
         }
 
         // A junction needs no administrator rights, unlike a symbolic link.
-        using var process = Process.Start(new ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target])
+        using var process = Process.Start(new ProcessStartInfo("cmd.exe", (string[])["/c", "mklink", "/J", link, target])
         {
             CreateNoWindow = true,
             RedirectStandardOutput = true
@@ -414,29 +447,28 @@ internal sealed class SimulatedZ21LogFileTests
         return transport;
     }
 
-    private static async Task<SimulatedZ21LogFile> SendAndDisposeAsync(SimulatedZ21LogFile log)
+    private static async Task SendAndDisposeAsync(SimulatedZ21LogFile log)
     {
         using var transport = await ConnectAsync(log).ConfigureAwait(false);
         await transport.SendAsync(Handshake).ConfigureAwait(false);
         await log.DisposeAsync().ConfigureAwait(false);
-        return log;
     }
 
-    private SimulatedZ21LogFile CreateLog(
+    private static SimulatedZ21LogFile CreateLog(
         Func<string, Stream>? createFile = null,
         string? root = null,
         TimeProvider? clock = null,
         ILogger<SimulatedZ21LogFile>? logger = null) =>
         new(
-            new Z21TransportPolicy(Z21TransportMode.SimulatorOnly) { WritesSimulatorLog = true },
+            _status,
             clock ?? new ManualTimeProvider(Start),
             logger ?? NullLogger<SimulatedZ21LogFile>.Instance,
             root ?? _root,
             createFile ?? CreateFile);
 
-    private string[] Files() => Directory.GetFiles(_root, "*", SearchOption.AllDirectories);
+    private static string[] Files() => Directory.GetFiles(_root, "*", SearchOption.AllDirectories);
 
-    private List<JsonElement> ReadLines() =>
+    private static List<JsonElement> ReadLines() =>
         [.. File.ReadAllLines(Files().Single()).Select(line => JsonDocument.Parse(line).RootElement)];
 
     private sealed class FailingSink : ISimulatedZ21CaptureSink
@@ -450,13 +482,13 @@ internal sealed class SimulatedZ21LogFileTests
         }
     }
 
-    private sealed class FaultyStream : MemoryStream
+    private sealed partial class FaultyStream : MemoryStream
     {
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
             ValueTask.FromException(new IOException("Disk full."));
     }
 
-    private sealed class HangingStream : MemoryStream
+    private sealed partial class HangingStream : MemoryStream
     {
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -382,10 +382,16 @@ internal static partial class SimulatedZ21PanelViewModelTests
     public static void TheLogFileLine_SaysWhereTheFileIs_OrWhyItEnded(
         bool isEnabled, string? path, string? reason, string expected)
     {
-        using var rig = new Rig();
-        rig.LogFile.SetupGet(status => status.IsEnabled).Returns(isEnabled);
-        rig.LogFile.SetupGet(status => status.FilePath).Returns(path);
-        rig.LogFile.SetupGet(status => status.EndReason).Returns(reason);
+        using var rig = new Rig(writesLog: isEnabled);
+        if (path is not null)
+        {
+            rig.LogFile.SetFilePath(path);
+        }
+
+        if (reason is not null)
+        {
+            rig.LogFile.SetEndReason(reason);
+        }
 
         rig.Panel.Activate();
 
@@ -396,18 +402,45 @@ internal static partial class SimulatedZ21PanelViewModelTests
         }
     }
 
+    [Test]
+    public static void TheLogFileLine_FollowsTheFile_WithoutTrafficOfTheSelectedProject()
+    {
+        using var rig = new Rig(writesLog: true);
+        var ended = 0;
+        rig.Panel.LogFileEnded += (_, _) => ended++;
+        rig.Panel.Activate();
+
+        rig.LogFile.SetFilePath("run.jsonl");
+        var opened = rig.Panel.LogFileText;
+        var endedWhenOpened = ended;
+        rig.LogFile.SetEndReason("Disk full.");
+        rig.LogFile.RaiseChanged();
+        var afterTheEnd = rig.Panel.LogFileText;
+        rig.Panel.Deactivate();
+        rig.LogFile.RaiseChanged();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(opened, Is.EqualTo("Log file: run.jsonl"));
+            Assert.That(endedWhenOpened, Is.Zero);
+            Assert.That(afterTheEnd, Is.EqualTo("Log file ended: Disk full."));
+            Assert.That(ended, Is.EqualTo(1), "A hidden page announces nothing.");
+        }
+    }
+
     private static IEnumerable<string> Descriptions(Rig rig) => rig.Panel.LogRows.Select(row => row.Description);
 
     private sealed partial class Rig : IDisposable
     {
-        public Rig(Z21TransportMode mode = Z21TransportMode.SimulatorEnabled)
+        public Rig(Z21TransportMode mode = Z21TransportMode.SimulatorEnabled, bool writesLog = false)
         {
+            LogFile = new(new Z21TransportPolicy(mode) { WritesSimulatorLog = writesLog });
             Selected.Current = Simulator;
             var dispatcher = new Mock<IUiDispatcher>();
             dispatcher.Setup(value => value.InvokeOnUi(It.IsAny<Action>())).Callback<Action>(action => action());
             Panel = new SimulatedZ21PanelViewModel(
                 Selected,
-                LogFile.Object,
+                LogFile,
                 new Z21TransportPolicy(mode),
                 Bus,
                 TestLayouts.Create(Settings),
@@ -420,7 +453,7 @@ internal static partial class SimulatedZ21PanelViewModelTests
 
         public FakeSelection Selected { get; } = new();
 
-        public Mock<ISimulatedZ21LogFileStatus> LogFile { get; } = new();
+        public SimulatedZ21LogFileStatus LogFile { get; }
 
         public EventBus Bus { get; } = new(NullLogger<EventBus>.Instance);
 

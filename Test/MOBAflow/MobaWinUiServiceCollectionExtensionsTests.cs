@@ -176,6 +176,52 @@ internal sealed class MobaWinUiServiceCollectionExtensionsTests
     }
 
     [Test]
+    public async Task Z21Composition_ClosesTheSimulatorLogFileAfterTheConnections_SoTheLastCommandIsInIt()
+    {
+        var root = Directory.CreateTempSubdirectory("moba-sim-log-").FullName;
+        try
+        {
+            var provider = CreateValidatorServiceProvider(services =>
+            {
+                services.AddSingleton(new Z21TransportPolicy(Z21TransportMode.SimulatorOnly) { WritesSimulatorLog = true });
+                services.AddSingleton(sp => new SimulatedZ21LogFile(
+                    sp.GetRequiredService<SimulatedZ21LogFileStatus>(),
+                    TimeProvider.System,
+                    sp.GetRequiredService<ILogger<SimulatedZ21LogFile>>(),
+                    root,
+                    path => new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)));
+            });
+            string[] lines;
+            string? endReason;
+            await using (provider.ConfigureAwait(false))
+            {
+                var lease = provider.GetRequiredService<Z21ConnectionRegistry>()
+                    .Acquire(new Project { Name = "Station", Z21 = { IpAddress = "192.0.2.21" } });
+                // The Monitor panel resolves the status after the connections exist, as in the app.
+                var status = provider.GetRequiredService<SimulatedZ21LogFileStatus>();
+                Assert.That(provider.GetRequiredService<SimulatedZ21PanelViewModel>().HasLogFile, Is.True);
+                await lease.Z21.ConnectAsync(SimulatedZ21Address.SimulatorAddress).ConfigureAwait(false);
+
+                // The container closes the connection, which sends LAN_LOGOFF, and then the log file.
+                await provider.DisposeAsync().ConfigureAwait(false);
+                endReason = status.EndReason;
+                lines = await File.ReadAllLinesAsync(status.FilePath!).ConfigureAwait(false);
+            }
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(endReason, Is.Null);
+                Assert.That(lines, Has.Length.GreaterThan(1));
+                Assert.That(lines[^1], Does.Contain("\"hex\":\"04 00 30 00\""), "LAN_LOGOFF is the last command.");
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
     public void AddMobaWinUiIoAndNetworkServices_ResolvesInterfaceAliases()
     {
         var provider = CreateNetworkServiceProvider();

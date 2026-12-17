@@ -236,7 +236,7 @@ public static class MobaWinUiServiceCollectionExtensions
             Environment.GetCommandLineArgs()));
         services.AddSingleton<SimulatedZ21Registry>();
         services.AddSingleton<SimulatedZ21LogFile>();
-        services.AddSingleton<ISimulatedZ21LogFileStatus>(sp => sp.GetRequiredService<SimulatedZ21LogFile>());
+        services.AddSingleton<SimulatedZ21LogFileStatus>();
         services.AddSingleton<IUdpClientWrapper>(sp => CreateZ21Transport(sp));
         services.AddSingleton<IZ21DiscoveryService>(sp => new SimulatedZ21DiscoveryService(
             sp.GetRequiredService<Z21TransportPolicy>(),
