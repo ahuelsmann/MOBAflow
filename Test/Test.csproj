@@ -70,6 +70,9 @@
         <None Update="TestData\Recording\**">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
+        <None Include="..\MOBAflow\Samples\simulated-layout.json" Link="TestFile\simulated-layout.json">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
         <None Include="..\MOBAdisplay\test.png" Link="TestFile\MOBAdisplay\test.png">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>

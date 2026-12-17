@@ -42,6 +42,9 @@
     <None Include="..\..\Test\TestData\Recording\**" Link="TestData\Recording\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="..\..\MOBAflow\Samples\simulated-layout.json" Link="TestFile\simulated-layout.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="..\..\Test\TestFile\solution.json" Link="TestFile\solution.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

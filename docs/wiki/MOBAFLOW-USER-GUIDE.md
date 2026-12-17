@@ -134,6 +134,24 @@ and never sends anything to the network.
   change. Signals with extended accessory commands are not simulated yet: their
   commands are recorded but change nothing.
 
+**Try it with the sample solution.** The MOBAflow folder contains
+`Samples\simulated-layout.json`: one locomotive (address 3) and the journey **North to
+South** with three stops, already assigned to the simulated Z21.
+
+1. Copy the file to a folder of your own, because MOBAflow saves changes into the file
+   you open. Start MOBAflow with `--z21-simulator-only` and open the copy with **Open**.
+2. Drive **Sample Locomotive** in **Train Control** and watch its speed under
+   **Monitor > Simulated Z21 > Active State**.
+3. Under **Feedback Injection**, enter **InPort** 1 and press **Occupied**. The journey
+   moves from **North Station** to **Lakeside**; **Journey Map** shows it.
+4. Press **Free**, wait until the timer filter allows the next count (10 seconds in
+   the shipped settings) and press **Occupied** again. The journey moves to **South
+   Station**.
+
+InPort counts survive a restart. To run the journey again from the first stop, use
+**Journey options > Reset all InPort counters** in the **Event Manager**, then select
+the journey and press **Reset** in the command bar at the top of the main window.
+
 ## Main areas
 
 ### Overview and Monitor

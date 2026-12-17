@@ -51,6 +51,8 @@ the version tags follow [Semantic Versioning](https://semver.org/).
   decoded log with the reason for every refused command. **Occupied** and **Free**
   report a feedback input (InPort 1–160) like a real track contact, so journeys
   and counters run without a layout (#476).
+- A sample solution for the simulated Z21, `Samples\simulated-layout.json` in the
+  MOBAflow folder, with one locomotive and a journey that advances on InPort 1 (#476).
 - One runtime and one Z21 connection per project of the loaded solution; projects
   run concurrently with isolated feedback, counters and remote commands.
 - Per-project Z21 assignment with the solution page's Z21 Finder and duplicate
