@@ -205,11 +205,10 @@ public partial class Z21
                 }
 
                 reportEpoch = _feedbackConnectionEpoch;
-                _freshFeedbackGroupsOnConnection.Add(groupNumber);
-                isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
-                isReconnectSync = _reconnectSyncPendingGroups.Remove(groupNumber);
-                _feedbackStatesByGroup.TryGetValue(groupNumber, out var previousState);
-                previousState ??= [];
+                isFirstReportForGroup = !_reportedFeedbackGroups.Contains(groupNumber);
+                isReconnectSync = _reconnectSyncPendingGroups.Contains(groupNumber);
+                _feedbackStatesByGroup.TryGetValue(groupNumber, out var existingState);
+                var previousState = existingState ?? [];
 
                 if (isReconnectSync)
                 {
@@ -227,7 +226,6 @@ public partial class Z21
                     .OrderByDescending(activeInPorts.Contains)
                     .ThenBy(inPort => inPort)
                     .ToArray();
-                _feedbackStatesByGroup[groupNumber] = activeInPorts;
             }
 
             foreach (var inPort in stationaryReconnectPorts)
@@ -263,6 +261,32 @@ public partial class Z21
                         FeedbackReleased?.Invoke(inPort, correlationId);
                     }
 
+                    // Commit each edge only after delivery so a disconnect mid-report never caches
+                    // undelivered rising edges and wrongly treats them as stationary on reconnect.
+                    lock (_feedbackStateSync)
+                    {
+                        if (!_feedbackStatesByGroup.TryGetValue(groupNumber, out var groupState))
+                        {
+                            groupState = [];
+                            _feedbackStatesByGroup[groupNumber] = groupState;
+                        }
+
+                        if (isActive)
+                        {
+                            groupState.Add(inPort);
+                        }
+                        else
+                        {
+                            groupState.Remove(inPort);
+                        }
+
+                        if (!_acceptingRBusReports || _feedbackConnectionEpoch != reportEpoch)
+                        {
+                            _reconnectSyncPendingGroups.Add(groupNumber);
+                            return;
+                        }
+                    }
+
                     _logger.LogDebug(
                         "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
                         inPort,
@@ -272,6 +296,19 @@ public partial class Z21
             finally
             {
                 t_activeRBusReportEpoch = previousReportEpoch;
+            }
+
+            lock (_feedbackStateSync)
+            {
+                if (!_acceptingRBusReports || _feedbackConnectionEpoch != reportEpoch)
+                {
+                    return;
+                }
+
+                _feedbackStatesByGroup.TryAdd(groupNumber, []);
+                _freshFeedbackGroupsOnConnection.Add(groupNumber);
+                _reportedFeedbackGroups.Add(groupNumber);
+                _reconnectSyncPendingGroups.Remove(groupNumber);
             }
 
             if ((isFirstReportForGroup || isReconnectSync) && IsFeedbackReportEpochCurrent(reportEpoch))

@@ -199,7 +199,7 @@ public sealed partial class InPortCounterService
             _inputRevisions[inPort] = _inputRevisions.GetValueOrDefault(inPort) + 1;
             if (hadOccupancy && inPort <= int.MaxValue)
             {
-                _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
+                var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: false);
                 _pendingCounts.Enqueue(new PendingPublication(
                     null,
                     new FeedbackStateChangedEvent(
@@ -207,7 +207,8 @@ public sealed partial class InPortCounterService
                         IsActive: false,
                         Guid.NewGuid(),
                         IsInvalidated: true,
-                        ProjectId: ResolveCurrentProjectIdLocked())));
+                        ProjectId: ResolveCurrentProjectIdLocked()),
+                    OccupancyGuard: orderGuard));
             }
         }
 

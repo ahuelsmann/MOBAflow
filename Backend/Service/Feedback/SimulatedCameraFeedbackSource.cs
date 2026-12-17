@@ -40,11 +40,12 @@ public sealed class SimulatedCameraFeedbackSource(FeedbackSourceConfig config, T
 
         // Coalesce consecutive frames of the same continuous camera pass regardless of whether
         // recognition labels refine mid-pass; callers can supply passId to distinguish back-to-back tracks.
+        var hasExplicitPassId = !string.IsNullOrWhiteSpace(passId);
         var signature = !isPresent
             ? string.Empty
-            : string.IsNullOrWhiteSpace(passId)
-                ? "present"
-                : $"pass:{passId.Trim()}";
+            : hasExplicitPassId
+                ? $"pass:{passId!.Trim()}"
+                : "present";
 
         SubmitFrame(
             technicalChannel,
@@ -53,7 +54,8 @@ public sealed class SimulatedCameraFeedbackSource(FeedbackSourceConfig config, T
             bindings => ResolveLabels(distinctLabels, bindings),
             isPresent: isPresent,
             isReconnectSnapshot: isReconnectSnapshot,
-            correlationId: correlationId);
+            correlationId: correlationId,
+            persistPassUntilDeparture: isPresent && hasExplicitPassId);
     }
 
     private static FeedbackVehicleIdentity ResolveLabels(

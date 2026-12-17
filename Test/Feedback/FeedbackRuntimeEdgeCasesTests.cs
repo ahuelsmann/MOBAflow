@@ -3670,6 +3670,262 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         }
     }
 
+    [Test]
+    public static async Task SharedInPort_DelayedCameraClearBehindBusyCountedSubscriber_DoesNotOverrideLaterRBusOccupied()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 2, 0, 0, TimeSpan.Zero));
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        SimulatedCameraFeedbackSource? camSource = null;
+        var composer = new FeedbackSourceComposer(
+            z21,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(camProvider, source => camSource = (SimulatedCameraFeedbackSource)source)]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "SharedRaceBlock",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var interlocking = new InterlockingRuntimeService(z21, eventBus, timeProvider, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(new InterlockingDefinition { Blocks = [block] }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "SharedRaceProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-shared",
+                    Name = "Z21 Shared",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "6", InPort = 2, AllowSharedInPort = true }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-shared",
+                    Name = "Cam Shared",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "z-1", InPort = 2, AllowSharedInPort = true }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        // Seed both Z21 channel 6 and camera initial Clear so InPort 2 starts confirmed Free.
+        udp.RaiseReceived([0x0F, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        camSource!.SubmitDetection("z-1", Array.Empty<string>(), sequence: 1, isPresent: false);
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Free).ConfigureAwait(false);
+
+        var countedEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseCounted = new ManualResetEventSlim();
+        counters.Counted += (_, obs) =>
+        {
+            if (obs.InPort == 1)
+            {
+                countedEntered.TrySetResult();
+                releaseCounted.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+
+        // Stall _pendingCounts drain inside a slow Counted subscriber for InPort 1.
+        var busyDrainTask = Task.Run(() => counters.SimulateFeedback(1));
+        await countedEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        try
+        {
+            // Camera occupies and then clears InPort 2 into _pendingCounts behind the stalled Counted loop.
+            camSource!.SubmitDetection("z-1", (string[])["BR 218"], sequence: 2, isPresent: true);
+            camSource!.SubmitDetection("z-1", Array.Empty<string>(), sequence: 3, isPresent: false);
+
+            // While camera clear is still queued, Z21 R-BUS reports channel 6 occupied through Z21EventPipeline.
+            byte[] rbusPort6Active = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            udp.RaiseReceived(rbusPort6Active);
+            await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        }
+        finally
+        {
+            releaseCounted.Set();
+        }
+
+        await busyDrainTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        // Drain a fresh event on InterlockingRuntimeService to flush any remaining bus work items.
+        await interlocking.SynchronizeAsync().ConfigureAwait(false);
+
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+    }
+
+    [Test]
+    public static async Task Z21_DisconnectInterruptingMultiPortRBusReport_DoesNotSuppressReconnectCountForUndeliveredPorts()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+
+        var interruptedOnce = false;
+        z21.Received += feedback =>
+        {
+            if (!interruptedOnce && feedback.InPort == 1)
+            {
+                interruptedOnce = true;
+                z21.MarkFeedbackReconnectPending();
+            }
+        };
+
+        // Both port 1 and port 2 rise in one report; disconnect interrupts right after port 1.
+        byte[] ports1And2Active = [0x0F, 0x00, 0x80, 0x00, 0x00, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        udp.RaiseReceived(ports1And2Active);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.Zero);
+        }
+
+        // After reconnect, port 1 stays stationary (no double-count) while undelivered port 2 rises and counts.
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        udp.RaiseReceived(ports1And2Active);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(1UL));
+        }
+    }
+
+    [Test]
+    public static async Task MobaRuntimeService_SimulateFeedbackDuringProjectSwitchStoreLoad_DoesNotIncrementNextProjectStore()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var projectA = new Project { Name = "Project A" };
+        var projectB = new Project { Name = "Project B" };
+        var storeA = new InMemoryCounterStore();
+        var blockingStoreB = new BlockingLoadStore();
+        using var counters = TestRuntimes.Counters(
+            z21.Object,
+            settings,
+            eventBus: eventBus,
+            projectStoreFactory: id => id == projectB.Id ? blockingStoreB : storeA);
+        using var runtime = TestRuntimes.Create(
+            z21.Object,
+            counters,
+            new TestRuntimeOptions { Settings = settings, EventBus = eventBus });
+
+        await runtime.ActivateProjectAsync(projectA).ConfigureAwait(false);
+
+        var switchTask = runtime.ActivateProjectAsync(projectB);
+        await blockingStoreB.LoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Project A is still _activeProjectContext while Project B's store is loading; simulation must be rejected.
+        await runtime.SimulateFeedbackAsync(1).ConfigureAwait(false);
+        var statusDuringSwitch = runtime.Current.StatusText;
+
+        blockingStoreB.CompleteLoad(new Dictionary<uint, ulong> { [1] = 5 });
+        await switchTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var countAfterSwitch = counters.GetSnapshot().Single(c => c.InPort == 1).Count;
+
+        // Once Project B is fully active, simulation increments Project B cleanly.
+        await runtime.SimulateFeedbackAsync(1).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(statusDuringSwitch, Does.StartWith("Error:"));
+            Assert.That(countAfterSwitch, Is.EqualTo(5UL));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(6UL));
+        }
+    }
+
+    [Test]
+    public static void SimulatedCamera_ExplicitPassId_StaysSuppressedPastCoalescingWindowUntilDeparture()
+    {
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 2, 0, 0, TimeSpan.Zero));
+        var provider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        using var cam = (SimulatedCameraFeedbackSource)provider.Create(new FeedbackSourceConfig(
+            "cam-long-pass",
+            "Cam Long Pass",
+            FeedbackSourceType.Camera,
+            SimulatedCameraFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "z-1", InPort = 1 }],
+            Array.Empty<FeedbackVehicleBinding>(),
+            TimeSpan.FromSeconds(1),
+            "fp-long-pass"));
+
+        var observations = new List<FeedbackRawObservation>();
+        cam.ObservationProduced += observations.Add;
+
+        cam.SubmitDetection("z-1", Array.Empty<string>(), sequence: 1, passId: "track-42");
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+        cam.SubmitDetection("z-1", (string[])["BR 218"], sequence: 2, passId: "track-42");
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+        cam.SubmitDetection("z-1", (string[])["BR 218"], sequence: 3, passId: "track-42");
+
+        // Departure allows the same passId to be counted fresh; a distinct passId also counts fresh.
+        cam.ReportDeparture("z-1");
+        cam.SubmitDetection("z-1", (string[])["BR 218"], sequence: 4, passId: "track-42");
+        cam.SubmitDetection("z-1", (string[])["ICE 3"], sequence: 5, passId: "track-43");
+
+        Assert.That(observations, Has.Count.EqualTo(3));
+    }
+
+    private sealed class CapturingProvider(
+        IFeedbackSourceProvider inner,
+        Action<IFeedbackSource> onCreated) : IFeedbackSourceProvider
+    {
+        public string ProviderKey => inner.ProviderKey;
+        public FeedbackSourceType SourceType => inner.SourceType;
+
+        public IFeedbackSource Create(FeedbackSourceConfig config)
+        {
+            var created = inner.Create(config);
+            onCreated(created);
+            return created;
+        }
+    }
+
+    private sealed class BlockingLoadStore : IInPortCounterStore
+    {
+        private readonly TaskCompletionSource<IReadOnlyDictionary<uint, ulong>> _loadTcs =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource LoadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IReadOnlyDictionary<uint, ulong>> LoadAsync(CancellationToken cancellationToken = default)
+        {
+            LoadStarted.TrySetResult();
+            return _loadTcs.Task.WaitAsync(cancellationToken);
+        }
+
+        public void CompleteLoad(IReadOnlyDictionary<uint, ulong> counts) => _loadTcs.TrySetResult(counts);
+
+        public Task SaveAsync(IReadOnlyDictionary<uint, ulong> counts, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);

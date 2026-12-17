@@ -149,6 +149,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             if (_channelStates.TryGetValue(channelKey, out var state))
             {
                 state.StationarySignature = null;
+                state.IsExplicitPassActive = false;
             }
 
             if (Capabilities.SupportsOccupancyState)
@@ -204,7 +205,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         Func<IReadOnlyList<FeedbackVehicleBinding>, FeedbackVehicleIdentity> resolveIdentity,
         bool isPresent = true,
         bool isReconnectSnapshot = false,
-        Guid? correlationId = null)
+        Guid? correlationId = null,
+        bool persistPassUntilDeparture = false)
     {
         ArgumentNullException.ThrowIfNull(resolveIdentity);
 
@@ -244,6 +246,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             {
                 state.LastAcceptedSequence = sequence;
                 state.StationarySignature = null;
+                state.IsExplicitPassActive = false;
                 if (!Capabilities.SupportsOccupancyState)
                 {
                     return;
@@ -271,11 +274,16 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             else
             {
                 var nowUtc = _timeProvider.GetUtcNow();
-                if (!isReconnectSnapshot &&
-                    _coalescingWindow > TimeSpan.Zero &&
-                    state.LastAcceptedAtUtc is { } lastAccepted &&
-                    (nowUtc - lastAccepted) < _coalescingWindow &&
-                    string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase))
+                var sameSignature = string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase);
+                var withinCoalescingWindow = !isReconnectSnapshot
+                    && _coalescingWindow > TimeSpan.Zero
+                    && state.LastAcceptedAtUtc is { } lastAccepted
+                    && (nowUtc - lastAccepted) < _coalescingWindow;
+                var suppressExplicitPass = !isReconnectSnapshot
+                    && persistPassUntilDeparture
+                    && state.IsExplicitPassActive
+                    && sameSignature;
+                if (suppressExplicitPass || (withinCoalescingWindow && sameSignature))
                 {
                     state.LastAcceptedSequence = sequence;
                     return;
@@ -284,6 +292,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.LastAcceptedSequence = sequence;
                 state.LastAcceptedAtUtc = nowUtc;
                 state.StationarySignature = signature;
+                state.IsExplicitPassActive = persistPassUntilDeparture;
 
                 mappedPorts = ports;
                 identity = resolveIdentity(_vehicleBindings);
@@ -406,5 +415,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         public DateTimeOffset? LastAcceptedAtUtc { get; set; }
 
         public string? StationarySignature { get; set; }
+
+        public bool IsExplicitPassActive { get; set; }
     }
 }

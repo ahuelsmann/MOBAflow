@@ -17,6 +17,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 {
     private const int RecentCorrelationCacheCapacity = 256;
     private readonly Lock _sync = new();
+    private readonly Lock _occupancyPublishSync = new();
     private readonly IFeedbackSourceComposer _sourceComposer;
     private readonly AppSettings _settings;
     private readonly TimeProvider _timeProvider;
@@ -25,6 +26,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
     private readonly Dictionary<uint, long> _nonQueuedOccupancySeqByPort = [];
+    private readonly Dictionary<uint, long> _queuedOccupancySeqByPort = [];
     private readonly Queue<(uint InPort, Guid CorrelationId)> _recentZ21CorrelationOrder = new();
     private readonly HashSet<(uint InPort, Guid CorrelationId)> _recentZ21Correlations = [];
     private readonly Queue<PendingPublication> _pendingCounts = new();
@@ -217,17 +219,46 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     /// Injects a normalized simulated occupancy observation directly into the unified feedback pipeline
     /// without mutating live interlocking occupancy state or calling Z21 hardware diagnostics.
     /// </summary>
-    public void SimulateFeedback(int inPort)
+    public void SimulateFeedback(int inPort) =>
+        SimulateFeedback(inPort, expectedProjectId: null);
+
+    internal void SimulateFeedback(int inPort, Guid? expectedProjectId)
     {
         if (inPort < 1 || inPort > 512)
         {
             throw new ArgumentOutOfRangeException(nameof(inPort), "InPort must be between 1 and 512.");
         }
 
+        var observation = new FeedbackRawObservation(
+            "__simulated__",
+            FeedbackSourceType.Occupancy,
+            checked((uint)inPort),
+            FeedbackVehicleIdentity.None,
+            Guid.NewGuid());
+
+        bool startPublishing;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_counters.ContainsKey(checked((uint)inPort)))
+            if (_switchingProject)
+            {
+                throw new InvalidOperationException("InPort counters are switching projects.");
+            }
+
+            if (_projectStoreFactory is not null && _counterProjectId is null)
+            {
+                throw new InvalidOperationException("No project counter store is active.");
+            }
+
+            if (expectedProjectId is { } expected
+                && ((_projectStoreFactory is not null && _counterProjectId != expected)
+                    || _configuredProjectId != expected))
+            {
+                throw new InvalidOperationException(
+                    "Project switch in progress; simulated feedback rejected for stale project context.");
+            }
+
+            if (!_counters.ContainsKey(observation.InPort))
             {
                 var rangeText = _settings.Counter.CountOfFeedbackPoints <= 0
                     ? "no feedback points configured"
@@ -236,23 +267,21 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                     nameof(inPort),
                     $"InPort {inPort} is outside the configured feedback inventory ({rangeText}).");
             }
+
+            EnqueueOrAcceptObservationLocked(registration: null, observation);
+            startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
+            if (startPublishing) _publishingCounts = true;
         }
 
-        var correlationId = Guid.NewGuid();
-        var observation = new FeedbackRawObservation(
-            "__simulated__",
-            FeedbackSourceType.Occupancy,
-            checked((uint)inPort),
-            FeedbackVehicleIdentity.None,
-            correlationId);
-
-        OnObservationProducedCore(registration: null, observation);
+        if (startPublishing)
+        {
+            PublishPendingCounts();
+        }
     }
 
     private void OnObservationProducedCore(ActiveSourceRegistration? registration, FeedbackRawObservation observation)
     {
         ArgumentNullException.ThrowIfNull(observation);
-        DateTimeOffset nowUtc;
         bool startPublishing;
         lock (_sync)
         {
@@ -275,29 +304,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 return;
             }
 
-            nowUtc = _timeProvider.GetUtcNow();
-
-            if (!_initialized)
-            {
-                var inPort = observation.InPort;
-                if (!_loadFailed)
-                {
-                    _feedbackBeforeLoad.Enqueue((registration, observation, nowUtc,
-                        _inputRevisions.GetValueOrDefault(inPort)));
-                    return;
-                }
-
-                // Persistence counting stays disabled on load failure, while raw whistle/track-plan activations keep flowing.
-                var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
-                EnqueueObservationBusEventLocked(
-                    CreateReceivedEvent(observation, inPort),
-                    guard,
-                    registration);
-            }
-            else
-            {
-                AcceptObservationLocked(observation, nowUtc, registration);
-            }
+            EnqueueOrAcceptObservationLocked(registration, observation);
 
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing) _publishingCounts = true;
@@ -307,6 +314,32 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         {
             PublishPendingCounts();
         }
+    }
+
+    private void EnqueueOrAcceptObservationLocked(ActiveSourceRegistration? registration, FeedbackRawObservation observation)
+    {
+        var nowUtc = _timeProvider.GetUtcNow();
+
+        if (!_initialized)
+        {
+            var inPort = observation.InPort;
+            if (!_loadFailed)
+            {
+                _feedbackBeforeLoad.Enqueue((registration, observation, nowUtc,
+                    _inputRevisions.GetValueOrDefault(inPort)));
+                return;
+            }
+
+            // Persistence counting stays disabled on load failure, while raw whistle/track-plan activations keep flowing.
+            var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
+            EnqueueObservationBusEventLocked(
+                CreateReceivedEvent(observation, inPort),
+                guard,
+                registration);
+            return;
+        }
+
+        AcceptObservationLocked(observation, nowUtc, registration);
     }
 
     private void EnqueueObservationBusEventLocked(
@@ -434,10 +467,9 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                     PublishSnapshotChanged();
                 }
 
-                if (shouldPublishBusEvent && next.BusEvent is { } busEvent
-                    && IsBusDispatchCurrent(next.SourceRegistration, next.Guard, occupancyGuard: null))
+                if (shouldPublishBusEvent && next.BusEvent is { } busEvent)
                 {
-                    PublishBusEvent(busEvent);
+                    DispatchBusEventIfCurrent(busEvent, next.SourceRegistration, next.Guard, next.OccupancyGuard);
                 }
             }
         }
@@ -461,12 +493,34 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         OccupancyOrderGuard? occupancyGuard)
     {
         enqueueBusDispatch(() =>
+            DispatchBusEventIfCurrent(busEvent, sourceRegistration, observationGuard, occupancyGuard));
+    }
+
+    private void DispatchBusEventIfCurrent(
+        IEvent busEvent,
+        ActiveSourceRegistration? sourceRegistration,
+        ObservationGuard? observationGuard,
+        OccupancyOrderGuard? occupancyGuard)
+    {
+        if (busEvent is FeedbackStateChangedEvent || occupancyGuard is not null)
         {
-            if (IsBusDispatchCurrent(sourceRegistration, observationGuard, occupancyGuard))
+            // Serialize state-change validation + bus publication across _pendingCounts and
+            // Z21EventPipeline so an older delayed clear can never land after a newer occupied state.
+            lock (_occupancyPublishSync)
             {
-                PublishBusEvent(busEvent);
+                if (IsBusDispatchCurrent(sourceRegistration, observationGuard, occupancyGuard))
+                {
+                    PublishBusEvent(busEvent);
+                }
             }
-        });
+
+            return;
+        }
+
+        if (IsBusDispatchCurrent(sourceRegistration, observationGuard, occupancyGuard))
+        {
+            PublishBusEvent(busEvent);
+        }
     }
 
     private bool IsBusDispatchCurrent(
@@ -480,15 +534,17 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 && !_switchingProject
                 && sourceRegistration is not { IsDetached: true }
                 && (observationGuard is not { } obsGuard || IsGuardCurrentLocked(obsGuard))
-                && (occupancyGuard is not { } occGuard || IsQueuedOccupancyCurrentLocked(occGuard));
+                && (occupancyGuard is not { } occGuard || IsOccupancyOrderCurrentLocked(occGuard));
         }
     }
 
-    private bool IsQueuedOccupancyCurrentLocked(OccupancyOrderGuard guard) =>
+    private bool IsOccupancyOrderCurrentLocked(OccupancyOrderGuard guard) =>
         !_disposed
         && !_switchingProject
         && guard.OccupancyEpoch == _occupancyEpoch
-        && guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort);
+        && (guard.IsQueued
+            ? guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort)
+            : guard.QueuedSequence == _queuedOccupancySeqByPort.GetValueOrDefault(guard.InPort));
 
     private bool IsGuardCurrentLocked(ObservationGuard guard) =>
         !_disposed
@@ -577,6 +633,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
             _nonQueuedOccupancySeqByPort.Clear();
+            _queuedOccupancySeqByPort.Clear();
             _recentZ21CorrelationOrder.Clear();
             _recentZ21Correlations.Clear();
             _journeyFeedbackHandler = null;
@@ -611,9 +668,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         FeedbackCountedObservation? Counted,
         IEvent? BusEvent,
         ObservationGuard? Guard = null,
-        ActiveSourceRegistration? SourceRegistration = null);
+        ActiveSourceRegistration? SourceRegistration = null,
+        OccupancyOrderGuard? OccupancyGuard = null);
 
     private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);
 
-    private readonly record struct OccupancyOrderGuard(uint InPort, long OccupancyEpoch, long NonQueuedSequence);
+    private readonly record struct OccupancyOrderGuard(
+        uint InPort,
+        long OccupancyEpoch,
+        long NonQueuedSequence,
+        long QueuedSequence,
+        bool IsQueued);
 }

@@ -59,6 +59,7 @@ public sealed partial class InPortCounterService
                 _occupiedMappingsByPort.Clear();
                 _clearMappingsByPort.Clear();
                 _nonQueuedOccupancySeqByPort.Clear();
+                _queuedOccupancySeqByPort.Clear();
                 _recentZ21CorrelationOrder.Clear();
                 _recentZ21Correlations.Clear();
                 _store = store;
@@ -210,6 +211,7 @@ public sealed partial class InPortCounterService
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
             _nonQueuedOccupancySeqByPort.Clear();
+            _queuedOccupancySeqByPort.Clear();
             _recentZ21CorrelationOrder.Clear();
             _recentZ21Correlations.Clear();
             _occupancyEpoch++;
@@ -312,7 +314,6 @@ public sealed partial class InPortCounterService
             .ToHashSet();
         foreach (var inPort in portsToReconcile.Order())
         {
-            _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
             EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
         }
 
@@ -434,18 +435,11 @@ public sealed partial class InPortCounterService
             AddContributor(_configuredOccupancyContributorsByPort, inPort, contributor);
 
             var enqueue = registration.EnqueueBusDispatch;
-            OccupancyOrderGuard? orderGuard = enqueue is not null
-                ? new OccupancyOrderGuard(inPort, _occupancyEpoch, _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort))
-                : null;
-
             if (occupancy.IsOccupied)
             {
                 RemoveContributor(_clearMappingsByPort, inPort, contributor);
                 AddContributor(_occupiedMappingsByPort, inPort, contributor);
-                if (enqueue is null)
-                {
-                    _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
-                }
+                var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: enqueue is not null);
 
                 var sourceType = ResolveEffectiveSourceTypeLocked(inPort, registration.Source.SourceType);
                 var isZ21Backed = IsPortZ21BackedLocked(inPort, registration.Source is Z21OccupancyFeedbackSource);
@@ -465,7 +459,8 @@ public sealed partial class InPortCounterService
                     _pendingCounts.Enqueue(new PendingPublication(
                         null,
                         occupiedEvent,
-                        SourceRegistration: registration));
+                        SourceRegistration: registration,
+                        OccupancyGuard: orderGuard));
                 }
             }
             else
@@ -477,10 +472,7 @@ public sealed partial class InPortCounterService
                     return;
                 }
 
-                if (enqueue is null)
-                {
-                    _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
-                }
+                var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: enqueue is not null);
 
                 var allConfiguredClear = _configuredOccupancyContributorsByPort.TryGetValue(inPort, out var configured)
                     && _clearMappingsByPort.TryGetValue(inPort, out var clearSet)
@@ -512,7 +504,8 @@ public sealed partial class InPortCounterService
                     _pendingCounts.Enqueue(new PendingPublication(
                         null,
                         clearEvent,
-                        SourceRegistration: registration));
+                        SourceRegistration: registration,
+                        OccupancyGuard: orderGuard));
                 }
             }
 
@@ -581,11 +574,6 @@ public sealed partial class InPortCounterService
         {
             RemoveSourceContributors(_occupiedMappingsByPort, inPort, sourceInstanceId);
             RemoveSourceContributors(_clearMappingsByPort, inPort, sourceInstanceId);
-            if (enqueueBusDispatch is null)
-            {
-                _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
-            }
-
             EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch);
         }
     }
@@ -610,9 +598,7 @@ public sealed partial class InPortCounterService
             return;
         }
 
-        var orderGuard = enqueueBusDispatch is not null
-            ? new OccupancyOrderGuard(inPort, _occupancyEpoch, _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort))
-            : (OccupancyOrderGuard?)null;
+        var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: enqueueBusDispatch is not null);
 
         FeedbackStateChangedEvent reconciledEvent;
         if (_occupiedMappingsByPort.TryGetValue(inPort, out var remainingOccupied) && remainingOccupied.Count > 0)
@@ -660,7 +646,31 @@ public sealed partial class InPortCounterService
             return;
         }
 
-        _pendingCounts.Enqueue(new PendingPublication(null, reconciledEvent));
+        _pendingCounts.Enqueue(new PendingPublication(null, reconciledEvent, OccupancyGuard: orderGuard));
+    }
+
+    private OccupancyOrderGuard NextOccupancyOrderGuardLocked(uint inPort, bool isQueued)
+    {
+        if (isQueued)
+        {
+            var queuedSequence = _queuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
+            _queuedOccupancySeqByPort[inPort] = queuedSequence;
+            return new OccupancyOrderGuard(
+                inPort,
+                _occupancyEpoch,
+                _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort),
+                queuedSequence,
+                IsQueued: true);
+        }
+
+        var nonQueuedSequence = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
+        _nonQueuedOccupancySeqByPort[inPort] = nonQueuedSequence;
+        return new OccupancyOrderGuard(
+            inPort,
+            _occupancyEpoch,
+            nonQueuedSequence,
+            _queuedOccupancySeqByPort.GetValueOrDefault(inPort),
+            IsQueued: false);
     }
 
     private static bool ContributorSetsEqual(

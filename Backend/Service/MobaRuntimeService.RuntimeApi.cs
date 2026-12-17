@@ -501,7 +501,8 @@ public sealed partial class MobaRuntimeService
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_activeProjectContext == null)
+        var activeProjectId = _activeProjectContext?.ActiveProject.Id;
+        if (activeProjectId is not { } expectedProjectId)
         {
             _statusText = "Error: No active project. Load or select a project first.";
             PublishSnapshot();
@@ -510,7 +511,7 @@ public sealed partial class MobaRuntimeService
 
         try
         {
-            _inPortCounters.SimulateFeedback(inPort);
+            _inPortCounters.SimulateFeedback(inPort, expectedProjectId);
             _statusText = $"Simulated feedback for InPort {inPort}";
         }
         catch (Exception ex)
