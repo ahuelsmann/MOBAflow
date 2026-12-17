@@ -150,6 +150,7 @@ public sealed partial class InPortCounterService
     {
         bool startPublishing;
         List<Z21OccupancyFeedbackSource> z21SourcesToSeed = [];
+        List<SimulatedFeedbackSourceBase> simulatedOccupancySourcesToSeed = [];
         HashSet<uint> addedPorts;
         lock (_sync)
         {
@@ -161,6 +162,11 @@ public sealed partial class InPortCounterService
                 z21SourcesToSeed = _activeSources
                     .Select(entry => entry.Source)
                     .OfType<Z21OccupancyFeedbackSource>()
+                    .ToList();
+                simulatedOccupancySourcesToSeed = _activeSources
+                    .Select(entry => entry.Source)
+                    .OfType<SimulatedFeedbackSourceBase>()
+                    .Where(source => source.Capabilities.SupportsOccupancyState)
                     .ToList();
             }
 
@@ -180,6 +186,11 @@ public sealed partial class InPortCounterService
         foreach (var z21Source in z21SourcesToSeed)
         {
             z21Source.SeedInitialOccupancy(addedPorts);
+        }
+
+        foreach (var simSource in simulatedOccupancySourcesToSeed)
+        {
+            simSource.SeedCurrentOccupancy(addedPorts);
         }
 
         PublishSnapshotChanged();

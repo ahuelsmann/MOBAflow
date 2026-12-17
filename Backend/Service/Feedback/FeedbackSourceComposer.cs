@@ -20,7 +20,8 @@ public sealed record FeedbackSourceBindingPlan(
     IReadOnlyList<FeedbackVehicleBinding> VehicleBindings,
     Func<IFeedbackSource> CreateSource,
     IReadOnlyList<FeedbackPortMapping>? PortMappings = null,
-    Func<Action, bool>? EnqueueBusDispatch = null);
+    Func<Action, bool>? EnqueueBusDispatch = null,
+    string? OccupancyContributorKey = null);
 
 /// <summary>
 /// Resolves active <see cref="IFeedbackSource"/> plans for a project from registered providers or the default Z21 fallback.
@@ -146,7 +147,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     vehicleBindings,
                     "feedback.duplicate_source_instance",
                     $"Duplicate feedback source instance '{instanceId}'.",
-                    validMappings));
+                    validMappings,
+                    occupancyContributorKey: $"__faulted-dup__#{plans.Count}:{instanceId}"));
                 continue;
             }
 
@@ -170,7 +172,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             }
 
             if (string.Equals(instanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal) ||
-                string.Equals(instanceId, "__simulated__", StringComparison.Ordinal))
+                string.Equals(instanceId, "__simulated__", StringComparison.Ordinal) ||
+                instanceId.StartsWith("__faulted-dup__#", StringComparison.Ordinal))
             {
                 plans.Add(CreateFaultedPlan(
                     instanceId,
@@ -192,6 +195,19 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     vehicleBindings,
                     "feedback.invalid_port_mapping",
                     $"Feedback source '{displayName}' contains an invalid null port mapping.",
+                    validMappings));
+                continue;
+            }
+
+            if (definition.PortMappings.Any(mapping => string.IsNullOrWhiteSpace(mapping.TechnicalChannel)))
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.invalid_technical_channel",
+                    $"Feedback source '{displayName}' contains a port mapping without a technical channel.",
                     validMappings));
                 continue;
             }
@@ -461,7 +477,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         IReadOnlyList<FeedbackVehicleBinding> vehicleBindings,
         string errorCode,
         string errorMessage,
-        IReadOnlyList<FeedbackPortMapping>? portMappings = null)
+        IReadOnlyList<FeedbackPortMapping>? portMappings = null,
+        string? occupancyContributorKey = null)
     {
         var builder = new StringBuilder("fault:")
             .Append((int)sourceType).Append('|');
@@ -478,7 +495,9 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             fingerprint,
             vehicleBindings,
             () => new NullFeedbackSource(instanceId, displayName, sourceType, health),
-            portMappings);
+            portMappings,
+            EnqueueBusDispatch: null,
+            OccupancyContributorKey: occupancyContributorKey);
     }
 
     private static string ComputeConfigFingerprint(

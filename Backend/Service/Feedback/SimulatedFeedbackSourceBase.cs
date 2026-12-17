@@ -151,6 +151,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.StationarySignature = null;
                 state.IsExplicitPassActive = false;
                 state.LastAcceptedBySignature.Clear();
+                state.ActiveSignatures.Clear();
             }
 
             if (Capabilities.SupportsOccupancyState)
@@ -165,6 +166,56 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                             inPort,
                             IsOccupied: false,
                             correlation,
+                            channelKey),
+                        Health: null,
+                        ConnectionEpoch: _connectionEpoch));
+                    shouldDrain = true;
+                }
+            }
+        }
+
+        if (shouldDrain)
+        {
+            DrainNotifications();
+        }
+    }
+
+    internal void SeedCurrentOccupancy(IReadOnlySet<uint> onlyInPorts)
+    {
+        if (!Capabilities.SupportsOccupancyState || onlyInPorts.Count == 0)
+        {
+            return;
+        }
+
+        var shouldDrain = false;
+        lock (_sync)
+        {
+            if (_disposed || _currentHealth.State != FeedbackSourceConnectionState.Connected)
+            {
+                return;
+            }
+
+            foreach (var (channelKey, mappedPorts) in _channelToInPorts)
+            {
+                if (!_channelStates.TryGetValue(channelKey, out var state) || state.StationarySignature is null)
+                {
+                    continue;
+                }
+
+                foreach (var inPort in mappedPorts)
+                {
+                    if (!onlyInPorts.Contains(inPort))
+                    {
+                        continue;
+                    }
+
+                    _pendingNotifications.Enqueue((
+                        Observation: null,
+                        Occupancy: new FeedbackOccupancyChanged(
+                            SourceInstanceId,
+                            inPort,
+                            IsOccupied: true,
+                            Guid.NewGuid(),
                             channelKey),
                         Health: null,
                         ConnectionEpoch: _connectionEpoch));
@@ -249,6 +300,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.StationarySignature = null;
                 state.IsExplicitPassActive = false;
                 state.LastAcceptedBySignature.Clear();
+                state.ActiveSignatures.Clear();
                 if (!Capabilities.SupportsOccupancyState)
                 {
                     return;
@@ -259,7 +311,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 emitOccupancy = true;
                 occupancyValue = false;
             }
-            else if (isReconnectSnapshot && string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase))
+            else if (isReconnectSnapshot && state.ActiveSignatures.Contains(signature))
             {
                 state.LastAcceptedSequence = sequence;
                 if (!Capabilities.SupportsOccupancyState)
@@ -294,6 +346,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.LastAcceptedSequence = sequence;
                 state.StationarySignature = signature;
                 state.IsExplicitPassActive = persistPassUntilDeparture;
+                state.ActiveSignatures.Add(signature);
                 if (_coalescingWindow > TimeSpan.Zero)
                 {
                     PruneExpiredSignatures(state.LastAcceptedBySignature, nowUtc, _coalescingWindow);
@@ -448,6 +501,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         public long LastAcceptedSequence { get; set; } = long.MinValue;
 
         public Dictionary<string, DateTimeOffset> LastAcceptedBySignature { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public HashSet<string> ActiveSignatures { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public string? StationarySignature { get; set; }
 

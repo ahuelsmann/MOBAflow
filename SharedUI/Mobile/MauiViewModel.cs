@@ -1039,10 +1039,13 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             RefreshSignalBoxElements(_runtimeProjection.MergeCachedAspects(snapshot.SignalBoxElements));
         }
 
-        if (ShouldApplyLocalProjectSnapshot() && MatchesSelectedProject(snapshot))
+        if (!IsRemoteFeedbackStreamReachable && ShouldApplyLocalProjectSnapshot() && MatchesSelectedProject(snapshot))
         {
             ApplyFeedbackSources(snapshot.FeedbackSources);
+        }
 
+        if (ShouldApplyLocalProjectSnapshot() && MatchesSelectedProject(snapshot))
+        {
             if (snapshot.LocomotiveFleet.Count > 0)
             {
                 CacheRemoteLocomotiveFleet(snapshot.LocomotiveFleet);
@@ -1100,7 +1103,8 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             ApplyBestAvailableLocomotiveFleet();
         }
 
-        if (_mobileRuntimeCoordinator.PreferRemoteRuntime && MatchesSelectedProject(snapshot))
+        if ((_mobileRuntimeCoordinator.PreferRemoteRuntime || IsRemoteFeedbackStreamReachable)
+            && MatchesSelectedProject(snapshot))
         {
             ApplyFeedbackSources(snapshot.FeedbackSources);
         }
@@ -1115,6 +1119,9 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
                 "Solution sync when snapshot has signals but no locomotive fleet");
         }
     }
+
+    private bool IsRemoteFeedbackStreamReachable =>
+        IsMobaflowConnectionEnabled && IsRestApiReachable && IsRuntimeHubConnected;
 
     private bool MatchesSelectedProject(MobaRuntimeSnapshot snapshot) =>
         _projectContext.SelectedProject?.Model.Id is not { } selectedProjectId

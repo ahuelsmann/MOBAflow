@@ -18,4 +18,5 @@ public sealed record FeedbackCountedObservation(
     FeedbackVehicleIdentity VehicleIdentity,
     long Generation = 0,
     long InputRevision = 0,
-    long MappingRevision = 0);
+    long MappingRevision = 0,
+    long VehicleBindingRevision = 0);

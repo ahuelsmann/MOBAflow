@@ -24,6 +24,8 @@ public sealed partial class MauiViewModel
 
     private bool _mobaflowSessionWasActive;
 
+    private bool _remoteFeedbackStreamWasReachable;
+
     private bool _mobaflowConnectInProgress;
 
     private const int MobaflowConnectMaxAttempts = 3;
@@ -274,6 +276,10 @@ public sealed partial class MauiViewModel
         var sessionStarted = !wasActive && mobaflowSessionActive;
         _mobaflowSessionWasActive = mobaflowSessionActive;
 
+        var feedbackStreamReachable = IsRemoteFeedbackStreamReachable;
+        var feedbackStreamEnded = _remoteFeedbackStreamWasReachable && !feedbackStreamReachable;
+        _remoteFeedbackStreamWasReachable = feedbackStreamReachable;
+
         _mobileRuntimeCoordinator.SetMobaflowSessionActive(mobaflowSessionActive);
         _mobileRuntimeCoordinator.SetLocalZ21Connected(ResolveLocalZ21ConnectedForCoordinator());
         _eventBus.Publish(new RuntimeCommandAvailabilityChangedEvent());
@@ -284,6 +290,10 @@ public sealed partial class MauiViewModel
             RunInBackground(ActivateLocalProjectForZ21OnlyAsync(), "Activate cached project after MOBAflow session ended");
             ApplyBestAvailableSignalBoxElements();
             ApplyBestAvailableLocomotiveFleet();
+        }
+
+        if (feedbackStreamEnded)
+        {
             ApplyFeedbackSources(MatchesSelectedProject(_runtimeSnapshots.Current)
                 ? _runtimeSnapshots.Current.FeedbackSources
                 : []);

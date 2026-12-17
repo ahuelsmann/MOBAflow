@@ -26,7 +26,12 @@ public sealed class SimulatedRfidFeedbackSource(FeedbackSourceConfig config, Tim
         bool isReconnectSnapshot = false,
         Guid? correlationId = null)
     {
-        var normalizedTag = string.IsNullOrWhiteSpace(tagId) ? string.Empty : tagId.Trim();
+        if (string.IsNullOrWhiteSpace(tagId))
+        {
+            return;
+        }
+
+        var normalizedTag = tagId.Trim();
         SubmitFrame(
             technicalChannel,
             sequence,

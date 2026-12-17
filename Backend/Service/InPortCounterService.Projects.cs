@@ -118,13 +118,27 @@ public sealed partial class InPortCounterService
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var (toDispose, toUpdateBindings, toSeedOccupancy, changed) = ReconcileSourcesLocked(project, seedRetainedOccupancy);
+            // Apply updated vehicle bindings while _sync (and any caller's JourneyManager._stateSync)
+            // is held so new journey rules never evaluate an observation resolved against old bindings.
+            foreach (var (source, bindings) in toUpdateBindings)
+            {
+                try
+                {
+                    source.UpdateVehicleBindings(bindings);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    LogFeedbackProviderLifecycleFailed(_logger, ex, source.SourceInstanceId, "update bindings");
+                }
+            }
+
             var startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing)
             {
                 _publishingCounts = true;
             }
 
-            return new ReconciledSourcesWork(toDispose, toUpdateBindings, toSeedOccupancy, changed, startPublishing);
+            return new ReconciledSourcesWork(toDispose, toSeedOccupancy, changed, startPublishing);
         }
     }
 
@@ -139,18 +153,6 @@ public sealed partial class InPortCounterService
         try
         {
             DisposeSourcesIsolated(work.ToDispose);
-
-            foreach (var (source, bindings) in work.ToUpdateBindings)
-            {
-                try
-                {
-                    source.UpdateVehicleBindings(bindings);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    LogFeedbackProviderLifecycleFailed(_logger, ex, source.SourceInstanceId, "update bindings");
-                }
-            }
 
             foreach (var z21Source in work.ToSeedOccupancy)
             {
@@ -175,7 +177,6 @@ public sealed partial class InPortCounterService
 
     internal sealed record ReconciledSourcesWork(
         List<IFeedbackSource> ToDispose,
-        List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> ToUpdateBindings,
         List<Z21OccupancyFeedbackSource> ToSeedOccupancy,
         bool Changed,
         bool StartPublishing);
@@ -240,7 +241,7 @@ public sealed partial class InPortCounterService
             entry => (entry.SourceInstanceId, entry.ConfigFingerprint),
             entry => entry);
         var retainedKeys = new HashSet<(string SourceInstanceId, string ConfigFingerprint)>();
-        var retainedNonZ21SourceIds = new HashSet<string>(StringComparer.Ordinal);
+        var retainedNonZ21ContributorKeys = new HashSet<string>(StringComparer.Ordinal);
         var nextEntries = new List<ActiveSourceRegistration>(plans.Count);
         var changed = toDispose.Count > 0;
 
@@ -265,7 +266,7 @@ public sealed partial class InPortCounterService
                     }
                     else
                     {
-                        retainedNonZ21SourceIds.Add(existing.SourceInstanceId);
+                        retainedNonZ21ContributorKeys.Add(existing.ContributorKey);
                     }
                 }
 
@@ -282,6 +283,19 @@ public sealed partial class InPortCounterService
             nextEntries.Add(entry);
             changed = true;
         }
+
+        var nextBindingsFingerprint = ComputeVehicleBindingsFingerprint(
+            plans.Count > 0 ? plans[0].VehicleBindings : []);
+        if (!isProjectSwitch
+            && project is not null
+            && _configuredProjectId == project.Id
+            && _lastVehicleBindingsFingerprint is not null
+            && !string.Equals(_lastVehicleBindingsFingerprint, nextBindingsFingerprint, StringComparison.Ordinal))
+        {
+            _vehicleBindingRevision++;
+        }
+
+        _lastVehicleBindingsFingerprint = nextBindingsFingerprint;
 
         var retiredObservedPorts = new HashSet<uint>();
         var remappedInPorts = new HashSet<uint>();
@@ -307,16 +321,16 @@ public sealed partial class InPortCounterService
                 foreach (var inPort in observedPorts)
                 {
                     var hadOccupied = _occupiedMappingsByPort.TryGetValue(inPort, out var occSet)
-                        && occSet.Any(c => string.Equals(c.SourceInstanceId, existing.SourceInstanceId, StringComparison.Ordinal));
+                        && occSet.Any(c => string.Equals(c.SourceInstanceId, existing.ContributorKey, StringComparison.Ordinal));
                     var hadClear = _clearMappingsByPort.TryGetValue(inPort, out var clearSet)
-                        && clearSet.Any(c => string.Equals(c.SourceInstanceId, existing.SourceInstanceId, StringComparison.Ordinal));
+                        && clearSet.Any(c => string.Equals(c.SourceInstanceId, existing.ContributorKey, StringComparison.Ordinal));
                     if (hadOccupied || hadClear)
                     {
                         retiredObservedPorts.Add(inPort);
                     }
 
-                    RemoveSourceContributors(_occupiedMappingsByPort, inPort, existing.SourceInstanceId);
-                    RemoveSourceContributors(_clearMappingsByPort, inPort, existing.SourceInstanceId);
+                    RemoveSourceContributors(_occupiedMappingsByPort, inPort, existing.ContributorKey);
+                    RemoveSourceContributors(_clearMappingsByPort, inPort, existing.ContributorKey);
                 }
 
                 changed = true;
@@ -368,7 +382,7 @@ public sealed partial class InPortCounterService
             EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
         }
 
-        if (seedRetainedOccupancy && !isProjectSwitch && retainedNonZ21SourceIds.Count > 0)
+        if (seedRetainedOccupancy && !isProjectSwitch && retainedNonZ21ContributorKeys.Count > 0)
         {
             foreach (var inPort in observedPorts.Order())
             {
@@ -379,9 +393,9 @@ public sealed partial class InPortCounterService
 
                 var hasRetainedNonZ21State =
                     (_occupiedMappingsByPort.TryGetValue(inPort, out var occSet)
-                        && occSet.Any(c => retainedNonZ21SourceIds.Contains(c.SourceInstanceId)))
+                        && occSet.Any(c => retainedNonZ21ContributorKeys.Contains(c.SourceInstanceId)))
                     || (_clearMappingsByPort.TryGetValue(inPort, out var clearSet)
-                        && clearSet.Any(c => retainedNonZ21SourceIds.Contains(c.SourceInstanceId)));
+                        && clearSet.Any(c => retainedNonZ21ContributorKeys.Contains(c.SourceInstanceId)));
                 if (hasRetainedNonZ21State)
                 {
                     EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
@@ -421,6 +435,7 @@ public sealed partial class InPortCounterService
 
         registration = new ActiveSourceRegistration(
             plan.SourceInstanceId,
+            plan.OccupancyContributorKey ?? plan.SourceInstanceId,
             plan.ConfigFingerprint,
             plan.SourceType,
             source,
@@ -585,7 +600,7 @@ public sealed partial class InPortCounterService
 
             if (health.State != FeedbackSourceConnectionState.Connected)
             {
-                InvalidateSourceOccupancyLocked(registration.SourceInstanceId, registration.EnqueueBusDispatch);
+                InvalidateSourceOccupancyLocked(registration.ContributorKey, registration.EnqueueBusDispatch);
             }
 
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
@@ -758,7 +773,7 @@ public sealed partial class InPortCounterService
                     AddContributor(
                         _configuredOccupancyContributorsByPort,
                         mapping.InPort,
-                        CreateContributor(entry.SourceInstanceId, NormalizeSourceChannel(entry.Source, mapping.TechnicalChannel)));
+                        CreateContributor(entry.ContributorKey, NormalizeSourceChannel(entry.Source, mapping.TechnicalChannel)));
                 }
             }
         }
@@ -773,14 +788,14 @@ public sealed partial class InPortCounterService
         if (!string.IsNullOrWhiteSpace(rawChannel))
         {
             contributor = CreateContributor(
-                registration.SourceInstanceId,
+                registration.ContributorKey,
                 NormalizeSourceChannel(registration.Source, rawChannel));
             return true;
         }
 
         if (registration.PortMappings is null)
         {
-            contributor = CreateContributor(registration.SourceInstanceId, string.Empty);
+            contributor = CreateContributor(registration.ContributorKey, string.Empty);
             return true;
         }
 
@@ -793,7 +808,7 @@ public sealed partial class InPortCounterService
 
         if (matchingChannels.Length == 1)
         {
-            contributor = CreateContributor(registration.SourceInstanceId, matchingChannels[0]);
+            contributor = CreateContributor(registration.ContributorKey, matchingChannels[0]);
             return true;
         }
 
@@ -803,7 +818,7 @@ public sealed partial class InPortCounterService
             return false;
         }
 
-        contributor = CreateContributor(registration.SourceInstanceId, string.Empty);
+        contributor = CreateContributor(registration.ContributorKey, string.Empty);
         return true;
     }
 
@@ -836,7 +851,7 @@ public sealed partial class InPortCounterService
         foreach (var contributor in active)
         {
             var entry = _activeSources.FirstOrDefault(e =>
-                string.Equals(e.SourceInstanceId, contributor.SourceInstanceId, StringComparison.Ordinal));
+                string.Equals(e.ContributorKey, contributor.SourceInstanceId, StringComparison.Ordinal));
             if (entry is null)
             {
                 continue;
@@ -872,7 +887,7 @@ public sealed partial class InPortCounterService
         foreach (var contributor in active)
         {
             var sourceType = _activeSources
-                .FirstOrDefault(e => string.Equals(e.SourceInstanceId, contributor.SourceInstanceId, StringComparison.Ordinal))
+                .FirstOrDefault(e => string.Equals(e.ContributorKey, contributor.SourceInstanceId, StringComparison.Ordinal))
                 ?.Source.SourceType;
             if (sourceType == FeedbackSourceType.Occupancy)
             {
@@ -986,8 +1001,30 @@ public sealed partial class InPortCounterService
         defaultEntry.PortMappings = refreshed;
     }
 
+    private static string ComputeVehicleBindingsFingerprint(IReadOnlyList<FeedbackVehicleBinding> bindings)
+    {
+        if (bindings.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var builder = new System.Text.StringBuilder();
+        foreach (var binding in bindings
+                     .OrderBy(b => b.SourceType)
+                     .ThenBy(b => b.RawIdentifier, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(b => b.LocomotiveId))
+        {
+            builder.Append(binding.SourceType is { } st ? (int)st : -1).Append('|')
+                .Append(binding.RawIdentifier?.Length ?? 0).Append(':').Append(binding.RawIdentifier).Append('|')
+                .Append(binding.LocomotiveId.ToString("N")).Append(';');
+        }
+
+        return builder.ToString();
+    }
+
     private sealed class ActiveSourceRegistration(
         string sourceInstanceId,
+        string contributorKey,
         string configFingerprint,
         FeedbackSourceType configuredSourceType,
         IFeedbackSource source,
@@ -998,6 +1035,7 @@ public sealed partial class InPortCounterService
         Action<FeedbackSourceHealth> onHealth)
     {
         public string SourceInstanceId { get; } = sourceInstanceId;
+        public string ContributorKey { get; } = contributorKey;
         public string ConfigFingerprint { get; } = configFingerprint;
         public FeedbackSourceType ConfiguredSourceType { get; } = configuredSourceType;
         public IFeedbackSource Source { get; } = source;

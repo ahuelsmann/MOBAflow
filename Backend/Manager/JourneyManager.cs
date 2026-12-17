@@ -233,6 +233,7 @@ public partial class JourneyManager : IJourneyManager
                                 && args.VehicleIdentity.LocomotiveId == item.RequiredLocomotiveId))).ToArray();
                     if (events.Length == 0) continue;
                     state.LastFeedbackTime = TimeZoneInfo.ConvertTime(args.ObservedAtUtc, _timeProvider.LocalTimeZone).DateTime;
+                    state.LastFeedbackObservedAtUtc = args.ObservedAtUtc;
                     matches.Add((journey, state, events, state.Snapshot(), _project));
                 }
             }
@@ -408,6 +409,7 @@ public partial class JourneyManager : IJourneyManager
             state.CurrentStationId = station?.Id;
             state.CurrentStationName = station?.Name ?? string.Empty;
             state.LastFeedbackTime = null;
+            state.LastFeedbackObservedAtUtc = null;
             state.RunId = Guid.NewGuid();
             state.ResetVersion++;
             _executionCoordinator.CancelOwner(journey.Id);

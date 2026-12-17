@@ -3124,7 +3124,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Free).ConfigureAwait(false);
 
         await z21.DisconnectAsync().ConfigureAwait(false);
-        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Unknown).ConfigureAwait(false);
         Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
 
         // Simulate late all-clear R-BUS frame arriving after disconnect before socket teardown completes.
@@ -4191,6 +4191,552 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         timeProvider.Advance(TimeSpan.FromSeconds(6));
         rfid.SubmitTagRead("ANT-1", "TAG-A", sequence: 5);
         Assert.That(observations, Has.Count.EqualTo(3));
+    }
+
+    [Test]
+    public static async Task UpdateProjectAsync_AppliesVehicleBindingsAtomicallyWithJourneyRules()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 30, 0, TimeSpan.Zero));
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        var createdSources = new System.Collections.Concurrent.ConcurrentBag<SimulatedRfidFeedbackSource>();
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(rfidProvider, s => createdSources.Add((SimulatedRfidFeedbackSource)s))]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var workflowTriggered = 0;
+        var workflowService = new Mock<IWorkflowService>();
+        workflowService
+            .Setup(s => s.ExecuteAsync(It.IsAny<WorkflowExecutionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkflowExecutionRequest, CancellationToken>((_, _) => Interlocked.Increment(ref workflowTriggered))
+            .ReturnsAsync((WorkflowExecutionRequest req, CancellationToken _) => new WorkflowExecutionResult
+            {
+                ExecutionId = Guid.NewGuid(),
+                WorkflowId = req.Workflow.Id,
+                SourceCorrelationId = req.SourceCorrelationId,
+                Status = WorkflowExecutionStatus.Succeeded
+            });
+
+        using var runtime = TestRuntimes.Create(
+            z21.Object,
+            counters,
+            new TestRuntimeOptions { Settings = settings, EventBus = eventBus, WorkflowService = workflowService.Object });
+
+        var locoA = new Locomotive { Name = "Loco A", DigitalAddress = 3 };
+        var locoB = new Locomotive { Name = "Loco B", DigitalAddress = 5 };
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "BindingMismatchGuard" };
+        var projectId = Guid.NewGuid();
+        var journeyId = Guid.NewGuid();
+
+        static JourneyEvent[] BuildLocoEvents(Guid locoId, Guid workflowId) =>
+            Enumerable.Range(1, 50)
+                .Select(c => new JourneyEvent { InPort = 1, Count = (ulong)c, RequiredLocomotiveId = locoId, WorkflowId = workflowId, Enabled = true })
+                .ToArray();
+
+        // Pre-edit: TAG-1 resolves to locoA while journey expects locoB.
+        var initialProject = new Project
+        {
+            Id = projectId,
+            Name = "AtomicBindingEdit",
+            Locomotives = [locoA, locoB],
+            Workflows = [workflow],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-bind",
+                    Name = "Binding RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+                }
+            ],
+            FeedbackVehicleBindings =
+            [
+                new FeedbackVehicleBinding { SourceType = FeedbackSourceType.Rfid, RawIdentifier = "TAG-1", LocomotiveId = locoA.Id }
+            ],
+            Journeys =
+            [
+                new Journey
+                {
+                    Id = journeyId,
+                    Name = "Atomic Binding Journey",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan { Events = [.. BuildLocoEvents(locoB.Id, workflow.Id)] }
+                }
+            ]
+        };
+
+        // Post-edit: TAG-1 resolves to locoB while journey expects locoA.
+        var updatedProject = new Project
+        {
+            Id = projectId,
+            Name = "AtomicBindingEdit",
+            Locomotives = [locoA, locoB],
+            Workflows = [workflow],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-bind",
+                    Name = "Binding RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+                }
+            ],
+            FeedbackVehicleBindings =
+            [
+                new FeedbackVehicleBinding { SourceType = FeedbackSourceType.Rfid, RawIdentifier = "TAG-1", LocomotiveId = locoB.Id }
+            ],
+            Journeys =
+            [
+                new Journey
+                {
+                    Id = journeyId,
+                    Name = "Atomic Binding Journey",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan { Events = [.. BuildLocoEvents(locoA.Id, workflow.Id)] }
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(initialProject).ConfigureAwait(false);
+        var rfid = createdSources.Single();
+
+        using var stopEmit = new CancellationTokenSource();
+        var emitTask = Task.Run(() =>
+        {
+            long seq = 1;
+            while (!stopEmit.IsCancellationRequested && seq <= 45)
+            {
+                rfid.SubmitTagRead("ANT-1", "TAG-1", sequence: seq);
+                seq++;
+                Thread.SpinWait(500);
+            }
+        });
+
+        await Task.Delay(5).ConfigureAwait(false);
+        await runtime.UpdateProjectAsync(updatedProject).ConfigureAwait(false);
+        await stopEmit.CancelAsync().ConfigureAwait(false);
+        await emitTask.ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(createdSources, Has.Count.EqualTo(1), "Retained source must update bindings in place.");
+            Assert.That(Volatile.Read(ref workflowTriggered), Is.Zero);
+        }
+    }
+
+    [Test]
+    public static async Task Z21_DisconnectSplittingMultipleExplicitSourcesOnSameChannel_CountsMissedSourceOnReconnectWithoutDoubleCountingFirst()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "SplitDeliveryProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-a",
+                    Name = "Z21 A",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 2 }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-b",
+                    Name = "Z21 B",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 3 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+
+        var splitOnce = false;
+        counters.Counted += (_, obs) =>
+        {
+            // Disconnect fires synchronously after z21-a delivers InPort 2, before z21-b handles the event.
+            if (!splitOnce && obs.InPort == 2)
+            {
+                splitOnce = true;
+                z21.MarkFeedbackReconnectPending();
+            }
+        };
+
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(1UL));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 3).Count, Is.Zero);
+        }
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(1UL), "Already-counted mapping must not double-count.");
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 3).Count, Is.EqualTo(1UL), "Missed mapping must count on reconnect.");
+        }
+    }
+
+    [Test]
+    public static async Task DuplicateSourceDefinition_WhoseFaultIdMatchesRealSourceId_KeepsOccupancyContributorsDistinct()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var camPrimary = new ControllableSource("reader", FeedbackSourceType.Camera);
+        using var camCollidingId = new ControllableSource("reader#duplicate-1", FeedbackSourceType.Camera);
+        var sources = new Dictionary<string, IFeedbackSource>(StringComparer.Ordinal)
+        {
+            ["reader"] = camPrimary,
+            ["reader#duplicate-1"] = camCollidingId
+        };
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new LookupProvider("cam-lookup", FeedbackSourceType.Camera, sources)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "DistinctFaultIdentityBlock",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var interlocking = new InterlockingRuntimeService(z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(new InterlockingDefinition { Blocks = [block] }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "FaultIdentityCollision",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "reader",
+                    Name = "Primary",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = "cam-lookup",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "z-1", InPort = 1, AllowSharedInPort = true }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "reader",
+                    Name = "Duplicate",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = "cam-lookup",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ch-1", InPort = 1, AllowSharedInPort = true }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "reader#duplicate-1",
+                    Name = "Colliding Real Source",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = "cam-lookup",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ch-1", InPort = 1, AllowSharedInPort = true }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        camPrimary.EmitOccupancy(1, isOccupied: false, channel: "z-1");
+        camCollidingId.EmitOccupancy(1, isOccupied: false, channel: "ch-1");
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+    }
+
+    [Test]
+    public static void SimulatedRfid_EmptyOrWhitespaceTag_IsRejectedWithoutAdvancingCounterOrSequence()
+    {
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 30, 0, TimeSpan.Zero));
+        var provider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        using var rfid = (SimulatedRfidFeedbackSource)provider.Create(new FeedbackSourceConfig(
+            "rfid-empty",
+            "RFID Empty",
+            FeedbackSourceType.Rfid,
+            SimulatedRfidFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "CH1", InPort = 1 }],
+            Array.Empty<FeedbackVehicleBinding>(),
+            TimeSpan.Zero,
+            "fp-empty"));
+
+        var observations = new List<FeedbackRawObservation>();
+        rfid.ObservationProduced += observations.Add;
+
+        rfid.SubmitTagRead("CH1", null, sequence: 10);
+        rfid.SubmitTagRead("CH1", "   ", sequence: 11);
+        Assert.That(observations, Is.Empty);
+
+        // Sequence 10 must still be accepted because blank reads never mutated LastAcceptedSequence.
+        rfid.SubmitTagRead("CH1", "TAG-1", sequence: 10);
+        Assert.That(observations, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public static void SimulatedRfid_ReconnectReplaysMultipleStationaryTags_SuppressesAllStillPresentTagsUntilDeparture()
+    {
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 30, 0, TimeSpan.Zero));
+        var provider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        using var rfid = (SimulatedRfidFeedbackSource)provider.Create(new FeedbackSourceConfig(
+            "rfid-multi-stationary",
+            "RFID Multi Stationary",
+            FeedbackSourceType.Rfid,
+            SimulatedRfidFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "CH1", InPort = 1 }],
+            Array.Empty<FeedbackVehicleBinding>(),
+            TimeSpan.FromSeconds(5),
+            "fp-multi-stationary"));
+
+        var observations = new List<FeedbackRawObservation>();
+        rfid.ObservationProduced += observations.Add;
+
+        rfid.SubmitTagRead("CH1", "TAG-A", sequence: 1);
+        rfid.SubmitTagRead("CH1", "TAG-B", sequence: 2);
+        Assert.That(observations, Has.Count.EqualTo(2));
+
+        rfid.SetHealth(FeedbackSourceConnectionState.Disconnected);
+        rfid.SetHealth(FeedbackSourceConnectionState.Connected);
+
+        rfid.SubmitTagRead("CH1", "TAG-A", sequence: 3, isReconnectSnapshot: true);
+        rfid.SubmitTagRead("CH1", "TAG-B", sequence: 4, isReconnectSnapshot: true);
+        Assert.That(observations, Has.Count.EqualTo(2));
+
+        rfid.ReportDeparture("CH1");
+        rfid.SubmitTagRead("CH1", "TAG-A", sequence: 5);
+        Assert.That(observations, Has.Count.EqualTo(3));
+    }
+
+    [Test]
+    public static async Task ExpandFeedbackPoints_RestoresActiveCameraOccupancyWithoutIncrementingCounter()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 30, 0, TimeSpan.Zero));
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        SimulatedCameraFeedbackSource? cam = null;
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(camProvider, s => cam = (SimulatedCameraFeedbackSource)s)]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "CameraRestoreBlock",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 3, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 3, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var interlocking = new InterlockingRuntimeService(z21.Object, eventBus, timeProvider, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(new InterlockingDefinition { Blocks = [block] }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "CameraExpandRestore",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-restore",
+                    Name = "Camera Restore",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "z-3", InPort = 3 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        cam!.SubmitDetection("z-3", (string[])["BR 218"], sequence: 1, passId: "pass-hold");
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 3).Count, Is.EqualTo(1UL));
+
+        // Shrink inventory past InPort 3 -> removed and invalidated.
+        settings.Counter.CountOfFeedbackPoints = 2;
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Unknown).ConfigureAwait(false);
+
+        // Expand inventory back to 4 -> camera occupancy restores without incrementing the new counter.
+        settings.Counter.CountOfFeedbackPoints = 4;
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 3).Count, Is.Zero);
+    }
+
+    [Test]
+    public static async Task FeedbackSourceComposer_BlankTechnicalChannel_EmitsFaultAndRetainsSharedMapping()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 30, 0, TimeSpan.Zero));
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[rfidProvider]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "BlankChannelFault",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-blank",
+                    Name = "Blank Reader",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "   ", InPort = 1 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        var status = counters.GetSourceStatuses().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(status.State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
+            Assert.That(status.ErrorCode, Is.EqualTo("feedback.invalid_technical_channel"));
+        }
+    }
+
+    [Test]
+    public static async Task JourneyManager_DstFallbackRepeatedHour_PreservesExactUtcArrivalInJourneyStationReachedEvent()
+    {
+        var fallbackRule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31),
+            TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 29),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 3, 0, 0), 10, 25));
+        var dstZone = TimeZoneInfo.CreateCustomTimeZone(
+            "Test-Fallback-TZ",
+            TimeSpan.FromHours(1),
+            "Test Fallback",
+            "Standard",
+            "Daylight",
+            (TimeZoneInfo.AdjustmentRule[])[fallbackRule]);
+
+        // 2026-10-25 00:30 UTC is the FIRST 02:30 local occurrence (+02:00, not standard 02:30 +01:00 = 01:30Z).
+        var firstOccurrenceUtc = new DateTimeOffset(2026, 10, 25, 0, 30, 0, TimeSpan.Zero);
+        var clock = new FixedZoneTimeProvider(firstOccurrenceUtc, dstZone);
+
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var counters = new InPortCounterService(
+            new FeedbackSourceComposer(z21.Object, settings, Array.Empty<IFeedbackSourceProvider>()),
+            settings,
+            clock,
+            NullLogger<InPortCounterService>.Instance,
+            InPortCounterPersistence.InMemory,
+            eventBus);
+        var stop1 = new Station { Name = "Start" };
+        var stop2 = new Station { Name = "Next" };
+        var stopAction = new WorkflowAction
+        {
+            Type = Moba.Domain.Enum.ActionType.ChangeJourneyStop,
+            ChangeJourneyStop = new ChangeJourneyStopActionPayload { MoveToNextStop = false, TargetStationId = stop2.Id }
+        };
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "AdvanceStop", Actions = [stopAction] };
+        var workflowService = new Mock<IWorkflowService>();
+        workflowService
+            .Setup(s => s.ExecuteAsync(It.IsAny<WorkflowExecutionRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (WorkflowExecutionRequest req, CancellationToken ct) =>
+            {
+                await TestWorkflowServices.ChangeJourneyStop().ExecuteAsync(stopAction, req.Context, ct).ConfigureAwait(false);
+                return new WorkflowExecutionResult
+                {
+                    ExecutionId = Guid.NewGuid(),
+                    WorkflowId = req.Workflow.Id,
+                    SourceCorrelationId = req.SourceCorrelationId,
+                    Status = WorkflowExecutionStatus.Succeeded
+                };
+            });
+        using var runtime = TestRuntimes.Create(
+            z21.Object,
+            counters,
+            new TestRuntimeOptions { Settings = settings, EventBus = eventBus, WorkflowService = workflowService.Object });
+
+        var reached = new List<JourneyStationReachedEvent>();
+        eventBus.Subscribe<JourneyStationReachedEvent>(reached.Add);
+
+        var project = new Project
+        {
+            Name = "DstProject",
+            Workflows = [workflow],
+            Journeys =
+            [
+                new Journey
+                {
+                    Name = "DST Express",
+                    IsActive = true,
+                    Stations = [stop1, stop2],
+                    EventPlan = new JourneyEventPlan
+                    {
+                        Events = [new JourneyEvent { InPort = 1, Count = 1, WorkflowId = workflow.Id, Enabled = true }]
+                    }
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        await runtime.SimulateFeedbackAsync(1).ConfigureAwait(false);
+        await WaitUntilAsync(() => reached.Count == 1).ConfigureAwait(false);
+
+        Assert.That(reached[0].OccurredAt.ToUniversalTime(), Is.EqualTo(firstOccurrenceUtc));
+    }
+
+    private sealed class LookupProvider(
+        string key,
+        FeedbackSourceType type,
+        IReadOnlyDictionary<string, IFeedbackSource> sources) : IFeedbackSourceProvider
+    {
+        public string ProviderKey => key;
+        public FeedbackSourceType SourceType => type;
+        public IFeedbackSource Create(FeedbackSourceConfig config) => sources[config.SourceInstanceId];
+    }
+
+    private sealed class FixedZoneTimeProvider(DateTimeOffset utcNow, TimeZoneInfo localTimeZone) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => localTimeZone;
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
     private sealed class CapturingProvider(

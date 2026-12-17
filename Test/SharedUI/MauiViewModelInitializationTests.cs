@@ -231,9 +231,11 @@ internal sealed partial class MauiViewModelInitializationTests
         dependencies.PhotoUploadMock
             .Setup(service => service.HealthCheckAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(true);
+        var hubConnected = true;
+        var remoteZ21Connected = true;
         var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
-        hubClientMock.SetupGet(client => client.IsConnected).Returns(true);
-        hubClientMock.SetupGet(client => client.HasActiveHost).Returns(true);
+        hubClientMock.SetupGet(client => client.IsConnected).Returns(() => hubConnected);
+        hubClientMock.SetupGet(client => client.HasActiveHost).Returns(() => remoteZ21Connected);
         var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
 
@@ -254,8 +256,31 @@ internal sealed partial class MauiViewModelInitializationTests
             Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Host Camera (Connected)"));
         }
 
-        // Ending the remote session must refresh FeedbackSources back to local snapshot even without a local project.
+        // Remote Z21 disconnect ends command routing, while reachable MOBAflow module health stays visible.
+        remoteZ21Connected = false;
         viewModel.SetRemoteZ21Connected(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(coordinator.PreferRemoteRuntime, Is.False);
+            Assert.That(viewModel.FeedbackSources, Has.Count.EqualTo(1));
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Host Camera (Connected)"));
+        }
+
+        // Subsequent remote updates still show non-Z21 module health even while remote Z21 stays offline.
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("remote-z21", "Z21 R-BUS", Moba.Domain.FeedbackSourceType.Occupancy, Moba.Domain.FeedbackSourceConnectionState.Disconnected),
+                new FeedbackSourceStatusSnapshot("remote-cam", "Host Camera", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        }));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Z21 R-BUS (Disconnected); Host Camera (Connected)"));
+
+        // Ending the reachable MOBAflow hub stream refreshes FeedbackSources back to the local snapshot.
+        hubConnected = false;
+        viewModel.SetRuntimeHubConnected(false);
 
         using (Assert.EnterMultipleScope())
         {

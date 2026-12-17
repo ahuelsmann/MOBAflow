@@ -44,6 +44,11 @@ public class JourneySessionState
     public DateTime? LastFeedbackTime { get; set; }
 
     /// <summary>
+    /// Exact UTC instant of the last feedback received for this journey, preserved across DST ambiguity.
+    /// </summary>
+    public DateTimeOffset? LastFeedbackObservedAtUtc { get; set; }
+
+    /// <summary>
     /// Indicates whether the runtime evaluates this journey's events (mirrors <c>Journey.IsActive</c>).
     /// </summary>
     public bool IsActive { get; set; }
@@ -59,5 +64,6 @@ public class JourneySessionState
         CurrentStationName = string.Empty;
         CurrentStationId = null;
         LastFeedbackTime = null;
+        LastFeedbackObservedAtUtc = null;
     }
 }
