@@ -486,9 +486,13 @@ internal sealed class ModularFeedbackAcceptanceTests
             Assert.That(statusVm.FeedbackSourcesStatusText, Does.Not.Contain("__default-z21-rbus__"));
         }
 
-        // Transition healthy RFID source -> Disconnected, verify live snapshot updates immediately.
-        rfid.SetHealth(FeedbackSourceConnectionState.Disconnected);
-        Assert.That(statusVm.FeedbackSources[0].State, Is.EqualTo(FeedbackSourceConnectionState.Disconnected));
+        // Transition healthy RFID source -> Disconnected with reason, verify live snapshot and formatted status update.
+        rfid.SetHealth(FeedbackSourceConnectionState.Disconnected, "rfid.port_closed", "COM4 offline");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(statusVm.FeedbackSources[0].State, Is.EqualTo(FeedbackSourceConnectionState.Disconnected));
+            Assert.That(statusVm.FeedbackSourcesStatusText, Does.Contain("Main Station RFID (Disconnected: COM4 offline)"));
+        }
     }
 
     [Test]

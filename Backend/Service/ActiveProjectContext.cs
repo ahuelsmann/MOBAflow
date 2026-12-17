@@ -36,10 +36,22 @@ public sealed class ActiveProjectContext : IDisposable
     /// <summary>
     /// Replaces the master-data snapshot after an editor change; the journey manager keeps its runtime state.
     /// </summary>
-    public void ReplaceDefinitions(Project definitions)
+    public void ReplaceDefinitions(Project definitions) =>
+        ReplaceDefinitions(definitions, onBeforeUnlock: null);
+
+    internal void ReplaceDefinitions(Project definitions, Action? onBeforeUnlock)
     {
         ArgumentNullException.ThrowIfNull(definitions);
-        JourneyManager.UpdateDefinitions(definitions);
+        if (onBeforeUnlock is not null && JourneyManager is JourneyManager concreteManager)
+        {
+            concreteManager.UpdateDefinitions(definitions, onBeforeUnlock);
+        }
+        else
+        {
+            JourneyManager.UpdateDefinitions(definitions);
+            onBeforeUnlock?.Invoke();
+        }
+
         ActiveProject = definitions;
     }
 

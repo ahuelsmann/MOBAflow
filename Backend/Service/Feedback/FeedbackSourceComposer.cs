@@ -116,6 +116,7 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             .Where(source => source is not null && source.IsEnabled)
             .ToArray();
         var collidedPorts = FindUnapprovedSharedInPorts(enabledSources);
+        var conflictingCrossDefinitionChannels = FindConflictingCrossDefinitionChannels(enabledSources);
         var seenInstanceIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var definition in enabledSources)
@@ -145,6 +146,25 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     vehicleBindings,
                     "feedback.duplicate_source_instance",
                     $"Duplicate feedback source instance '{instanceId}'.",
+                    validMappings));
+                continue;
+            }
+
+            var conflictingChannel = (definition.PortMappings ?? [])
+                .Where(mapping => mapping is not null && !string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
+                .Select(mapping => isZ21RBus
+                    ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                    : mapping.TechnicalChannel.Trim())
+                .FirstOrDefault(channel => conflictingCrossDefinitionChannels.Contains((instanceId, channel.ToUpperInvariant())));
+            if (conflictingChannel is not null)
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.duplicate_technical_channel",
+                    $"Technical channel '{conflictingChannel}' is mapped by multiple enabled definitions for '{instanceId}'.",
                     validMappings));
                 continue;
             }
@@ -348,6 +368,51 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             () => new Z21OccupancyFeedbackSource(_z21, config, isDefaultOneToOne: true),
             mappings,
             enqueueBusDispatch);
+    }
+
+    private static HashSet<(string InstanceId, string ChannelUpper)> FindConflictingCrossDefinitionChannels(
+        FeedbackSourceDefinition[] enabledSources)
+    {
+        var definitionIndicesByChannel = new Dictionary<(string InstanceId, string ChannelUpper), HashSet<int>>();
+        for (var i = 0; i < enabledSources.Length; i++)
+        {
+            var source = enabledSources[i];
+            if (source.PortMappings is null)
+            {
+                continue;
+            }
+
+            var instanceId = source.ResolveSourceInstanceId();
+            var isZ21RBus = string.Equals(
+                source.ProviderKey?.Trim(),
+                Z21OccupancyFeedbackSource.ProviderKeyName,
+                StringComparison.OrdinalIgnoreCase);
+
+            foreach (var mapping in source.PortMappings)
+            {
+                if (mapping is null || string.IsNullOrWhiteSpace(mapping.TechnicalChannel))
+                {
+                    continue;
+                }
+
+                var normalized = isZ21RBus
+                    ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                    : mapping.TechnicalChannel.Trim();
+                var key = (instanceId, normalized.ToUpperInvariant());
+                if (!definitionIndicesByChannel.TryGetValue(key, out var indices))
+                {
+                    indices = [];
+                    definitionIndicesByChannel[key] = indices;
+                }
+
+                indices.Add(i);
+            }
+        }
+
+        return definitionIndicesByChannel
+            .Where(pair => pair.Value.Count > 1)
+            .Select(pair => pair.Key)
+            .ToHashSet();
     }
 
     private static HashSet<uint> FindUnapprovedSharedInPorts(FeedbackSourceDefinition[] enabledSources)

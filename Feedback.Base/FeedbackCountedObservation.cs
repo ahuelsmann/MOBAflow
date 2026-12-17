@@ -17,4 +17,5 @@ public sealed record FeedbackCountedObservation(
     Guid CorrelationId,
     FeedbackVehicleIdentity VehicleIdentity,
     long Generation = 0,
-    long InputRevision = 0);
+    long InputRevision = 0,
+    long MappingRevision = 0);

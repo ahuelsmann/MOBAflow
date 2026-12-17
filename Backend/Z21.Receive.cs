@@ -197,6 +197,7 @@ public partial class Z21
             bool isFirstReportForGroup;
             bool isReconnectSync;
             long reportEpoch;
+            long groupUpdateSeq;
             lock (_feedbackStateSync)
             {
                 if (!_acceptingRBusReports)
@@ -205,12 +206,10 @@ public partial class Z21
                 }
 
                 reportEpoch = _feedbackConnectionEpoch;
-                isFirstReportForGroup = !_reportedFeedbackGroups.Contains(groupNumber);
-                isReconnectSync = _reconnectSyncPendingGroups.Contains(groupNumber);
                 _feedbackStatesByGroup.TryGetValue(groupNumber, out var existingState);
-                var previousState = existingState ?? [];
+                var previousState = existingState is null ? [] : existingState.ToHashSet();
 
-                if (isReconnectSync)
+                if (isReconnectSync = _reconnectSyncPendingGroups.Remove(groupNumber))
                 {
                     stationaryReconnectPorts = activeInPorts
                         .Where(previousState.Contains)
@@ -226,29 +225,41 @@ public partial class Z21
                     .OrderByDescending(activeInPorts.Contains)
                     .ThenBy(inPort => inPort)
                     .ToArray();
+
+                // Publish the current group bitmask immediately so concurrent source remapping /
+                // SeedInitialOccupancy reads live hardware state rather than a stale clear snapshot.
+                groupUpdateSeq = ++_feedbackStateSequence;
+                _feedbackStatesByGroup[groupNumber] = activeInPorts;
+                _feedbackGroupUpdateSeq[groupNumber] = groupUpdateSeq;
+                _freshFeedbackGroupsOnConnection.Add(groupNumber);
+                isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
             }
 
             foreach (var inPort in stationaryReconnectPorts)
             {
                 if (!IsFeedbackReportEpochCurrent(reportEpoch))
                 {
+                    RollbackUndeliveredFeedbackEdges(groupNumber, groupUpdateSeq, changedInPorts, activeInPorts, deliveredCount: 0);
                     return;
                 }
 
                 RBusStationaryOccupied?.Invoke(inPort, Guid.NewGuid(), reportEpoch);
             }
 
+            var deliveredCount = 0;
             var previousReportEpoch = t_activeRBusReportEpoch;
             t_activeRBusReportEpoch = reportEpoch;
             try
             {
-                foreach (var inPort in changedInPorts)
+                for (var i = 0; i < changedInPorts.Length; i++)
                 {
                     if (!IsFeedbackReportEpochCurrent(reportEpoch))
                     {
+                        RollbackUndeliveredFeedbackEdges(groupNumber, groupUpdateSeq, changedInPorts, activeInPorts, deliveredCount);
                         return;
                     }
 
+                    var inPort = changedInPorts[i];
                     var isActive = activeInPorts.Contains(inPort);
                     var correlationId = Guid.NewGuid();
                     if (isActive)
@@ -261,31 +272,7 @@ public partial class Z21
                         FeedbackReleased?.Invoke(inPort, correlationId);
                     }
 
-                    // Commit each edge only after delivery so a disconnect mid-report never caches
-                    // undelivered rising edges and wrongly treats them as stationary on reconnect.
-                    lock (_feedbackStateSync)
-                    {
-                        if (!_feedbackStatesByGroup.TryGetValue(groupNumber, out var groupState))
-                        {
-                            groupState = [];
-                            _feedbackStatesByGroup[groupNumber] = groupState;
-                        }
-
-                        if (isActive)
-                        {
-                            groupState.Add(inPort);
-                        }
-                        else
-                        {
-                            groupState.Remove(inPort);
-                        }
-
-                        if (!_acceptingRBusReports || _feedbackConnectionEpoch != reportEpoch)
-                        {
-                            _reconnectSyncPendingGroups.Add(groupNumber);
-                            return;
-                        }
-                    }
+                    deliveredCount = i + 1;
 
                     _logger.LogDebug(
                         "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
@@ -296,19 +283,6 @@ public partial class Z21
             finally
             {
                 t_activeRBusReportEpoch = previousReportEpoch;
-            }
-
-            lock (_feedbackStateSync)
-            {
-                if (!_acceptingRBusReports || _feedbackConnectionEpoch != reportEpoch)
-                {
-                    return;
-                }
-
-                _feedbackStatesByGroup.TryAdd(groupNumber, []);
-                _freshFeedbackGroupsOnConnection.Add(groupNumber);
-                _reportedFeedbackGroups.Add(groupNumber);
-                _reconnectSyncPendingGroups.Remove(groupNumber);
             }
 
             if ((isFirstReportForGroup || isReconnectSync) && IsFeedbackReportEpochCurrent(reportEpoch))
@@ -353,6 +327,38 @@ public partial class Z21
         }
 
         _logger.LogWarning("Unknown message: {Payload}", Z21Protocol.ToHex(content));
+    }
+
+    private void RollbackUndeliveredFeedbackEdges(
+        int groupNumber,
+        long groupUpdateSeq,
+        int[] changedInPorts,
+        HashSet<int> activeInPorts,
+        int deliveredCount)
+    {
+        lock (_feedbackStateSync)
+        {
+            if (_feedbackGroupUpdateSeq.GetValueOrDefault(groupNumber) != groupUpdateSeq
+                || !_feedbackStatesByGroup.TryGetValue(groupNumber, out var groupState))
+            {
+                return;
+            }
+
+            for (var i = deliveredCount; i < changedInPorts.Length; i++)
+            {
+                var port = changedInPorts[i];
+                if (activeInPorts.Contains(port))
+                {
+                    // Revert undelivered rising edges so reconnect treats them as fresh rising edges.
+                    groupState.Remove(port);
+                }
+                else
+                {
+                    // Keep undelivered falling edges occupied so reconnect does not emit false counts.
+                    groupState.Add(port);
+                }
+            }
+        }
     }
     #endregion
 }

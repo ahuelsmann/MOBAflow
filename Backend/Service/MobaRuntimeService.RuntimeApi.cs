@@ -174,8 +174,13 @@ public sealed partial class MobaRuntimeService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        context.ReplaceDefinitions(definitions);
-        await _inPortCounters.ConfigureProjectSourcesAsync(definitions, CancellationToken.None).ConfigureAwait(false);
+        InPortCounterService.ReconciledSourcesWork? reconciledWork = null;
+        // Reconcile source mappings in the same JourneyManager state lock so live observations
+        // can never combine pre-edit source mappings with post-edit journey trigger rules.
+        context.ReplaceDefinitions(
+            definitions,
+            () => reconciledWork = _inPortCounters.BeginProjectSourceUpdate(definitions));
+        await _inPortCounters.CompleteProjectSourceUpdateAsync(reconciledWork!, publishSnapshot: true, CancellationToken.None).ConfigureAwait(false);
         PublishSnapshot();
     }
 

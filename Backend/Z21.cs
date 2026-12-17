@@ -89,11 +89,13 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly Lock _feedbackStateSync = new();
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
+    private readonly Dictionary<int, long> _feedbackGroupUpdateSeq = [];
     private readonly HashSet<int> _reconnectSyncPendingGroups = [];
     private readonly HashSet<int> _reportedFeedbackGroups = [];
     private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];
     private bool _acceptingRBusReports = true;
     private long _feedbackConnectionEpoch;
+    private long _feedbackStateSequence;
     [ThreadStatic]
     private static long? t_activeRBusReportEpoch;
 

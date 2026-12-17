@@ -132,7 +132,10 @@ public partial class JourneyManager : IJourneyManager
     }
 
     /// <inheritdoc />
-    public void UpdateDefinitions(Project definitions)
+    public void UpdateDefinitions(Project definitions) =>
+        UpdateDefinitions(definitions, onBeforeUnlock: null);
+
+    internal void UpdateDefinitions(Project definitions, Action? onBeforeUnlock)
     {
         ArgumentNullException.ThrowIfNull(definitions);
         lock (_stateSync)
@@ -167,6 +170,7 @@ public partial class JourneyManager : IJourneyManager
 
             // Accepted executions keep the snapshot they started with.
             _project = definitions;
+            onBeforeUnlock?.Invoke();
         }
     }
 

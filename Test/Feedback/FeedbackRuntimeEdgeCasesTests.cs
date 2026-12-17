@@ -3892,6 +3892,307 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         Assert.That(observations, Has.Count.EqualTo(3));
     }
 
+    [Test]
+    public static async Task Z21_RemapDuringPausedRBusRisingDelivery_SeedsOccupiedRatherThanStaleClear()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "RemapPausedDeliveryBlock",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var interlocking = new InterlockingRuntimeService(z21, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(new InterlockingDefinition { Blocks = [block] }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "InitialChannelProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-remap",
+                    Name = "Z21 Remap",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "6", InPort = 3 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+
+        var pausedInDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseDelivery = new ManualResetEventSlim();
+        z21.Received += feedback =>
+        {
+            if (feedback.InPort == 5)
+            {
+                pausedInDelivery.TrySetResult();
+                releaseDelivery.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+
+        var raiseTask = Task.Run(() => udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5));
+        await pausedInDelivery.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        try
+        {
+            // Remap channel 5 onto InPort 2 while the initial rising edge delivery is paused in-flight.
+            await counters.ConfigureProjectSourcesAsync(new Project
+            {
+                Name = "RemappedChannelProject",
+                FeedbackSources =
+                [
+                    new FeedbackSourceDefinition
+                    {
+                        SourceInstanceId = "z21-remap",
+                        Name = "Z21 Remap",
+                        SourceType = FeedbackSourceType.Occupancy,
+                        ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                        PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 2 }]
+                    }
+                ]
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            releaseDelivery.Set();
+        }
+
+        await raiseTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await WaitUntilAsync(() => interlocking.Current.Blocks[block.Id].Occupancy == BlockOccupancy.Occupied).ConfigureAwait(false);
+        Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+    }
+
+    [Test]
+    public static async Task UpdateProjectAsync_AppliesJourneyRulesAndFeedbackMappingsAtomically()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 0, 0, TimeSpan.Zero));
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        var activeSources = new System.Collections.Concurrent.ConcurrentBag<SimulatedRfidFeedbackSource>();
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(rfidProvider, source => activeSources.Add((SimulatedRfidFeedbackSource)source))]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var workflowTriggered = 0;
+        var workflowService = new Mock<IWorkflowService>();
+        workflowService
+            .Setup(s => s.ExecuteAsync(It.IsAny<WorkflowExecutionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkflowExecutionRequest, CancellationToken>((_, _) => Interlocked.Increment(ref workflowTriggered))
+            .ReturnsAsync((WorkflowExecutionRequest req, CancellationToken _) => new WorkflowExecutionResult
+            {
+                ExecutionId = Guid.NewGuid(),
+                WorkflowId = req.Workflow.Id,
+                SourceCorrelationId = req.SourceCorrelationId,
+                Status = WorkflowExecutionStatus.Succeeded
+            });
+
+        using var runtime = TestRuntimes.Create(
+            z21.Object,
+            counters,
+            new TestRuntimeOptions { Settings = settings, EventBus = eventBus, WorkflowService = workflowService.Object });
+
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "MismatchGuard" };
+        var projectId = Guid.NewGuid();
+        var journeyId = Guid.NewGuid();
+
+        static JourneyEvent[] BuildEvents(uint inPort, Guid workflowId) =>
+            Enumerable.Range(1, 50)
+                .Select(c => new JourneyEvent { InPort = inPort, Count = (ulong)c, WorkflowId = workflowId, Enabled = true })
+                .ToArray();
+
+        // Pre-edit: source maps "ANT-1" -> InPort 1, while journey only listens on InPort 2.
+        var initialProject = new Project
+        {
+            Id = projectId,
+            Name = "AtomicEdit",
+            Workflows = [workflow],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-atomic",
+                    Name = "Atomic RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+                }
+            ],
+            Journeys =
+            [
+                new Journey
+                {
+                    Id = journeyId,
+                    Name = "Atomic Journey",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan { Events = [.. BuildEvents(2, workflow.Id)] }
+                }
+            ]
+        };
+
+        // Post-edit: source moves "ANT-1" -> InPort 2, while journey now listens on InPort 1.
+        // An atomic transition must never combine old InPort 1 mapping with new InPort 1 journey rule.
+        var updatedProject = new Project
+        {
+            Id = projectId,
+            Name = "AtomicEdit",
+            Workflows = [workflow],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-atomic",
+                    Name = "Atomic RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 2 }]
+                }
+            ],
+            Journeys =
+            [
+                new Journey
+                {
+                    Id = journeyId,
+                    Name = "Atomic Journey",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan { Events = [.. BuildEvents(1, workflow.Id)] }
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(initialProject).ConfigureAwait(false);
+
+        using var stopEmit = new CancellationTokenSource();
+        var emitTask = Task.Run(() =>
+        {
+            long seq = 1;
+            while (!stopEmit.IsCancellationRequested && seq <= 45)
+            {
+                foreach (var src in activeSources)
+                {
+                    src.SubmitTagRead("ANT-1", $"TAG-{seq}", sequence: seq);
+                }
+
+                seq++;
+                Thread.SpinWait(500);
+            }
+        });
+
+        await Task.Delay(5).ConfigureAwait(false);
+        await runtime.UpdateProjectAsync(updatedProject).ConfigureAwait(false);
+        await stopEmit.CancelAsync().ConfigureAwait(false);
+        await emitTask.ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        Assert.That(Volatile.Read(ref workflowTriggered), Is.Zero);
+    }
+
+    [TestCase(false, TestName = "{m}(original_order)")]
+    [TestCase(true, TestName = "{m}(reversed_order)")]
+    public static async Task DuplicateSourceDefinitions_ConflictingChannelAcrossDefinitions_FaultsBothOrders(bool reverseOrder)
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 0, 0, TimeSpan.Zero));
+        var createdSources = new List<SimulatedRfidFeedbackSource>();
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(rfidProvider, s => createdSources.Add((SimulatedRfidFeedbackSource)s))]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var def1 = new FeedbackSourceDefinition
+        {
+            SourceInstanceId = "rfid-dup",
+            Name = "Reader First",
+            SourceType = FeedbackSourceType.Rfid,
+            ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "CH-1", InPort = 1 }]
+        };
+        var def2 = new FeedbackSourceDefinition
+        {
+            SourceInstanceId = "rfid-dup",
+            Name = "Reader Second",
+            SourceType = FeedbackSourceType.Rfid,
+            ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ch-1", InPort = 2 }]
+        };
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "ConflictingDuplicate",
+            FeedbackSources = reverseOrder ? [def2, def1] : [def1, def2]
+        }).ConfigureAwait(false);
+
+        var statuses = counters.GetSourceStatuses();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(createdSources, Is.Empty, "Neither conflicting definition may start.");
+            Assert.That(statuses, Has.Count.EqualTo(2));
+            Assert.That(statuses.All(s => s.State == FeedbackSourceConnectionState.Faulted), Is.True);
+        }
+    }
+
+    [Test]
+    public static void SimulatedRfid_InterleavedTagReadsWithinCoalescingWindow_DeduplicatesPerTag()
+    {
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 3, 0, 0, TimeSpan.Zero));
+        var provider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        using var rfid = (SimulatedRfidFeedbackSource)provider.Create(new FeedbackSourceConfig(
+            "rfid-interleaved",
+            "RFID Interleaved",
+            FeedbackSourceType.Rfid,
+            SimulatedRfidFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }],
+            Array.Empty<FeedbackVehicleBinding>(),
+            TimeSpan.FromSeconds(5),
+            "fp-interleaved"));
+
+        var observations = new List<FeedbackRawObservation>();
+        rfid.ObservationProduced += observations.Add;
+
+        rfid.SubmitTagRead("ANT-1", "TAG-A", sequence: 1);
+        timeProvider.Advance(TimeSpan.FromMilliseconds(200));
+        rfid.SubmitTagRead("ANT-1", "TAG-B", sequence: 2);
+        timeProvider.Advance(TimeSpan.FromMilliseconds(200));
+        rfid.SubmitTagRead("ANT-1", "TAG-A", sequence: 3);
+        timeProvider.Advance(TimeSpan.FromMilliseconds(200));
+        rfid.SubmitTagRead("ANT-1", "TAG-B", sequence: 4);
+
+        Assert.That(observations, Has.Count.EqualTo(2));
+
+        // Once the coalescing window elapses, TAG-A counts fresh again.
+        timeProvider.Advance(TimeSpan.FromSeconds(6));
+        rfid.SubmitTagRead("ANT-1", "TAG-A", sequence: 5);
+        Assert.That(observations, Has.Count.EqualTo(3));
+    }
+
     private sealed class CapturingProvider(
         IFeedbackSourceProvider inner,
         Action<IFeedbackSource> onCreated) : IFeedbackSourceProvider

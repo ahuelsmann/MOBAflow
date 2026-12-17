@@ -105,30 +105,42 @@ public sealed partial class InPortCounterService
         bool seedRetainedOccupancy = false,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(project);
         cancellationToken.ThrowIfCancellationRequested();
+        var work = BeginProjectSourceUpdate(project, seedRetainedOccupancy);
+        return CompleteProjectSourceUpdateAsync(work, publishSnapshot, cancellationToken);
+    }
 
-        List<IFeedbackSource> toDispose;
-        List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> toUpdateBindings;
-        List<Z21OccupancyFeedbackSource> toSeedOccupancy;
-        bool changed;
-        bool startPublishing;
+    internal ReconciledSourcesWork BeginProjectSourceUpdate(Project project, bool seedRetainedOccupancy = false)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            (toDispose, toUpdateBindings, toSeedOccupancy, changed) = ReconcileSourcesLocked(project, seedRetainedOccupancy);
-            startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
+            var (toDispose, toUpdateBindings, toSeedOccupancy, changed) = ReconcileSourcesLocked(project, seedRetainedOccupancy);
+            var startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing)
             {
                 _publishingCounts = true;
             }
+
+            return new ReconciledSourcesWork(toDispose, toUpdateBindings, toSeedOccupancy, changed, startPublishing);
         }
+    }
+
+    internal Task CompleteProjectSourceUpdateAsync(
+        ReconciledSourcesWork work,
+        bool publishSnapshot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        cancellationToken.ThrowIfCancellationRequested();
 
         try
         {
-            DisposeSourcesIsolated(toDispose);
+            DisposeSourcesIsolated(work.ToDispose);
 
-            foreach (var (source, bindings) in toUpdateBindings)
+            foreach (var (source, bindings) in work.ToUpdateBindings)
             {
                 try
                 {
@@ -140,26 +152,33 @@ public sealed partial class InPortCounterService
                 }
             }
 
-            foreach (var z21Source in toSeedOccupancy)
+            foreach (var z21Source in work.ToSeedOccupancy)
             {
                 z21Source.SeedInitialOccupancy();
             }
         }
         finally
         {
-            if (startPublishing)
+            if (work.StartPublishing)
             {
                 PublishPendingCounts();
             }
         }
 
-        if (publishSnapshot && changed)
+        if (publishSnapshot && work.Changed)
         {
             PublishSnapshotChanged();
         }
 
         return Task.CompletedTask;
     }
+
+    internal sealed record ReconciledSourcesWork(
+        List<IFeedbackSource> ToDispose,
+        List<(IFeedbackSource Source, IReadOnlyList<FeedbackVehicleBinding> Bindings)> ToUpdateBindings,
+        List<Z21OccupancyFeedbackSource> ToSeedOccupancy,
+        bool Changed,
+        bool StartPublishing);
 
     /// <summary>
     /// Returns live health and fault snapshots for all active feedback sources in deterministic order.
@@ -265,6 +284,7 @@ public sealed partial class InPortCounterService
         }
 
         var retiredObservedPorts = new HashSet<uint>();
+        var remappedInPorts = new HashSet<uint>();
         foreach (var existing in _activeSources)
         {
             var key = (existing.SourceInstanceId, existing.ConfigFingerprint);
@@ -273,6 +293,17 @@ public sealed partial class InPortCounterService
                 existing.IsDetached = true;
                 UnsubscribeSource(existing);
                 toDispose.Add(existing.Source);
+                if (existing.PortMappings is not null)
+                {
+                    foreach (var mapping in existing.PortMappings)
+                    {
+                        if (mapping is not null && mapping.InPort > 0)
+                        {
+                            remappedInPorts.Add(mapping.InPort);
+                        }
+                    }
+                }
+
                 foreach (var inPort in observedPorts)
                 {
                     var hadOccupied = _occupiedMappingsByPort.TryGetValue(inPort, out var occSet)
@@ -290,6 +321,26 @@ public sealed partial class InPortCounterService
 
                 changed = true;
             }
+        }
+
+        foreach (var next in nextEntries)
+        {
+            var key = (next.SourceInstanceId, next.ConfigFingerprint);
+            if (!retainedKeys.Contains(key) && next.PortMappings is not null)
+            {
+                foreach (var mapping in next.PortMappings)
+                {
+                    if (mapping is not null && mapping.InPort > 0)
+                    {
+                        remappedInPorts.Add(mapping.InPort);
+                    }
+                }
+            }
+        }
+
+        foreach (var inPort in remappedInPorts)
+        {
+            _portMappingRevisions[inPort] = _portMappingRevisions.GetValueOrDefault(inPort) + 1;
         }
 
         _activeSources.Clear();

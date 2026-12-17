@@ -25,6 +25,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly IEventBus _eventBus;
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
+    private readonly Dictionary<uint, long> _portMappingRevisions = [];
     private readonly Dictionary<uint, long> _nonQueuedOccupancySeqByPort = [];
     private readonly Dictionary<uint, long> _queuedOccupancySeqByPort = [];
     private readonly Queue<(uint InPort, Guid CorrelationId)> _recentZ21CorrelationOrder = new();
@@ -150,7 +151,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         {
             return !_disposed && activation.Generation == _generation
                 && _counters.ContainsKey(activation.InPort)
-                && activation.InputRevision == _inputRevisions.GetValueOrDefault(activation.InPort);
+                && activation.InputRevision == _inputRevisions.GetValueOrDefault(activation.InPort)
+                && activation.MappingRevision == _portMappingRevisions.GetValueOrDefault(activation.InPort);
         }
     }
 
@@ -371,6 +373,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         var enqueueBusDispatch = sourceRegistration?.EnqueueBusDispatch;
         var receivedEvent = CreateReceivedEvent(observation, inPort);
         var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
+        var mappingRevision = _portMappingRevisions.GetValueOrDefault(inPort);
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
             ? nowUtc - lastFeedbackTime
             : (TimeSpan?)null;
@@ -409,7 +412,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             observation.CorrelationId,
             observation.VehicleIdentity,
             guard.Generation,
-            guard.InputRevision);
+            guard.InputRevision,
+            mappingRevision);
         if (enqueueBusDispatch is not null)
         {
             _pendingCounts.Enqueue(new PendingPublication(counted, null, guard, sourceRegistration));

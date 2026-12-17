@@ -22,12 +22,12 @@ internal static class FeedbackSourceStatusFormatter
     public static string FormatSingle(FeedbackSourceStatusSnapshot source)
     {
         var name = string.IsNullOrWhiteSpace(source.DisplayName) ? source.SourceType.ToString() : source.DisplayName.Trim();
-        if (source.State == FeedbackSourceConnectionState.Faulted)
+        if (source.State is FeedbackSourceConnectionState.Faulted or FeedbackSourceConnectionState.Disconnected)
         {
             var reason = string.IsNullOrWhiteSpace(source.ErrorMessage) ? source.ErrorCode : source.ErrorMessage;
             return string.IsNullOrWhiteSpace(reason)
-                ? $"{name} (Faulted)"
-                : $"{name} (Faulted: {reason})";
+                ? $"{name} ({source.State})"
+                : $"{name} ({source.State}: {reason})";
         }
 
         return $"{name} ({source.State})";

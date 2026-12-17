@@ -150,6 +150,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             {
                 state.StationarySignature = null;
                 state.IsExplicitPassActive = false;
+                state.LastAcceptedBySignature.Clear();
             }
 
             if (Capabilities.SupportsOccupancyState)
@@ -247,6 +248,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 state.LastAcceptedSequence = sequence;
                 state.StationarySignature = null;
                 state.IsExplicitPassActive = false;
+                state.LastAcceptedBySignature.Clear();
                 if (!Capabilities.SupportsOccupancyState)
                 {
                     return;
@@ -277,22 +279,26 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 var sameSignature = string.Equals(state.StationarySignature, signature, StringComparison.OrdinalIgnoreCase);
                 var withinCoalescingWindow = !isReconnectSnapshot
                     && _coalescingWindow > TimeSpan.Zero
-                    && state.LastAcceptedAtUtc is { } lastAccepted
+                    && state.LastAcceptedBySignature.TryGetValue(signature, out var lastAccepted)
                     && (nowUtc - lastAccepted) < _coalescingWindow;
                 var suppressExplicitPass = !isReconnectSnapshot
                     && persistPassUntilDeparture
                     && state.IsExplicitPassActive
                     && sameSignature;
-                if (suppressExplicitPass || (withinCoalescingWindow && sameSignature))
+                if (suppressExplicitPass || withinCoalescingWindow)
                 {
                     state.LastAcceptedSequence = sequence;
                     return;
                 }
 
                 state.LastAcceptedSequence = sequence;
-                state.LastAcceptedAtUtc = nowUtc;
                 state.StationarySignature = signature;
                 state.IsExplicitPassActive = persistPassUntilDeparture;
+                if (_coalescingWindow > TimeSpan.Zero)
+                {
+                    PruneExpiredSignatures(state.LastAcceptedBySignature, nowUtc, _coalescingWindow);
+                    state.LastAcceptedBySignature[signature] = nowUtc;
+                }
 
                 mappedPorts = ports;
                 identity = resolveIdentity(_vehicleBindings);
@@ -408,11 +414,40 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
     private static Guid NormalizeCorrelation(Guid? correlationId) =>
         correlationId is { } value && value != Guid.Empty ? value : Guid.NewGuid();
 
+    private static void PruneExpiredSignatures(
+        Dictionary<string, DateTimeOffset> acceptedBySignature,
+        DateTimeOffset nowUtc,
+        TimeSpan coalescingWindow)
+    {
+        if (acceptedBySignature.Count == 0)
+        {
+            return;
+        }
+
+        List<string>? expired = null;
+        foreach (var (sig, acceptedAt) in acceptedBySignature)
+        {
+            if ((nowUtc - acceptedAt) >= coalescingWindow)
+            {
+                expired ??= [];
+                expired.Add(sig);
+            }
+        }
+
+        if (expired is not null)
+        {
+            foreach (var sig in expired)
+            {
+                acceptedBySignature.Remove(sig);
+            }
+        }
+    }
+
     private sealed class ChannelDeduplicationState
     {
         public long LastAcceptedSequence { get; set; } = long.MinValue;
 
-        public DateTimeOffset? LastAcceptedAtUtc { get; set; }
+        public Dictionary<string, DateTimeOffset> LastAcceptedBySignature { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public string? StationarySignature { get; set; }
 
