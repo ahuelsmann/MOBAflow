@@ -183,9 +183,9 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         }
     }
 
-    private void OnZ21StationaryOccupied(int rawInPort, Guid correlationId)
+    private void OnZ21StationaryOccupied(int rawInPort, Guid correlationId, long reportEpoch)
     {
-        if (rawInPort <= 0)
+        if (rawInPort <= 0 || !IsReportEpochCurrent(reportEpoch))
         {
             return;
         }
@@ -200,14 +200,19 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             }
 
             RecordLiveGroupActivityLocked(groupNumber);
-            EnqueueOccupiedSnapshotLocked(rawInPort, resolvedCorrelation);
+            EnqueueOccupiedSnapshotLocked(rawInPort, resolvedCorrelation, z21Epoch: reportEpoch);
         }
 
         DrainNotifications();
     }
 
-    private void OnZ21GroupSnapshotReceived(int groupNumber, IReadOnlySet<int> activeRawPorts)
+    private void OnZ21GroupSnapshotReceived(int groupNumber, IReadOnlySet<int> activeRawPorts, long reportEpoch)
     {
+        if (!IsReportEpochCurrent(reportEpoch))
+        {
+            return;
+        }
+
         lock (_sync)
         {
             if (_disposed)
@@ -216,7 +221,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             }
 
             RecordLiveGroupActivityLocked(groupNumber);
-            EnqueueExplicitClearSnapshotsForGroupLocked(groupNumber, activeRawPorts);
+            EnqueueExplicitClearSnapshotsForGroupLocked(groupNumber, activeRawPorts, z21Epoch: reportEpoch);
         }
 
         DrainNotifications();
@@ -295,6 +300,12 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             return;
         }
 
+        var reportEpoch = _z21 is Z21 ? Z21.ActiveRBusReportEpoch ?? -1 : -1;
+        if (!IsReportEpochCurrent(reportEpoch))
+        {
+            return;
+        }
+
         var channel = feedback.InPort.ToString(CultureInfo.InvariantCulture);
         var mappedPorts = ResolveMappedPorts(feedback.InPort);
         var groupNumber = (feedback.InPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
@@ -323,7 +334,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                         channel),
                     null,
                     _connectionEpoch,
-                    -1));
+                    reportEpoch));
             }
         }
 
@@ -333,6 +344,12 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
     private void OnZ21FeedbackReleased(int rawInPort, Guid correlationId)
     {
         if (rawInPort <= 0)
+        {
+            return;
+        }
+
+        var reportEpoch = _z21 is Z21 ? Z21.ActiveRBusReportEpoch ?? -1 : -1;
+        if (!IsReportEpochCurrent(reportEpoch))
         {
             return;
         }
@@ -361,7 +378,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                         channel),
                     null,
                     _connectionEpoch,
-                    -1));
+                    reportEpoch));
             }
         }
 
@@ -440,6 +457,9 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         }
     }
 
+    private bool IsReportEpochCurrent(long z21Epoch) =>
+        z21Epoch < 0 || _z21 is not Z21 concreteZ21 || concreteZ21.IsFeedbackReportEpochCurrent(z21Epoch);
+
     private bool IsEpochCurrent(long sourceEpoch, long z21Epoch)
     {
         lock (_sync)
@@ -450,12 +470,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             }
         }
 
-        if (z21Epoch >= 0 && _z21 is Z21 concreteZ21 && concreteZ21.FeedbackConnectionEpoch != z21Epoch)
-        {
-            return false;
-        }
-
-        return true;
+        return IsReportEpochCurrent(z21Epoch);
     }
 
     internal static string NormalizeChannelKey(string? technicalChannel)

@@ -196,6 +196,7 @@ public partial class Z21
             int[] stationaryReconnectPorts = [];
             bool isFirstReportForGroup;
             bool isReconnectSync;
+            long reportEpoch;
             lock (_feedbackStateSync)
             {
                 if (!_acceptingRBusReports)
@@ -203,6 +204,7 @@ public partial class Z21
                     return;
                 }
 
+                reportEpoch = _feedbackConnectionEpoch;
                 _freshFeedbackGroupsOnConnection.Add(groupNumber);
                 isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
                 isReconnectSync = _reconnectSyncPendingGroups.Remove(groupNumber);
@@ -230,32 +232,51 @@ public partial class Z21
 
             foreach (var inPort in stationaryReconnectPorts)
             {
-                RBusStationaryOccupied?.Invoke(inPort, Guid.NewGuid());
-            }
-
-            foreach (var inPort in changedInPorts)
-            {
-                var isActive = activeInPorts.Contains(inPort);
-                var correlationId = Guid.NewGuid();
-                if (isActive)
+                if (!IsFeedbackReportEpochCurrent(reportEpoch))
                 {
-                    var feedback = new FeedbackResult(content, inPort);
-                    Received?.Invoke(feedback);
-                }
-                else
-                {
-                    FeedbackReleased?.Invoke(inPort, correlationId);
+                    return;
                 }
 
-                _logger.LogDebug(
-                    "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
-                    inPort,
-                    isActive);
+                RBusStationaryOccupied?.Invoke(inPort, Guid.NewGuid(), reportEpoch);
             }
 
-            if (isFirstReportForGroup || isReconnectSync)
+            var previousReportEpoch = t_activeRBusReportEpoch;
+            t_activeRBusReportEpoch = reportEpoch;
+            try
             {
-                RBusGroupSnapshotReceived?.Invoke(groupNumber, activeInPorts);
+                foreach (var inPort in changedInPorts)
+                {
+                    if (!IsFeedbackReportEpochCurrent(reportEpoch))
+                    {
+                        return;
+                    }
+
+                    var isActive = activeInPorts.Contains(inPort);
+                    var correlationId = Guid.NewGuid();
+                    if (isActive)
+                    {
+                        var feedback = new FeedbackResult(content, inPort);
+                        Received?.Invoke(feedback);
+                    }
+                    else
+                    {
+                        FeedbackReleased?.Invoke(inPort, correlationId);
+                    }
+
+                    _logger.LogDebug(
+                        "R-Bus Feedback changed: InPort={InPort}, IsActive={IsActive}",
+                        inPort,
+                        isActive);
+                }
+            }
+            finally
+            {
+                t_activeRBusReportEpoch = previousReportEpoch;
+            }
+
+            if ((isFirstReportForGroup || isReconnectSync) && IsFeedbackReportEpochCurrent(reportEpoch))
+            {
+                RBusGroupSnapshotReceived?.Invoke(groupNumber, activeInPorts, reportEpoch);
             }
 
             return;

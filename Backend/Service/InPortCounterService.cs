@@ -15,6 +15,7 @@ using Moba.Feedback.Base;
 /// </summary>
 public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 {
+    private const int RecentCorrelationCacheCapacity = 256;
     private readonly Lock _sync = new();
     private readonly IFeedbackSourceComposer _sourceComposer;
     private readonly AppSettings _settings;
@@ -24,6 +25,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private readonly Dictionary<uint, InPortCounterSnapshot> _counters = [];
     private readonly Dictionary<uint, long> _inputRevisions = [];
     private readonly Dictionary<uint, long> _nonQueuedOccupancySeqByPort = [];
+    private readonly Queue<(uint InPort, Guid CorrelationId)> _recentZ21CorrelationOrder = new();
+    private readonly HashSet<(uint InPort, Guid CorrelationId)> _recentZ21Correlations = [];
     private readonly Queue<PendingPublication> _pendingCounts = new();
     private EventHandler<FeedbackCountedObservation>? _journeyFeedbackHandler;
     private long _generation;
@@ -257,7 +260,17 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 || observation.InPort == 0
                 || _switchingProject
                 || (registration is not null && registration.IsDetached)
-                || (_projectStoreFactory is not null && _counterProjectId is null))
+                || (_projectStoreFactory is not null && _counterProjectId is null)
+                || !_counters.ContainsKey(observation.InPort))
+            {
+                return;
+            }
+
+            // A single physical Z21 R-BUS edge carries one CorrelationId on the lease; if multiple
+            // explicit Z21 sources map that physical channel to the same logical InPort, count it once.
+            if (registration?.Source is Z21OccupancyFeedbackSource
+                && observation.CorrelationId != Guid.Empty
+                && !TryRegisterZ21CorrelationLocked(observation.InPort, observation.CorrelationId))
             {
                 return;
             }
@@ -267,11 +280,6 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             if (!_initialized)
             {
                 var inPort = observation.InPort;
-                if (!_counters.ContainsKey(inPort))
-                {
-                    return;
-                }
-
                 if (!_loadFailed)
                 {
                     _feedbackBeforeLoad.Enqueue((registration, observation, nowUtc,
@@ -569,6 +577,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
             _nonQueuedOccupancySeqByPort.Clear();
+            _recentZ21CorrelationOrder.Clear();
+            _recentZ21Correlations.Clear();
             _journeyFeedbackHandler = null;
             sourcesToDispose = DetachAllSourcesLocked();
         }
@@ -577,6 +587,24 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
         _settings.Counter.FeedbackPointsChanged -= OnFeedbackPointsChanged;
         GC.SuppressFinalize(this);
+    }
+
+    private bool TryRegisterZ21CorrelationLocked(uint inPort, Guid correlationId)
+    {
+        var key = (inPort, correlationId);
+        if (!_recentZ21Correlations.Add(key))
+        {
+            return false;
+        }
+
+        _recentZ21CorrelationOrder.Enqueue(key);
+        while (_recentZ21CorrelationOrder.Count > RecentCorrelationCacheCapacity)
+        {
+            var oldest = _recentZ21CorrelationOrder.Dequeue();
+            _recentZ21Correlations.Remove(oldest);
+        }
+
+        return true;
     }
 
     private sealed record PendingPublication(

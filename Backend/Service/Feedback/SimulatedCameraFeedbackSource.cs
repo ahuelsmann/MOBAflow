@@ -3,7 +3,6 @@ namespace Moba.Backend.Service.Feedback;
 
 using Domain;
 using Moba.Feedback.Base;
-using System.Globalization;
 
 /// <summary>
 /// Deterministic simulated track camera adapter supporting multi-frame pass coalescing,
@@ -27,7 +26,8 @@ public sealed class SimulatedCameraFeedbackSource(FeedbackSourceConfig config, T
         long sequence,
         bool isPresent = true,
         bool isReconnectSnapshot = false,
-        Guid? correlationId = null)
+        Guid? correlationId = null,
+        string? passId = null)
     {
         ArgumentNullException.ThrowIfNull(labels);
 
@@ -38,9 +38,13 @@ public sealed class SimulatedCameraFeedbackSource(FeedbackSourceConfig config, T
             .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var signature = isPresent
-            ? string.Concat(distinctLabels.Select(label => $"{label.Length.ToString(CultureInfo.InvariantCulture)}:{label};"))
-            : string.Empty;
+        // Coalesce consecutive frames of the same continuous camera pass regardless of whether
+        // recognition labels refine mid-pass; callers can supply passId to distinguish back-to-back tracks.
+        var signature = !isPresent
+            ? string.Empty
+            : string.IsNullOrWhiteSpace(passId)
+                ? "present"
+                : $"pass:{passId.Trim()}";
 
         SubmitFrame(
             technicalChannel,

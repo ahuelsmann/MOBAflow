@@ -71,15 +71,36 @@ public sealed partial class InPortCounterService
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogCounterLoadFailed(_logger, ex);
+            bool publishOnFailure;
             lock (_sync)
             {
+                if (_disposed) return false;
                 _loadFailed = true;
-                // Activations cannot be counted against unknown saved values.
-                _feedbackBeforeLoad.Clear();
                 _persistenceError = "Could not load InPort counters: " + ex.Message
                     + " Reset all counters to replace the saved counts.";
+                // Activations cannot be counted against unknown saved values, while still-current raw
+                // activations continue flowing to downstream whistle, platform, and track-plan consumers.
+                while (_feedbackBeforeLoad.TryDequeue(out var pending))
+                {
+                    if (pending.Registration is { IsDetached: true }
+                        || !_counters.ContainsKey(pending.Observation.InPort)
+                        || _inputRevisions.GetValueOrDefault(pending.Observation.InPort) != pending.InputRevision)
+                    {
+                        continue;
+                    }
+
+                    var guard = new ObservationGuard(pending.Observation.InPort, _generation, pending.InputRevision);
+                    EnqueueObservationBusEventLocked(
+                        CreateReceivedEvent(pending.Observation, pending.Observation.InPort),
+                        guard,
+                        pending.Registration);
+                }
+
+                publishOnFailure = !_publishingCounts && _pendingCounts.Count > 0;
+                if (publishOnFailure) _publishingCounts = true;
             }
 
+            if (publishOnFailure) PublishPendingCounts();
             PublishSnapshotChanged();
             return false;
         }

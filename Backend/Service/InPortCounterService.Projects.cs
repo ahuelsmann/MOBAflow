@@ -59,6 +59,8 @@ public sealed partial class InPortCounterService
                 _occupiedMappingsByPort.Clear();
                 _clearMappingsByPort.Clear();
                 _nonQueuedOccupancySeqByPort.Clear();
+                _recentZ21CorrelationOrder.Clear();
+                _recentZ21Correlations.Clear();
                 _store = store;
                 _counterProjectId = projectId;
                 _initialized = false;
@@ -208,6 +210,8 @@ public sealed partial class InPortCounterService
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
             _nonQueuedOccupancySeqByPort.Clear();
+            _recentZ21CorrelationOrder.Clear();
+            _recentZ21Correlations.Clear();
             _occupancyEpoch++;
         }
 
@@ -224,7 +228,8 @@ public sealed partial class InPortCounterService
             var key = (plan.SourceInstanceId, plan.ConfigFingerprint);
             if (!isProjectSwitch && existingByKey.TryGetValue(key, out var existing) && retainedKeys.Add(key))
             {
-                if (string.Equals(existing.SourceInstanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal))
+                if (existing.Source is Z21OccupancyFeedbackSource
+                    && string.Equals(existing.SourceInstanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal))
                 {
                     existing.PortMappings = plan.PortMappings;
                 }
@@ -898,7 +903,8 @@ public sealed partial class InPortCounterService
     private void RefreshDefaultZ21PortMappingsLocked()
     {
         var defaultEntry = _activeSources.FirstOrDefault(entry =>
-            string.Equals(entry.SourceInstanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal));
+            entry.Source is Z21OccupancyFeedbackSource
+            && string.Equals(entry.SourceInstanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal));
         if (defaultEntry is null)
         {
             return;

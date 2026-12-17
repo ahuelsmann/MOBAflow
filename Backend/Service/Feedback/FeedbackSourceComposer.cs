@@ -400,6 +400,7 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
     {
         var builder = new StringBuilder("fault:")
             .Append((int)sourceType).Append('|');
+        AppendLengthPrefixed(builder, displayName);
         AppendLengthPrefixed(builder, errorCode);
         AppendLengthPrefixed(builder, errorMessage);
         AppendPortMappings(builder, portMappings ?? []);

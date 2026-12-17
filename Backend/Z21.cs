@@ -94,13 +94,25 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];
     private bool _acceptingRBusReports = true;
     private long _feedbackConnectionEpoch;
+    [ThreadStatic]
+    private static long? t_activeRBusReportEpoch;
 
-    internal event Action<int, Guid>? RBusStationaryOccupied;
+    internal event Action<int, Guid, long>? RBusStationaryOccupied;
 
-    internal event Action<int, IReadOnlySet<int>>? RBusGroupSnapshotReceived;
+    internal event Action<int, IReadOnlySet<int>, long>? RBusGroupSnapshotReceived;
 
     internal bool TryEnqueueRBusDispatch(Action publish) =>
         _eventPipeline.TryEnqueueDispatch("RBusFeedback", publish);
+
+    internal static long? ActiveRBusReportEpoch => t_activeRBusReportEpoch;
+
+    internal bool IsFeedbackReportEpochCurrent(long reportEpoch)
+    {
+        lock (_feedbackStateSync)
+        {
+            return _acceptingRBusReports && _feedbackConnectionEpoch == reportEpoch;
+        }
+    }
 
     internal long FeedbackConnectionEpoch
     {
