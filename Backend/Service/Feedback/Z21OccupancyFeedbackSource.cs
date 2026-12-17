@@ -306,7 +306,34 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         IReadOnlySet<uint>? onlyInPorts = null,
         long z21Epoch = -1)
     {
-        if (_isDefaultOneToOne || _explicitNumericMappings.Length == 0)
+        if (_isDefaultOneToOne)
+        {
+            if (onlyInPorts is null)
+            {
+                return;
+            }
+
+            foreach (var mappedInPort in onlyInPorts.Order())
+            {
+                if (mappedInPort == 0 || mappedInPort > int.MaxValue)
+                {
+                    continue;
+                }
+
+                var rawInPort = checked((int)mappedInPort);
+                EnqueueClearSnapshotIfMatchesGroupLocked(
+                    groupNumber,
+                    activeRawPorts,
+                    rawInPort,
+                    rawInPort.ToString(CultureInfo.InvariantCulture),
+                    mappedInPort,
+                    z21Epoch);
+            }
+
+            return;
+        }
+
+        if (_explicitNumericMappings.Length == 0)
         {
             return;
         }
@@ -318,25 +345,42 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 continue;
             }
 
-            var rawGroup = (rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
-            if (rawGroup != groupNumber || activeRawPorts.Contains(rawInPort))
-            {
-                continue;
-            }
-
-            _pendingNotifications.Enqueue((
-                null,
-                new FeedbackOccupancyChanged(
-                    SourceInstanceId,
-                    mappedInPort,
-                    IsOccupied: false,
-                    Guid.NewGuid(),
-                    channel),
-                null,
-                _connectionEpoch,
-                z21Epoch,
-                rawInPort));
+            EnqueueClearSnapshotIfMatchesGroupLocked(
+                groupNumber,
+                activeRawPorts,
+                rawInPort,
+                channel,
+                mappedInPort,
+                z21Epoch);
         }
+    }
+
+    private void EnqueueClearSnapshotIfMatchesGroupLocked(
+        int groupNumber,
+        IReadOnlySet<int> activeRawPorts,
+        int rawInPort,
+        string channel,
+        uint mappedInPort,
+        long z21Epoch)
+    {
+        var rawGroup = (rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
+        if (rawGroup != groupNumber || activeRawPorts.Contains(rawInPort))
+        {
+            return;
+        }
+
+        _pendingNotifications.Enqueue((
+            null,
+            new FeedbackOccupancyChanged(
+                SourceInstanceId,
+                mappedInPort,
+                IsOccupied: false,
+                Guid.NewGuid(),
+                channel),
+            null,
+            _connectionEpoch,
+            z21Epoch,
+            rawInPort));
     }
 
     private void OnZ21Received(FeedbackResult feedback)

@@ -155,7 +155,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 && _counters.ContainsKey(activation.InPort)
                 && activation.InputRevision == _inputRevisions.GetValueOrDefault(activation.InPort)
                 && activation.MappingRevision == _portMappingRevisions.GetValueOrDefault(activation.InPort)
-                && activation.VehicleBindingRevision == _vehicleBindingRevision;
+                && (!activation.RequiresVehicleBindingMatch || activation.VehicleBindingRevision == _vehicleBindingRevision);
         }
     }
 
@@ -386,6 +386,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
         var mappingRevision = _portMappingRevisions.GetValueOrDefault(inPort);
         var vehicleBindingRevision = _vehicleBindingRevision;
+        var requiresVehicleBindingMatch = sourceRegistration?.Source.Capabilities.SupportsVehicleIdentity == true;
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
             ? nowUtc - lastFeedbackTime
             : (TimeSpan?)null;
@@ -426,7 +427,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             guard.Generation,
             guard.InputRevision,
             mappingRevision,
-            vehicleBindingRevision);
+            vehicleBindingRevision,
+            requiresVehicleBindingMatch);
         if (enqueueBusDispatch is not null)
         {
             _pendingCounts.Enqueue(new PendingPublication(counted, null, guard, sourceRegistration));

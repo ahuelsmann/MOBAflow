@@ -82,9 +82,7 @@ public sealed partial class InPortCounterService
                 // activations continue flowing to downstream whistle, platform, and track-plan consumers.
                 while (_feedbackBeforeLoad.TryDequeue(out var pending))
                 {
-                    if (pending.Registration is { IsDetached: true }
-                        || !_counters.ContainsKey(pending.Observation.InPort)
-                        || _inputRevisions.GetValueOrDefault(pending.Observation.InPort) != pending.InputRevision)
+                    if (!IsPendingObservationCurrentLocked(pending.Registration, pending.Observation, pending.InputRevision))
                     {
                         continue;
                     }
@@ -119,14 +117,10 @@ public sealed partial class InPortCounterService
             _persistenceError = null;
             while (_feedbackBeforeLoad.TryDequeue(out var pending))
             {
-                if (pending.Registration is { IsDetached: true })
+                if (IsPendingObservationCurrentLocked(pending.Registration, pending.Observation, pending.InputRevision))
                 {
-                    continue;
-                }
-
-                // Removing (and re-adding) the input while loading invalidates its buffered activations.
-                if (_inputRevisions.GetValueOrDefault(pending.Observation.InPort) == pending.InputRevision)
                     AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc, pending.Registration);
+                }
             }
             QueueSaveLocked();
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
@@ -136,6 +130,22 @@ public sealed partial class InPortCounterService
         PublishSnapshotChanged();
         if (startPublishing) PublishPendingCounts();
         return true;
+    }
+
+    private bool IsPendingObservationCurrentLocked(
+        ActiveSourceRegistration? registration,
+        FeedbackRawObservation observation,
+        long inputRevision)
+    {
+        if (registration is { IsDetached: true }
+            || !_counters.ContainsKey(observation.InPort)
+            || _inputRevisions.GetValueOrDefault(observation.InPort) != inputRevision)
+        {
+            return false;
+        }
+
+        return registration?.Source is not SimulatedFeedbackSourceBase
+            || observation.BindingRevision == registration.ExpectedBindingRevision;
     }
 
     private void EnsureInitialized()

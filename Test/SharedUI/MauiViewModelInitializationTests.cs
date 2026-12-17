@@ -350,6 +350,49 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public void DeselectingLastProject_KeepsLocalFeedbackSourcesCleared_EvenIfLocalSnapshotFollows()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A" };
+        var solution = new Moba.Domain.Solution { Projects = [projectA] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var settings = new UiSettings();
+        var dependencies = CreateDependencies(settings);
+        var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
+        var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+
+        var viewModel = CreateViewModel(
+            dependencies,
+            eventBus,
+            runtimeHubRemoteClient: hubClientMock.Object,
+            coordinator: coordinator,
+            projectContext: projectContext);
+
+        var staleProjectSnapshot = new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("cam-a", "Cam A", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        };
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(staleProjectSnapshot));
+        Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam A (Connected)"));
+
+        // Deselect the last project and then emit another local snapshot still carrying the previous ProjectId.
+        projectContext.SelectedProject = null;
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(staleProjectSnapshot));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.FeedbackSources, Is.Empty);
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("No feedback modules active"));
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,

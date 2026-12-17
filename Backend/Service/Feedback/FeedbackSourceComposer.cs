@@ -345,7 +345,16 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     })
                     .ToArray()
                 : allNormalizedMappings;
-            var fingerprint = ComputeConfigFingerprint(instanceId, displayName, definition.SourceType, definition.IsEnabled, activeMappings, providerKey, coalescing, configurationFault?.ErrorCode);
+            var fingerprint = ComputeConfigFingerprint(
+                instanceId,
+                displayName,
+                definition.SourceType,
+                definition.IsEnabled,
+                activeMappings,
+                allNormalizedMappings,
+                providerKey,
+                coalescing,
+                configurationFault);
 
             var config = new FeedbackSourceConfig(
                 instanceId,
@@ -537,20 +546,24 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         string displayName,
         FeedbackSourceType sourceType,
         bool isEnabled,
-        IReadOnlyList<FeedbackPortMapping> portMappings,
+        IReadOnlyList<FeedbackPortMapping> activeMappings,
+        IReadOnlyList<FeedbackPortMapping> allMappings,
         string providerKey,
         TimeSpan coalescing,
-        string? configurationFaultCode = null)
+        FeedbackSourceHealth? configurationFault = null)
     {
         var builder = new StringBuilder();
         AppendLengthPrefixed(builder, instanceId);
         AppendLengthPrefixed(builder, displayName);
         builder.Append((int)sourceType).Append('|');
         AppendLengthPrefixed(builder, providerKey);
-        AppendLengthPrefixed(builder, configurationFaultCode);
+        AppendLengthPrefixed(builder, configurationFault?.ErrorCode);
+        AppendLengthPrefixed(builder, configurationFault?.ErrorMessage);
         builder.Append(isEnabled ? '1' : '0').Append('|')
             .Append(coalescing.Ticks).Append('|');
-        AppendPortMappings(builder, portMappings);
+        AppendPortMappings(builder, activeMappings);
+        builder.Append("ALL|");
+        AppendPortMappings(builder, allMappings);
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
         return Convert.ToHexString(hash);

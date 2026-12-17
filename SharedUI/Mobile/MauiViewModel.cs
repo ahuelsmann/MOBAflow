@@ -1039,12 +1039,12 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             RefreshSignalBoxElements(_runtimeProjection.MergeCachedAspects(snapshot.SignalBoxElements));
         }
 
-        if (!IsRemoteFeedbackStreamReachable && ShouldApplyLocalProjectSnapshot() && MatchesSelectedProject(snapshot))
+        if (!IsRemoteFeedbackStreamReachable && ShouldApplyLocalProjectSnapshot() && MatchesSelectedLocalProject(snapshot))
         {
             ApplyFeedbackSources(snapshot.FeedbackSources);
         }
 
-        if (ShouldApplyLocalProjectSnapshot() && MatchesSelectedProject(snapshot))
+        if (ShouldApplyLocalProjectSnapshot() && MatchesSelectedLocalProject(snapshot))
         {
             if (snapshot.LocomotiveFleet.Count > 0)
             {
@@ -1126,6 +1126,11 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
     private bool MatchesSelectedProject(MobaRuntimeSnapshot snapshot) =>
         _projectContext.SelectedProject?.Model.Id is not { } selectedProjectId
         || snapshot.ProjectId == selectedProjectId;
+
+    private bool MatchesSelectedLocalProject(MobaRuntimeSnapshot snapshot) =>
+        _projectContext.SelectedProject?.Model.Id is { } selectedProjectId
+            ? snapshot.ProjectId == selectedProjectId
+            : snapshot.ProjectId == Guid.Empty;
 
     private void ApplyFeedbackSources(IReadOnlyList<FeedbackSourceStatusSnapshot> feedbackSources)
     {
