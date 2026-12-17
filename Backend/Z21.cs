@@ -92,6 +92,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly HashSet<int> _reconnectSyncPendingGroups = [];
     private readonly HashSet<int> _reportedFeedbackGroups = [];
     private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];
+    private bool _acceptingRBusReports = true;
     private long _feedbackConnectionEpoch;
 
     internal event Action<int, Guid>? RBusStationaryOccupied;
@@ -140,6 +141,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     {
         lock (_feedbackStateSync)
         {
+            _acceptingRBusReports = false;
             _freshFeedbackGroupsOnConnection.Clear();
             _reconnectSyncPendingGroups.UnionWith(_feedbackStatesByGroup.Keys);
             _feedbackConnectionEpoch++;
@@ -214,6 +216,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
 
             // Reset connection state
             _isConnected = false;
+            lock (_feedbackStateSync)
+            {
+                _acceptingRBusReports = true;
+            }
 
             await _udp.ConnectAsync(address, port, _cancellationTokenSource.Token).ConfigureAwait(false);
 
@@ -259,6 +265,10 @@ public partial class Z21 : IZ21, IAsyncDisposable
         await _connectionLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
+            // Stop accepting R-BUS reports immediately so late packets from a closing socket
+            // cannot emit fresh clear/occupied snapshots during or after disconnect.
+            MarkFeedbackReconnectPending();
+
             // Step 1: Stop timers FIRST to prevent new callbacks from starting
             StopKeepaliveTimer();
             StopSystemStatePollingTimer();

@@ -213,6 +213,22 @@ public sealed class ProjectDiagnosticsService(
             return;
         }
 
+        for (var i = 0; i < project.FeedbackSources.Count; i++)
+        {
+            if (project.FeedbackSources[i] is null)
+            {
+                diagnostics.Add(new ProjectDiagnostic(
+                    $"feedback:source:null:{i}",
+                    ProjectDiagnosticSeverity.Error,
+                    "Feedback",
+                    $"Project feedback source entry at index {i} must not be null.",
+                    [project.Id])
+                {
+                    RuleCode = "FB009"
+                });
+            }
+        }
+
         var nonNullSources = project.FeedbackSources
             .Where(source => source is not null)
             .ToArray();

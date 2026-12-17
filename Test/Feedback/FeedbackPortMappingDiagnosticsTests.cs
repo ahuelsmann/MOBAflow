@@ -267,6 +267,22 @@ internal sealed class FeedbackPortMappingDiagnosticsTests
         Assert.That(diagnostics.Any(d => d.RuleCode == "FB009"), Is.False);
     }
 
+    [Test]
+    public void Analyze_NullEntryInFeedbackSources_EmitsError()
+    {
+        var project = new Project
+        {
+            Name = "Null Source Entry",
+            FeedbackSources = [null!]
+        };
+
+        var service = CreateDiagnosticsService(countOfFeedbackPoints: 16);
+        var diagnostics = service.Analyze(project);
+        var error = diagnostics.Single(d => d.RuleCode == "FB009");
+
+        Assert.That(error.Severity, Is.EqualTo(ProjectDiagnosticSeverity.Error));
+    }
+
     private static ProjectDiagnosticsService CreateDiagnosticsService(int countOfFeedbackPoints)
     {
         var settings = new AppSettings();

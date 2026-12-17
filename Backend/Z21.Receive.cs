@@ -198,6 +198,11 @@ public partial class Z21
             bool isReconnectSync;
             lock (_feedbackStateSync)
             {
+                if (!_acceptingRBusReports)
+                {
+                    return;
+                }
+
                 _freshFeedbackGroupsOnConnection.Add(groupNumber);
                 isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
                 isReconnectSync = _reconnectSyncPendingGroups.Remove(groupNumber);

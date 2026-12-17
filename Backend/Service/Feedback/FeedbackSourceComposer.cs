@@ -97,11 +97,25 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             return [ComposeDefaultZ21Plan(vehicleBindings)];
         }
 
+        var plans = new List<FeedbackSourceBindingPlan>(project.FeedbackSources.Count);
+        for (var i = 0; i < project.FeedbackSources.Count; i++)
+        {
+            if (project.FeedbackSources[i] is null)
+            {
+                plans.Add(CreateFaultedPlan(
+                    $"feedback-source#null-{i}",
+                    $"Feedback Source #{i + 1}",
+                    FeedbackSourceType.Occupancy,
+                    vehicleBindings,
+                    "feedback.invalid_source_definition",
+                    $"Project feedback source entry at index {i} must not be null."));
+            }
+        }
+
         var enabledSources = project.FeedbackSources
             .Where(source => source is not null && source.IsEnabled)
             .ToArray();
         var collidedPorts = FindUnapprovedSharedInPorts(enabledSources);
-        var plans = new List<FeedbackSourceBindingPlan>(enabledSources.Length);
         var seenInstanceIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var definition in enabledSources)
@@ -384,13 +398,12 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         string errorMessage,
         IReadOnlyList<FeedbackPortMapping>? portMappings = null)
     {
-        var mappingSignature = portMappings is null
-            ? string.Empty
-            : string.Join('|', portMappings
-                .OrderBy(m => m.InPort)
-                .ThenBy(m => m.TechnicalChannel, StringComparer.Ordinal)
-                .Select(m => $"{m.TechnicalChannel?.Trim() ?? string.Empty}->{m.InPort}:{(m.AllowSharedInPort ? 'S' : 'E')}"));
-        var fingerprint = $"fault:{(int)sourceType}:{errorCode}:{errorMessage}:{mappingSignature}";
+        var builder = new StringBuilder("fault:")
+            .Append((int)sourceType).Append('|');
+        AppendLengthPrefixed(builder, errorCode);
+        AppendLengthPrefixed(builder, errorMessage);
+        AppendPortMappings(builder, portMappings ?? []);
+        var fingerprint = builder.ToString();
         var health = new FeedbackSourceHealth(displayName, FeedbackSourceConnectionState.Faulted, errorCode, errorMessage);
         return new FeedbackSourceBindingPlan(
             instanceId,
@@ -411,25 +424,38 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         string providerKey,
         TimeSpan coalescing)
     {
-        var builder = new StringBuilder()
-            .Append(instanceId).Append('|')
-            .Append(displayName).Append('|')
-            .Append((int)sourceType).Append('|')
-            .Append(providerKey).Append('|')
-            .Append(isEnabled ? '1' : '0').Append('|')
-            .Append(coalescing.Ticks);
+        var builder = new StringBuilder();
+        AppendLengthPrefixed(builder, instanceId);
+        AppendLengthPrefixed(builder, displayName);
+        builder.Append((int)sourceType).Append('|');
+        AppendLengthPrefixed(builder, providerKey);
+        builder.Append(isEnabled ? '1' : '0').Append('|')
+            .Append(coalescing.Ticks).Append('|');
+        AppendPortMappings(builder, portMappings);
 
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    private static void AppendPortMappings(StringBuilder builder, IReadOnlyList<FeedbackPortMapping> portMappings)
+    {
         foreach (var mapping in portMappings
                      .OrderBy(m => m.InPort)
                      .ThenBy(m => m.TechnicalChannel, StringComparer.Ordinal))
         {
-            builder.Append('|')
-                .Append(mapping.TechnicalChannel?.Trim() ?? string.Empty).Append("->")
-                .Append(mapping.InPort).Append(':')
-                .Append(mapping.AllowSharedInPort ? 'S' : 'E');
+            AppendLengthPrefixed(builder, mapping.TechnicalChannel?.Trim());
+            builder.Append(mapping.InPort).Append(':')
+                .Append(mapping.AllowSharedInPort ? 'S' : 'E')
+                .Append('|');
         }
+    }
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
-        return Convert.ToHexString(hash);
+    private static void AppendLengthPrefixed(StringBuilder builder, string? value)
+    {
+        var text = value ?? string.Empty;
+        builder.Append(text.Length.ToString(CultureInfo.InvariantCulture))
+            .Append(':')
+            .Append(text)
+            .Append(';');
     }
 }

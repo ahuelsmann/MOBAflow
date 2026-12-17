@@ -215,6 +215,7 @@ public sealed partial class InPortCounterService
             entry => (entry.SourceInstanceId, entry.ConfigFingerprint),
             entry => entry);
         var retainedKeys = new HashSet<(string SourceInstanceId, string ConfigFingerprint)>();
+        var retainedNonZ21SourceIds = new HashSet<string>(StringComparer.Ordinal);
         var nextEntries = new List<ActiveSourceRegistration>(plans.Count);
         var changed = toDispose.Count > 0;
 
@@ -223,11 +224,23 @@ public sealed partial class InPortCounterService
             var key = (plan.SourceInstanceId, plan.ConfigFingerprint);
             if (!isProjectSwitch && existingByKey.TryGetValue(key, out var existing) && retainedKeys.Add(key))
             {
+                if (string.Equals(existing.SourceInstanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal))
+                {
+                    existing.PortMappings = plan.PortMappings;
+                }
+
                 nextEntries.Add(existing);
                 toUpdateBindings.Add((existing.Source, plan.VehicleBindings));
-                if (seedRetainedOccupancy && existing.Source is Z21OccupancyFeedbackSource retainedZ21)
+                if (seedRetainedOccupancy)
                 {
-                    toSeedOccupancy.Add(retainedZ21);
+                    if (existing.Source is Z21OccupancyFeedbackSource retainedZ21)
+                    {
+                        toSeedOccupancy.Add(retainedZ21);
+                    }
+                    else
+                    {
+                        retainedNonZ21SourceIds.Add(existing.SourceInstanceId);
+                    }
                 }
 
                 continue;
@@ -282,19 +295,41 @@ public sealed partial class InPortCounterService
         // ports so healthy sibling detectors on shared InPorts cannot report Free unconfirmed.
         RebuildConfiguredOccupancyContributorsLocked();
 
-        var portsToReconcile = isProjectSwitch
-            ? observedPorts.Order()
+        var portsToReconcile = (isProjectSwitch
+            ? observedPorts
             : observedPorts
                 .Where(inPort =>
                     retiredObservedPorts.Contains(inPort)
                     || !ContributorSetsEqual(
                         oldContributorsByPort.GetValueOrDefault(inPort),
-                        _configuredOccupancyContributorsByPort.GetValueOrDefault(inPort)))
-                .Order();
-        foreach (var inPort in portsToReconcile)
+                        _configuredOccupancyContributorsByPort.GetValueOrDefault(inPort))))
+            .Order()
+            .ToHashSet();
+        foreach (var inPort in portsToReconcile.Order())
         {
             _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
             EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
+        }
+
+        if (seedRetainedOccupancy && !isProjectSwitch && retainedNonZ21SourceIds.Count > 0)
+        {
+            foreach (var inPort in observedPorts.Order())
+            {
+                if (portsToReconcile.Contains(inPort))
+                {
+                    continue;
+                }
+
+                var hasRetainedNonZ21State =
+                    (_occupiedMappingsByPort.TryGetValue(inPort, out var occSet)
+                        && occSet.Any(c => retainedNonZ21SourceIds.Contains(c.SourceInstanceId)))
+                    || (_clearMappingsByPort.TryGetValue(inPort, out var clearSet)
+                        && clearSet.Any(c => retainedNonZ21SourceIds.Contains(c.SourceInstanceId)));
+                if (hasRetainedNonZ21State)
+                {
+                    EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
+                }
+            }
         }
 
         return (toDispose, toUpdateBindings, toSeedOccupancy, changed);
@@ -860,6 +895,30 @@ public sealed partial class InPortCounterService
 
     private readonly record struct OccupancyContributor(string SourceInstanceId, string ChannelKey);
 
+    private void RefreshDefaultZ21PortMappingsLocked()
+    {
+        var defaultEntry = _activeSources.FirstOrDefault(entry =>
+            string.Equals(entry.SourceInstanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal));
+        if (defaultEntry is null)
+        {
+            return;
+        }
+
+        var count = Math.Max(0, _settings.Counter.CountOfFeedbackPoints);
+        var refreshed = new List<FeedbackPortMapping>(count);
+        for (uint inPort = 1; inPort <= count; inPort++)
+        {
+            refreshed.Add(new FeedbackPortMapping
+            {
+                TechnicalChannel = inPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                InPort = inPort,
+                AllowSharedInPort = false
+            });
+        }
+
+        defaultEntry.PortMappings = refreshed;
+    }
+
     private sealed class ActiveSourceRegistration(
         string sourceInstanceId,
         string configFingerprint,
@@ -875,7 +934,7 @@ public sealed partial class InPortCounterService
         public string ConfigFingerprint { get; } = configFingerprint;
         public FeedbackSourceType ConfiguredSourceType { get; } = configuredSourceType;
         public IFeedbackSource Source { get; } = source;
-        public IReadOnlyList<FeedbackPortMapping>? PortMappings { get; } = portMappings;
+        public IReadOnlyList<FeedbackPortMapping>? PortMappings { get; set; } = portMappings;
         public Func<Action, bool>? EnqueueBusDispatch { get; } = enqueueBusDispatch;
         public Action<FeedbackRawObservation> OnObservation { get; } = onObservation;
         public Action<FeedbackOccupancyChanged> OnOccupancy { get; } = onOccupancy;

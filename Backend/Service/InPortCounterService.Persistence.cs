@@ -133,6 +133,7 @@ public sealed partial class InPortCounterService
         lock (_sync)
         {
             if (_disposed) return;
+            RefreshDefaultZ21PortMappingsLocked();
             addedPorts = ReconcileInputsLocked();
             if (!_switchingProject && addedPorts.Count > 0)
             {

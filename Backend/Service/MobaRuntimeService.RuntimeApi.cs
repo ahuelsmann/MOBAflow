@@ -96,6 +96,10 @@ public sealed partial class MobaRuntimeService
             _lastLocomotiveDriveCommandAt.Clear();
             _lastLocomotiveFunctionCommandAt.Clear();
         }
+        else
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
 
         // Runtime executes against an isolated deep copy of the editor project. This keeps editor
         // and execution state fully separated: edits made in the UI after activation do not leak
@@ -109,19 +113,21 @@ public sealed partial class MobaRuntimeService
         var nextContext = new ActiveProjectContext(activeProject, journeyManager);
         ReplaceActiveProjectContext(nextContext);
 
+        // Once the project switch or context replacement is committed, finish interlocking and
+        // source activation together so cancellation cannot leave the project without feedback.
         if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
         {
-            await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, cancellationToken).ConfigureAwait(false);
+            await concreteInterlocking.ActivateAsync(activeProject.Interlocking, activeProject.Id, CancellationToken.None).ConfigureAwait(false);
         }
         else
         {
-            await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, cancellationToken).ConfigureAwait(false);
+            await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, CancellationToken.None).ConfigureAwait(false);
         }
         // Activate interlocking before configuring/seeding sources so cached R-BUS occupancy seeds
         // into the live interlocking state (including retained Z21 sources).
         await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, publishSnapshot: false, seedRetainedOccupancy: true, CancellationToken.None).ConfigureAwait(false);
         if (_z21.IsConnected)
-            await _interlockingRuntime.SynchronizeAsync(cancellationToken).ConfigureAwait(false);
+            await _interlockingRuntime.SynchronizeAsync(CancellationToken.None).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Activated project '{ProjectName}' for runtime with {JourneyCount} journeys",
