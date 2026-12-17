@@ -224,16 +224,20 @@ internal sealed partial class MobaRuntimeServiceCommandTests : IDisposable
     public async Task SimulateFeedbackAsync_ReportsARejectedInPortInTheStatus()
     {
         var z21 = CreateZ21Mock();
-        using var runtime = CreateRuntime(z21.Object);
+        var settings = new AppSettings { Counter = { CountOfFeedbackPoints = 16 } };
+        using var runtime = CreateRuntime(z21.Object, settings);
         await runtime.ActivateProjectAsync(new Project()).ConfigureAwait(false);
 
         await runtime.SimulateFeedbackAsync(4).ConfigureAwait(false);
         var afterValidPort = runtime.Current.StatusText;
+        await runtime.SimulateFeedbackAsync(32).ConfigureAwait(false);
+        var afterOutOfInventory = runtime.Current.StatusText;
         await runtime.SimulateFeedbackAsync(999).ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(afterValidPort, Is.EqualTo("Simulated feedback for InPort 4"));
+            Assert.That(afterOutOfInventory, Does.StartWith("Error: InPort 32 is outside the configured feedback inventory"));
             Assert.That(runtime.Current.StatusText, Does.StartWith("Error: InPort must be between 1 and 512"));
             z21.Verify(value => value.SimulateFeedback(It.IsAny<int>()), Times.Never);
         }

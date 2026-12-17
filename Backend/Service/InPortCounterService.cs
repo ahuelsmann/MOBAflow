@@ -221,6 +221,20 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(inPort), "InPort must be between 1 and 512.");
         }
 
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_counters.ContainsKey(checked((uint)inPort)))
+            {
+                var rangeText = _settings.Counter.CountOfFeedbackPoints <= 0
+                    ? "no feedback points configured"
+                    : $"1..{_settings.Counter.CountOfFeedbackPoints}";
+                throw new ArgumentOutOfRangeException(
+                    nameof(inPort),
+                    $"InPort {inPort} is outside the configured feedback inventory ({rangeText}).");
+            }
+        }
+
         var correlationId = Guid.NewGuid();
         var observation = new FeedbackRawObservation(
             "__simulated__",

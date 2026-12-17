@@ -196,7 +196,9 @@ public sealed partial class InPortCounterService
             && _configuredProjectId is { } previousProjectId
             && previousProjectId != project.Id;
 
-        var oldConfiguredPorts = _configuredOccupancyContributorsByPort.Keys.ToHashSet();
+        var oldContributorsByPort = _configuredOccupancyContributorsByPort.ToDictionary(
+            pair => pair.Key,
+            pair => new HashSet<OccupancyContributor>(pair.Value));
         var observedPorts = _occupiedMappingsByPort.Keys.Union(_clearMappingsByPort.Keys).ToHashSet();
 
         if (isProjectSwitch)
@@ -242,6 +244,7 @@ public sealed partial class InPortCounterService
             changed = true;
         }
 
+        var retiredObservedPorts = new HashSet<uint>();
         foreach (var existing in _activeSources)
         {
             var key = (existing.SourceInstanceId, existing.ConfigFingerprint);
@@ -252,6 +255,15 @@ public sealed partial class InPortCounterService
                 toDispose.Add(existing.Source);
                 foreach (var inPort in observedPorts)
                 {
+                    var hadOccupied = _occupiedMappingsByPort.TryGetValue(inPort, out var occSet)
+                        && occSet.Any(c => string.Equals(c.SourceInstanceId, existing.SourceInstanceId, StringComparison.Ordinal));
+                    var hadClear = _clearMappingsByPort.TryGetValue(inPort, out var clearSet)
+                        && clearSet.Any(c => string.Equals(c.SourceInstanceId, existing.SourceInstanceId, StringComparison.Ordinal));
+                    if (hadOccupied || hadClear)
+                    {
+                        retiredObservedPorts.Add(inPort);
+                    }
+
                     RemoveSourceContributors(_occupiedMappingsByPort, inPort, existing.SourceInstanceId);
                     RemoveSourceContributors(_clearMappingsByPort, inPort, existing.SourceInstanceId);
                 }
@@ -272,19 +284,17 @@ public sealed partial class InPortCounterService
 
         var portsToReconcile = isProjectSwitch
             ? observedPorts.Order()
-            : oldConfiguredPorts
-                .Union(_configuredOccupancyContributorsByPort.Keys)
-                .Union(observedPorts)
-                .Where(inPort => observedPorts.Contains(inPort) || oldConfiguredPorts.Contains(inPort))
+            : observedPorts
+                .Where(inPort =>
+                    retiredObservedPorts.Contains(inPort)
+                    || !ContributorSetsEqual(
+                        oldContributorsByPort.GetValueOrDefault(inPort),
+                        _configuredOccupancyContributorsByPort.GetValueOrDefault(inPort)))
                 .Order();
         foreach (var inPort in portsToReconcile)
         {
-            // Skip ports that have never observed state unless a previous contributor disappeared.
-            if (observedPorts.Contains(inPort))
-            {
-                _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
-                EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
-            }
+            _nonQueuedOccupancySeqByPort[inPort] = _nonQueuedOccupancySeqByPort.GetValueOrDefault(inPort) + 1;
+            EnqueueReconciledPortOccupancyLocked(inPort, enqueueBusDispatch: null);
         }
 
         return (toDispose, toUpdateBindings, toSeedOccupancy, changed);
@@ -611,6 +621,18 @@ public sealed partial class InPortCounterService
         }
 
         _pendingCounts.Enqueue(new PendingPublication(null, reconciledEvent));
+    }
+
+    private static bool ContributorSetsEqual(
+        HashSet<OccupancyContributor>? left,
+        HashSet<OccupancyContributor>? right)
+    {
+        if (left is null || left.Count == 0)
+        {
+            return right is null || right.Count == 0;
+        }
+
+        return right is not null && left.SetEquals(right);
     }
 
     private Guid? ResolveCurrentProjectIdLocked() =>

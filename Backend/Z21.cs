@@ -92,6 +92,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly HashSet<int> _reconnectSyncPendingGroups = [];
     private readonly HashSet<int> _reportedFeedbackGroups = [];
     private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];
+    private long _feedbackConnectionEpoch;
 
     internal event Action<int, Guid>? RBusStationaryOccupied;
 
@@ -100,16 +101,30 @@ public partial class Z21 : IZ21, IAsyncDisposable
     internal bool TryEnqueueRBusDispatch(Action publish) =>
         _eventPipeline.TryEnqueueDispatch("RBusFeedback", publish);
 
-    internal (int GroupNumber, int[] ActivePorts)[] GetReportedRBusGroups()
+    internal long FeedbackConnectionEpoch
+    {
+        get
+        {
+            lock (_feedbackStateSync)
+            {
+                return _feedbackConnectionEpoch;
+            }
+        }
+    }
+
+    internal (int GroupNumber, int[] ActivePorts)[] GetReportedRBusGroups() =>
+        GetReportedRBusSnapshot().Groups;
+
+    internal (long ConnectionEpoch, (int GroupNumber, int[] ActivePorts)[] Groups) GetReportedRBusSnapshot()
     {
         lock (_feedbackStateSync)
         {
             if (_freshFeedbackGroupsOnConnection.Count == 0)
             {
-                return [];
+                return (_feedbackConnectionEpoch, []);
             }
 
-            return _freshFeedbackGroupsOnConnection
+            var groups = _freshFeedbackGroupsOnConnection
                 .Order()
                 .Select(group => (
                     group,
@@ -117,6 +132,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
                         ? ports.Order().ToArray()
                         : Array.Empty<int>()))
                 .ToArray();
+            return (_feedbackConnectionEpoch, groups);
         }
     }
 
@@ -126,6 +142,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
         {
             _freshFeedbackGroupsOnConnection.Clear();
             _reconnectSyncPendingGroups.UnionWith(_feedbackStatesByGroup.Keys);
+            _feedbackConnectionEpoch++;
         }
     }
 

@@ -3,6 +3,7 @@ namespace Moba.Backend.Service.Feedback;
 
 using Domain;
 using Moba.Feedback.Base;
+using System.Globalization;
 
 /// <summary>
 /// Deterministic simulated track camera adapter supporting multi-frame pass coalescing,
@@ -37,7 +38,9 @@ public sealed class SimulatedCameraFeedbackSource(FeedbackSourceConfig config, T
             .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var signature = isPresent ? string.Join('|', distinctLabels) : string.Empty;
+        var signature = isPresent
+            ? string.Concat(distinctLabels.Select(label => $"{label.Length.ToString(CultureInfo.InvariantCulture)}:{label};"))
+            : string.Empty;
 
         SubmitFrame(
             technicalChannel,

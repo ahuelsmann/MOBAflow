@@ -108,32 +108,6 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         {
             var instanceId = definition.ResolveSourceInstanceId();
             var displayName = string.IsNullOrWhiteSpace(definition.Name) ? instanceId : definition.Name.Trim();
-
-            if (!seenInstanceIds.Add(instanceId))
-            {
-                plans.Add(CreateFaultedPlan(
-                    $"{instanceId}#duplicate-{plans.Count}",
-                    displayName,
-                    definition.SourceType,
-                    vehicleBindings,
-                    "feedback.duplicate_source_instance",
-                    $"Duplicate feedback source instance '{instanceId}'."));
-                continue;
-            }
-
-            if (string.Equals(instanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal) ||
-                string.Equals(instanceId, "__simulated__", StringComparison.Ordinal))
-            {
-                plans.Add(CreateFaultedPlan(
-                    instanceId,
-                    displayName,
-                    definition.SourceType,
-                    vehicleBindings,
-                    "feedback.reserved_source_instance_id",
-                    $"Feedback source instance ID '{instanceId}' is reserved for internal runtime use."));
-                continue;
-            }
-
             var providerKey = definition.ProviderKey?.Trim() ?? string.Empty;
             var isZ21RBus = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase);
             var validMappings = (definition.PortMappings ?? [])
@@ -147,6 +121,33 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     AllowSharedInPort = mapping.AllowSharedInPort
                 })
                 .ToArray();
+
+            if (!seenInstanceIds.Add(instanceId))
+            {
+                plans.Add(CreateFaultedPlan(
+                    $"{instanceId}#duplicate-{plans.Count}",
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.duplicate_source_instance",
+                    $"Duplicate feedback source instance '{instanceId}'.",
+                    validMappings));
+                continue;
+            }
+
+            if (string.Equals(instanceId, Z21OccupancyFeedbackSource.DefaultSourceInstanceId, StringComparison.Ordinal) ||
+                string.Equals(instanceId, "__simulated__", StringComparison.Ordinal))
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.reserved_source_instance_id",
+                    $"Feedback source instance ID '{instanceId}' is reserved for internal runtime use.",
+                    validMappings));
+                continue;
+            }
 
             if (definition.PortMappings is null || definition.PortMappings.Any(mapping => mapping is null))
             {
