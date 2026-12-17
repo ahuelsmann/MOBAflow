@@ -167,8 +167,9 @@ public sealed partial class MobaRuntimeService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         context.ReplaceDefinitions(definitions);
-        await _inPortCounters.ConfigureProjectSourcesAsync(definitions, cancellationToken).ConfigureAwait(false);
+        await _inPortCounters.ConfigureProjectSourcesAsync(definitions, CancellationToken.None).ConfigureAwait(false);
         PublishSnapshot();
     }
 

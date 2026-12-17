@@ -7,6 +7,7 @@ using AutomationScheduling;
 using Common.Configuration;
 using Common.Events;
 
+using Domain;
 using Feedback;
 using Interface;
 
@@ -31,7 +32,8 @@ internal static class ProjectRuntimeComposition
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory,
         InPortCounterPersistence persistence,
-        IEventBus eventBus)
+        IEventBus eventBus,
+        Project? initialProject = null)
     {
         ArgumentNullException.ThrowIfNull(sourceComposer);
         ArgumentNullException.ThrowIfNull(settings);
@@ -46,7 +48,8 @@ internal static class ProjectRuntimeComposition
             timeProvider,
             loggerFactory.CreateLogger<InPortCounterService>(),
             persistence,
-            eventBus);
+            eventBus,
+            initialProject);
     }
 
     public static WorkflowService CreateWorkflowService(

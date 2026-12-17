@@ -307,13 +307,14 @@ public sealed class ProjectDiagnosticsService(
                     var isZ21RBus = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase);
                     if (isZ21RBus
                         && (!int.TryParse(trimmedChannel, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rawChannel)
-                            || rawChannel < 1))
+                            || rawChannel < 1
+                            || rawChannel > Protocol.Z21FeedbackParser.MaxInPort))
                     {
                         diagnostics.Add(new ProjectDiagnostic(
                             $"feedback:channel:invalid-z21:{source.Id:N}:{index}",
                             ProjectDiagnosticSeverity.Error,
                             "Feedback",
-                            $"Feedback source '{displayName}' maps invalid Z21 R-BUS channel '{mapping.TechnicalChannel}'. Technical channels for '{Z21OccupancyFeedbackSource.ProviderKeyName}' must be positive integers (>= 1).",
+                            $"Feedback source '{displayName}' maps invalid Z21 R-BUS channel '{mapping.TechnicalChannel}'. Technical channels for '{Z21OccupancyFeedbackSource.ProviderKeyName}' must be integers between 1 and {Protocol.Z21FeedbackParser.MaxInPort}.",
                             [source.Id])
                         {
                             RuleCode = "FB009"

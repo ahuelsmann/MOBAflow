@@ -45,7 +45,8 @@ public sealed class ProjectRuntimeFactory(Z21ConnectionRegistry connections, Pro
             shared.TimeProvider,
             loggers,
             shared.CounterPersistence(project.Id),
-            bus);
+            bus,
+            project);
         var interlocking = new InterlockingRuntimeService(
             z21,
             bus,
@@ -181,6 +182,8 @@ public sealed class ProjectRuntime : IAsyncDisposable
     public string? Z21Key { get; }
 
     internal Project Project => _project;
+
+    internal InPortCounterService Counters => _counters;
 
     internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 

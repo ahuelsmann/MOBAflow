@@ -118,6 +118,81 @@ internal sealed class InPortCounterNormalizationTests
     }
 
     [Test]
+    public async Task ProjectRuntimeFactory_ProjectWithExplicitNonZ21Source_DoesNotAttachDefaultZ21FallbackOnCreate()
+    {
+        var settings = new AppSettings { Counter = { CountOfFeedbackPoints = 4, UseTimerFilter = false } };
+        var project = new Project
+        {
+            Name = "RFID Only Project",
+            Z21 = new Z21Endpoint { IpAddress = "192.168.0.10" },
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-only",
+                    Name = "RFID Reader",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "rfid-1", InPort = 1 }]
+                }
+            ]
+        };
+
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.IsConnected).Returns(true);
+        var registry = new Z21ConnectionRegistry(
+            () => new ForwardingEventBus(
+                new EventBus(NullLogger<EventBus>.Instance),
+                new EventBus(NullLogger<EventBus>.Instance),
+                action => action()),
+            _ => z21.Object);
+        await using var registryLifetime = registry.ConfigureAwait(false);
+
+        var services = new ProjectRuntimeServices
+        {
+            Settings = settings,
+            ActionExecutor = Mock.Of<IActionExecutor>(),
+            WorkflowDependencies = new WorkflowServiceDependencies
+            {
+                Validator = new WorkflowValidator(),
+                EffectPlanner = new WorkflowEffectPlanner(),
+                EventBus = new EventBus(NullLogger<EventBus>.Instance),
+                TraceStore = new WorkflowTraceStore(),
+                TimeProvider = TimeProvider.System,
+                Logger = NullLogger<WorkflowService>.Instance
+            },
+            SharedExecutionContext = new ActionExecutionContext { Z21 = z21.Object },
+            StopTransitionService = new JourneyStopTransitionService(),
+            RuntimeStateStore = new NullJourneyRuntimeStateStore(),
+            TimeProvider = TimeProvider.System,
+            LoggerFactory = NullLoggerFactory.Instance,
+            CounterPersistence = _ => InPortCounterPersistence.InMemory,
+            FeedbackSourceProviders = (IFeedbackSourceProvider[])[new SimulatedRfidFeedbackSourceProvider(TimeProvider.System)]
+        };
+
+        var factory = new ProjectRuntimeFactory(registry, services);
+        var runtime = factory.Create(project);
+        await using var runtimeLifetime = runtime.ConfigureAwait(false);
+
+        var z21Events = new List<IEvent>();
+        runtime.Connection.EventBus.Subscribe<FeedbackReceivedEvent>(z21Events.Add);
+        runtime.Connection.EventBus.Subscribe<FeedbackStateChangedEvent>(z21Events.Add);
+
+        RaiseZ21RBus(z21, 1);
+
+        var preStartStatuses = runtime.Counters.GetSourceStatuses();
+        await runtime.StartAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(preStartStatuses.Select(s => s.SourceInstanceId), Is.EqualTo((string[])["rfid-only"]));
+            Assert.That(z21Events, Is.Empty);
+            Assert.That(runtime.Runtime.Current.FeedbackSources.Select(s => s.SourceInstanceId), Is.EqualTo((string[])["rfid-only"]));
+            Assert.That(runtime.Runtime.Current.InPortCounters.Single(c => c.InPort == 1).Count, Is.Zero);
+        }
+    }
+
+    [Test]
     public async Task ConfigureProjectSourcesAsync_RetainsUnchangedSourceInstanceOnRoutineUpdateAndReplacesOnProjectSwitch()
     {
         var created = new List<TrackingFeedbackSource>();

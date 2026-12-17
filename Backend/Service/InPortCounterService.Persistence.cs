@@ -104,7 +104,7 @@ public sealed partial class InPortCounterService
 
                 // Removing (and re-adding) the input while loading invalidates its buffered activations.
                 if (_inputRevisions.GetValueOrDefault(pending.Observation.InPort) == pending.InputRevision)
-                    AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc, pending.Registration?.EnqueueBusDispatch);
+                    AcceptObservationLocked(pending.Observation, pending.ReceivedAtUtc, pending.Registration);
             }
             QueueSaveLocked();
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;

@@ -38,7 +38,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         TimeProvider timeProvider,
         ILogger<InPortCounterService> logger,
         InPortCounterPersistence persistence,
-        IEventBus eventBus)
+        IEventBus eventBus,
+        Project? initialProject = null)
     {
         ArgumentNullException.ThrowIfNull(sourceComposer);
         ArgumentNullException.ThrowIfNull(settings);
@@ -66,12 +67,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             List<Z21OccupancyFeedbackSource> toSeed;
             lock (_sync)
             {
-                (_, _, toSeed, _) = ReconcileSourcesLocked(null);
+                (_, _, toSeed, _) = ReconcileSourcesLocked(initialProject);
             }
 
-            foreach (var z21Source in toSeed)
+            if (initialProject is null)
             {
-                z21Source.SeedInitialOccupancy();
+                foreach (var z21Source in toSeed)
+                {
+                    z21Source.SeedInitialOccupancy();
+                }
             }
         }
     }
@@ -267,11 +271,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                     null,
                     CreateReceivedEvent(observation, inPort),
                     guard,
-                    registration?.EnqueueBusDispatch));
+                    registration?.EnqueueBusDispatch,
+                    SourceRegistration: registration));
             }
             else
             {
-                AcceptObservationLocked(observation, nowUtc, registration?.EnqueueBusDispatch);
+                AcceptObservationLocked(observation, nowUtc, registration);
             }
 
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
@@ -287,11 +292,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private void AcceptObservationLocked(
         FeedbackRawObservation observation,
         DateTimeOffset nowUtc,
-        Func<Action, bool>? enqueueBusDispatch = null)
+        ActiveSourceRegistration? sourceRegistration = null)
     {
         var inPort = observation.InPort;
         if (!_counters.TryGetValue(inPort, out var previous)) return;
 
+        var enqueueBusDispatch = sourceRegistration?.EnqueueBusDispatch;
         var receivedEvent = CreateReceivedEvent(observation, inPort);
         var guard = new ObservationGuard(inPort, _generation, _inputRevisions.GetValueOrDefault(inPort));
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
@@ -301,7 +307,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             && elapsed.HasValue
             && elapsed.Value.TotalSeconds < _settings.Counter.TimerIntervalSeconds)
         {
-            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard, enqueueBusDispatch));
+            _pendingCounts.Enqueue(new PendingPublication(
+                null,
+                receivedEvent,
+                guard,
+                enqueueBusDispatch,
+                SourceRegistration: sourceRegistration));
             return;
         }
 
@@ -309,7 +320,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         if (previous.Count == ulong.MaxValue)
         {
             LogCounterSaturated(_logger, inPort);
-            _pendingCounts.Enqueue(new PendingPublication(null, receivedEvent, guard, enqueueBusDispatch));
+            _pendingCounts.Enqueue(new PendingPublication(
+                null,
+                receivedEvent,
+                guard,
+                enqueueBusDispatch,
+                SourceRegistration: sourceRegistration));
             return;
         }
 
@@ -333,7 +349,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             observation.VehicleIdentity,
             guard.Generation,
             guard.InputRevision);
-        _pendingCounts.Enqueue(new PendingPublication(counted, receivedEvent, guard, enqueueBusDispatch));
+        _pendingCounts.Enqueue(new PendingPublication(
+            counted,
+            receivedEvent,
+            guard,
+            enqueueBusDispatch,
+            SourceRegistration: sourceRegistration));
     }
 
     private static FeedbackReceivedEvent CreateReceivedEvent(FeedbackRawObservation observation, uint inPort) =>
@@ -363,7 +384,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                         return;
                     }
 
-                    var guardValid = next.Guard is not { } guard || IsGuardCurrentLocked(guard);
+                    var sourceCurrent = next.SourceRegistration is not { IsDetached: true };
+                    var guardValid = sourceCurrent && (next.Guard is not { } guard || IsGuardCurrentLocked(guard));
                     shouldPublishCounted = guardValid && next.Counted is not null;
                     shouldPublishBusEvent = guardValid && next.BusEvent is not null;
                     journeyHandler = _journeyFeedbackHandler;
@@ -386,13 +408,12 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 {
                     if (next.EnqueueBusDispatch is { } enqueue)
                     {
+                        var sourceToCheck = next.SourceRegistration;
                         var guardToCheck = next.Guard;
                         var occGuardToCheck = next.OccupancyGuard;
                         enqueue(() =>
                         {
-                            var obsOk = guardToCheck is not { } g || IsGuardCurrent(g);
-                            var occOk = occGuardToCheck is not { } og || IsQueuedOccupancyCurrent(og);
-                            if (obsOk && occOk)
+                            if (IsBusDispatchCurrent(sourceToCheck, guardToCheck, occGuardToCheck))
                             {
                                 PublishBusEvent(busEvent);
                             }
@@ -417,24 +438,26 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
     }
 
-    private bool IsGuardCurrent(ObservationGuard guard)
-    {
-        lock (_sync)
-        {
-            return IsGuardCurrentLocked(guard);
-        }
-    }
-
-    private bool IsQueuedOccupancyCurrent(OccupancyOrderGuard guard)
+    private bool IsBusDispatchCurrent(
+        ActiveSourceRegistration? sourceRegistration,
+        ObservationGuard? observationGuard,
+        OccupancyOrderGuard? occupancyGuard)
     {
         lock (_sync)
         {
             return !_disposed
                 && !_switchingProject
-                && guard.OccupancyEpoch == _occupancyEpoch
-                && guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort);
+                && sourceRegistration is not { IsDetached: true }
+                && (observationGuard is not { } obsGuard || IsGuardCurrentLocked(obsGuard))
+                && (occupancyGuard is not { } occGuard || IsQueuedOccupancyCurrentLocked(occGuard));
         }
     }
+
+    private bool IsQueuedOccupancyCurrentLocked(OccupancyOrderGuard guard) =>
+        !_disposed
+        && !_switchingProject
+        && guard.OccupancyEpoch == _occupancyEpoch
+        && guard.NonQueuedSequence == _nonQueuedOccupancySeqByPort.GetValueOrDefault(guard.InPort);
 
     private bool IsGuardCurrentLocked(ObservationGuard guard) =>
         !_disposed
@@ -541,7 +564,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         IEvent? BusEvent,
         ObservationGuard? Guard = null,
         Func<Action, bool>? EnqueueBusDispatch = null,
-        OccupancyOrderGuard? OccupancyGuard = null);
+        OccupancyOrderGuard? OccupancyGuard = null,
+        ActiveSourceRegistration? SourceRegistration = null);
 
     private readonly record struct ObservationGuard(uint InPort, long Generation, long InputRevision);
 

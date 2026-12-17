@@ -21,6 +21,7 @@ public static class Z21FeedbackParser
     private const int InputsPerModule = 8;
     internal const int InputsPerGroup = ModulesPerGroup * InputsPerModule;
     private const int LastGroup = 1;
+    internal const int MaxInPort = (LastGroup + 1) * InputsPerGroup;
 
     /// <summary>
     /// Determines whether a packet starts with a complete LAN_RMBUS_DATACHANGED of an existing group. Any other packet must

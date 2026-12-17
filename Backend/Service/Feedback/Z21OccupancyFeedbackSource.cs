@@ -21,8 +21,10 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
     private readonly Dictionary<string, uint[]> _channelToInPorts;
     private readonly (int RawInPort, string Channel, uint LogicalInPort)[] _sharedExplicitMappings;
     private readonly Dictionary<int, long> _liveSequenceByGroup = [];
+    private readonly Queue<(FeedbackRawObservation? Observation, FeedbackOccupancyChanged? Occupancy, FeedbackSourceHealth? Health)> _pendingNotifications = new();
     private FeedbackSourceHealth _currentHealth;
     private bool _disposed;
+    private bool _drainingNotifications;
 
     public Z21OccupancyFeedbackSource(IZ21 z21, FeedbackSourceConfig config, bool isDefaultOneToOne = false)
     {
@@ -105,7 +107,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
     internal void SeedInitialOccupancy()
     {
-        if (IsDisposed() || _z21 is not Z21 concreteZ21)
+        if (_z21 is not Z21 concreteZ21)
         {
             return;
         }
@@ -121,28 +123,36 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             baselineSequences = new Dictionary<int, long>(_liveSequenceByGroup);
         }
 
-        foreach (var (groupNumber, activePorts) in concreteZ21.GetReportedRBusGroups())
+        var reportedGroups = concreteZ21.GetReportedRBusGroups();
+        if (reportedGroups.Length == 0)
         {
-            if (IsDisposed() || !IsSeedGroupCurrent(groupNumber, baselineSequences))
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (_disposed)
             {
-                continue;
+                return;
             }
 
-            foreach (var rawInPort in activePorts)
+            foreach (var (groupNumber, activePorts) in reportedGroups)
             {
-                if (!IsSeedGroupCurrent(groupNumber, baselineSequences))
+                if (_liveSequenceByGroup.GetValueOrDefault(groupNumber) != baselineSequences.GetValueOrDefault(groupNumber))
                 {
-                    break;
+                    continue;
                 }
 
-                EmitOccupiedSnapshotOnly(rawInPort, Guid.NewGuid());
-            }
+                foreach (var rawInPort in activePorts)
+                {
+                    EnqueueOccupiedSnapshotLocked(rawInPort, Guid.NewGuid());
+                }
 
-            if (IsSeedGroupCurrent(groupNumber, baselineSequences))
-            {
-                EmitSharedClearSnapshotsForGroup(groupNumber, activePorts.ToHashSet());
+                EnqueueSharedClearSnapshotsForGroupLocked(groupNumber, activePorts.ToHashSet());
             }
         }
+
+        DrainNotifications();
     }
 
     public void Dispose()
@@ -155,6 +165,7 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             }
 
             _disposed = true;
+            _pendingNotifications.Clear();
         }
 
         _z21.Received -= OnZ21Received;
@@ -170,41 +181,61 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
     private void OnZ21StationaryOccupied(int rawInPort, Guid correlationId)
     {
-        if (rawInPort <= 0 || IsDisposed())
+        if (rawInPort <= 0)
         {
             return;
         }
 
-        RecordLiveGroupActivity((rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup);
-        EmitOccupiedSnapshotOnly(rawInPort, correlationId == Guid.Empty ? Guid.NewGuid() : correlationId);
+        var resolvedCorrelation = correlationId == Guid.Empty ? Guid.NewGuid() : correlationId;
+        var groupNumber = (rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            RecordLiveGroupActivityLocked(groupNumber);
+            EnqueueOccupiedSnapshotLocked(rawInPort, resolvedCorrelation);
+        }
+
+        DrainNotifications();
     }
 
     private void OnZ21GroupSnapshotReceived(int groupNumber, IReadOnlySet<int> activeRawPorts)
     {
-        if (IsDisposed())
+        lock (_sync)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            RecordLiveGroupActivityLocked(groupNumber);
+            EnqueueSharedClearSnapshotsForGroupLocked(groupNumber, activeRawPorts);
         }
 
-        RecordLiveGroupActivity(groupNumber);
-        EmitSharedClearSnapshotsForGroup(groupNumber, activeRawPorts);
+        DrainNotifications();
     }
 
-    private void EmitOccupiedSnapshotOnly(int rawInPort, Guid correlationId)
+    private void EnqueueOccupiedSnapshotLocked(int rawInPort, Guid correlationId)
     {
         var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
         foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
         {
-            OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                SourceInstanceId,
-                mappedInPort,
-                IsOccupied: true,
-                correlationId,
-                channel));
+            _pendingNotifications.Enqueue((
+                null,
+                new FeedbackOccupancyChanged(
+                    SourceInstanceId,
+                    mappedInPort,
+                    IsOccupied: true,
+                    correlationId,
+                    channel),
+                null));
         }
     }
 
-    private void EmitSharedClearSnapshotsForGroup(int groupNumber, IReadOnlySet<int> activeRawPorts)
+    private void EnqueueSharedClearSnapshotsForGroupLocked(int groupNumber, IReadOnlySet<int> activeRawPorts)
     {
         if (_isDefaultOneToOne || _sharedExplicitMappings.Length == 0)
         {
@@ -219,77 +250,159 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 continue;
             }
 
-            OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                SourceInstanceId,
-                mappedInPort,
-                IsOccupied: false,
-                Guid.NewGuid(),
-                channel));
+            _pendingNotifications.Enqueue((
+                null,
+                new FeedbackOccupancyChanged(
+                    SourceInstanceId,
+                    mappedInPort,
+                    IsOccupied: false,
+                    Guid.NewGuid(),
+                    channel),
+                null));
         }
     }
 
     private void OnZ21Received(FeedbackResult feedback)
     {
-        if (feedback.InPort <= 0 || IsDisposed())
+        if (feedback.InPort <= 0)
         {
             return;
         }
 
-        RecordLiveGroupActivity((feedback.InPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup);
         var channel = feedback.InPort.ToString(CultureInfo.InvariantCulture);
-        foreach (var mappedInPort in ResolveMappedPorts(feedback.InPort))
+        var mappedPorts = ResolveMappedPorts(feedback.InPort);
+        var groupNumber = (feedback.InPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
+        lock (_sync)
         {
-            ObservationProduced?.Invoke(new FeedbackRawObservation(
-                SourceInstanceId,
-                FeedbackSourceType.Occupancy,
-                mappedInPort,
-                FeedbackVehicleIdentity.None,
-                feedback.CorrelationId));
+            if (_disposed)
+            {
+                return;
+            }
 
-            OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                SourceInstanceId,
-                mappedInPort,
-                IsOccupied: true,
-                feedback.CorrelationId,
-                channel));
+            RecordLiveGroupActivityLocked(groupNumber);
+            foreach (var mappedInPort in mappedPorts)
+            {
+                _pendingNotifications.Enqueue((
+                    new FeedbackRawObservation(
+                        SourceInstanceId,
+                        FeedbackSourceType.Occupancy,
+                        mappedInPort,
+                        FeedbackVehicleIdentity.None,
+                        feedback.CorrelationId),
+                    new FeedbackOccupancyChanged(
+                        SourceInstanceId,
+                        mappedInPort,
+                        IsOccupied: true,
+                        feedback.CorrelationId,
+                        channel),
+                    null));
+            }
         }
+
+        DrainNotifications();
     }
 
     private void OnZ21FeedbackReleased(int rawInPort, Guid correlationId)
     {
-        if (rawInPort <= 0 || IsDisposed())
+        if (rawInPort <= 0)
         {
             return;
         }
 
-        RecordLiveGroupActivity((rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup);
         var channel = rawInPort.ToString(CultureInfo.InvariantCulture);
         var resolvedCorrelation = correlationId == Guid.Empty ? Guid.NewGuid() : correlationId;
-        foreach (var mappedInPort in ResolveMappedPorts(rawInPort))
+        var mappedPorts = ResolveMappedPorts(rawInPort);
+        var groupNumber = (rawInPort - 1) / Protocol.Z21FeedbackParser.InputsPerGroup;
+        lock (_sync)
         {
-            OccupancyChanged?.Invoke(new FeedbackOccupancyChanged(
-                SourceInstanceId,
-                mappedInPort,
-                IsOccupied: false,
-                resolvedCorrelation,
-                channel));
+            if (_disposed)
+            {
+                return;
+            }
+
+            RecordLiveGroupActivityLocked(groupNumber);
+            foreach (var mappedInPort in mappedPorts)
+            {
+                _pendingNotifications.Enqueue((
+                    null,
+                    new FeedbackOccupancyChanged(
+                        SourceInstanceId,
+                        mappedInPort,
+                        IsOccupied: false,
+                        resolvedCorrelation,
+                        channel),
+                    null));
+            }
         }
+
+        DrainNotifications();
     }
 
-    private void RecordLiveGroupActivity(int groupNumber)
+    private void RecordLiveGroupActivityLocked(int groupNumber)
+    {
+        _liveSequenceByGroup[groupNumber] = _liveSequenceByGroup.GetValueOrDefault(groupNumber) + 1;
+    }
+
+    private void DrainNotifications()
     {
         lock (_sync)
         {
-            _liveSequenceByGroup[groupNumber] = _liveSequenceByGroup.GetValueOrDefault(groupNumber) + 1;
-        }
-    }
+            if (_drainingNotifications || _pendingNotifications.Count == 0)
+            {
+                return;
+            }
 
-    private bool IsSeedGroupCurrent(int groupNumber, IReadOnlyDictionary<int, long> baselineSequences)
-    {
-        lock (_sync)
+            _drainingNotifications = true;
+        }
+
+        var releasedOwnership = false;
+        try
         {
-            return !_disposed
-                && _liveSequenceByGroup.GetValueOrDefault(groupNumber) == baselineSequences.GetValueOrDefault(groupNumber);
+            while (true)
+            {
+                FeedbackRawObservation? observation;
+                FeedbackOccupancyChanged? occupancy;
+                FeedbackSourceHealth? health;
+                lock (_sync)
+                {
+                    if (_disposed || !_pendingNotifications.TryDequeue(out var next))
+                    {
+                        _drainingNotifications = false;
+                        releasedOwnership = true;
+                        return;
+                    }
+
+                    observation = next.Observation;
+                    occupancy = next.Occupancy;
+                    health = next.Health;
+                }
+
+                if (health is not null)
+                {
+                    HealthChanged?.Invoke(health);
+                    continue;
+                }
+
+                if (observation is not null)
+                {
+                    ObservationProduced?.Invoke(observation);
+                }
+
+                if (occupancy is not null)
+                {
+                    OccupancyChanged?.Invoke(occupancy);
+                }
+            }
+        }
+        finally
+        {
+            if (!releasedOwnership)
+            {
+                lock (_sync)
+                {
+                    _drainingNotifications = false;
+                }
+            }
         }
     }
 
@@ -324,7 +437,6 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
     private void UpdateHealth(bool isConnected)
     {
-        FeedbackSourceHealth updated;
         lock (_sync)
         {
             if (_disposed)
@@ -341,18 +453,10 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
             }
 
             _currentHealth = CreateHealth(_currentHealth.DisplayName, isConnected);
-            updated = _currentHealth;
+            _pendingNotifications.Enqueue((null, null, _currentHealth));
         }
 
-        HealthChanged?.Invoke(updated);
-    }
-
-    private bool IsDisposed()
-    {
-        lock (_sync)
-        {
-            return _disposed;
-        }
+        DrainNotifications();
     }
 
     private static FeedbackSourceHealth CreateHealth(string displayName, bool isConnected) =>

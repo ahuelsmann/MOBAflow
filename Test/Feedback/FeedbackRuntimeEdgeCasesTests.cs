@@ -2207,6 +2207,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
 
     [TestCase("zone-1", TestName = "{m}(non_numeric)")]
     [TestCase("0", TestName = "{m}(zero)")]
+    [TestCase("161", TestName = "{m}(above_rbus_max)")]
     public static async Task Composer_InvalidZ21RBusChannel_ProducesFaultedStatus(string invalidChannel)
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
@@ -2237,6 +2238,244 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         {
             Assert.That(status.State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
             Assert.That(status.ErrorCode, Is.EqualTo("feedback.invalid_technical_channel"));
+        }
+    }
+
+    [Test]
+    public static async Task FaultedSourceWithNullAndValidSharedMapping_KeepsHealthySiblingBlockUnknownOnClear()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var healthyCam = new ControllableSource("healthy-cam", FeedbackSourceType.Camera);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("cam-p", FeedbackSourceType.Camera, healthyCam)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var block = new BlockDefinition
+        {
+            Name = "MixedFaultBlock",
+            FeedbackInputs =
+            [
+                new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Occupied },
+                new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Clear, ActiveState = false }
+            ]
+        };
+        var interlocking = new InterlockingRuntimeService(z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+        await interlocking.ActivateAsync(new InterlockingDefinition { Blocks = [block] }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "NullAndValidMappingProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "healthy-cam",
+                    Name = "Healthy Camera",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = "cam-p",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "zone-1", InPort = 1, AllowSharedInPort = true }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "faulted-occ",
+                    Name = "Faulted Occupancy",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings =
+                    [
+                        new FeedbackPortMapping { TechnicalChannel = "1", InPort = 1, AllowSharedInPort = true },
+                        null!
+                    ]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        healthyCam.EmitOccupancy(1, isOccupied: true, channel: "zone-1");
+        healthyCam.EmitOccupancy(1, isOccupied: false, channel: "zone-1");
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(interlocking.Current.Blocks[block.Id].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+            Assert.That(counters.GetSourceStatuses().Single(s => s.SourceInstanceId == "faulted-occ").ErrorCode, Is.EqualTo("feedback.invalid_port_mapping"));
+        }
+    }
+
+    [Test]
+    public static async Task RetiredZ21Source_DropsQueuedBusDispatch_AfterDisable()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "DisableWhilePublishing",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-a",
+                    Name = "Z21 A",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 1 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        var receivedEvents = new List<FeedbackReceivedEvent>();
+        eventBus.Subscribe<FeedbackReceivedEvent>(receivedEvents.Add);
+
+        var retiredOnCounted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        counters.Counted += (_, _) =>
+        {
+            // Retire the active Z21 source BEFORE PublishPendingCounts enqueues/dispatches FeedbackReceivedEvent.
+            counters.ConfigureProjectSourcesAsync(new Project
+            {
+                Name = "DisableWhilePublishing",
+                FeedbackSources =
+                [
+                    new FeedbackSourceDefinition
+                    {
+                        SourceInstanceId = "other-rfid",
+                        Name = "Other",
+                        SourceType = FeedbackSourceType.Rfid,
+                        ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                        IsEnabled = false
+                    }
+                ]
+            }).GetAwaiter().GetResult();
+            retiredOnCounted.TrySetResult();
+        };
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+        await retiredOnCounted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        Assert.That(receivedEvents, Is.Empty);
+    }
+
+    [Test]
+    public static async Task Z21OccupancyFeedbackSource_SeedInitialOccupancy_DoesNotOverwriteLiveRisingEdgeWithStaleClearSeed()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+
+        // Initial group 0 report: port 5 active, port 6 inactive.
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+        await WaitUntilAsync(() => z21.GetReportedRBusGroups().Any(group => group.ActivePorts.Contains(5))).ConfigureAwait(false);
+
+        var config = new FeedbackSourceConfig(
+            "z21-race",
+            "Z21 Race",
+            FeedbackSourceType.Occupancy,
+            Z21OccupancyFeedbackSource.ProviderKeyName,
+            (FeedbackPortMapping[])[new FeedbackPortMapping { TechnicalChannel = "6", InPort = 2, AllowSharedInPort = true }],
+            Array.Empty<FeedbackVehicleBinding>(),
+            TimeSpan.Zero,
+            "fp-race");
+        using var source = new Z21OccupancyFeedbackSource(z21, config);
+
+        var notifications = new List<bool>();
+        var liveEdgeArrived = false;
+        source.OccupancyChanged += change =>
+        {
+            notifications.Add(change.IsOccupied);
+            if (!change.IsOccupied && !liveEdgeArrived)
+            {
+                liveEdgeArrived = true;
+                // Re-entrant live rising edge on port 6 arrives while initial seed clear notification is being delivered.
+                udp.RaiseReceived(Moba.Backend.Protocol.Z21FeedbackParser.BuildDataChanged(6));
+            }
+        };
+
+        source.SeedInitialOccupancy();
+        await WaitUntilAsync(() => notifications.Count >= 2 && notifications[^1]).ConfigureAwait(false);
+
+        Assert.That(notifications[^1], Is.True);
+    }
+
+    [Test]
+    public static async Task MobaRuntimeService_UpdateProjectAsync_PreCancelledToken_ThrowsWithoutPartialUpdate()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var composer = new FeedbackSourceComposer(z21.Object, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+        using var runtime = TestRuntimes.Create(
+            z21.Object,
+            counters,
+            new TestRuntimeOptions { Settings = settings, EventBus = eventBus });
+
+        var initialProject = new Project
+        {
+            Name = "Initial",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-initial",
+                    Name = "Initial Z21",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "1", InPort = 1 }]
+                }
+            ]
+        };
+        await runtime.ActivateProjectAsync(initialProject).ConfigureAwait(false);
+
+        var updatedProject = new Project
+        {
+            Id = initialProject.Id,
+            Name = "Updated",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-updated",
+                    Name = "Updated Z21",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "2", InPort = 2 }]
+                }
+            ]
+        };
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync().ConfigureAwait(false);
+
+        var cancelled = false;
+        try
+        {
+            await runtime.UpdateProjectAsync(updatedProject, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cancelled, Is.True);
+            Assert.That(counters.GetSourceStatuses().Select(s => s.SourceInstanceId), Is.EqualTo((string[])["z21-initial"]));
         }
     }
 

@@ -129,22 +129,10 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 continue;
             }
 
-            if (definition.PortMappings is null || definition.PortMappings.Any(mapping => mapping is null))
-            {
-                plans.Add(CreateFaultedPlan(
-                    instanceId,
-                    displayName,
-                    definition.SourceType,
-                    vehicleBindings,
-                    "feedback.invalid_port_mapping",
-                    $"Feedback source '{displayName}' contains an invalid null port mapping."));
-                continue;
-            }
-
             var providerKey = definition.ProviderKey?.Trim() ?? string.Empty;
             var isZ21RBus = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase);
-            var validMappings = definition.PortMappings
-                .Where(mapping => mapping.InPort > 0)
+            var validMappings = (definition.PortMappings ?? [])
+                .Where(mapping => mapping is not null && mapping.InPort > 0)
                 .Select(mapping => new FeedbackPortMapping
                 {
                     TechnicalChannel = isZ21RBus
@@ -155,6 +143,19 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 })
                 .ToArray();
 
+            if (definition.PortMappings is null || definition.PortMappings.Any(mapping => mapping is null))
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.invalid_port_mapping",
+                    $"Feedback source '{displayName}' contains an invalid null port mapping.",
+                    validMappings));
+                continue;
+            }
+
             if (isZ21RBus)
             {
                 var invalidZ21Channel = definition.PortMappings
@@ -162,7 +163,8 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     .Select(mapping => mapping.TechnicalChannel.Trim())
                     .FirstOrDefault(channel =>
                         !int.TryParse(channel, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
-                        || parsed < 1);
+                        || parsed < 1
+                        || parsed > Protocol.Z21FeedbackParser.MaxInPort);
                 if (invalidZ21Channel is not null)
                 {
                     plans.Add(CreateFaultedPlan(
@@ -171,7 +173,7 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                         definition.SourceType,
                         vehicleBindings,
                         "feedback.invalid_technical_channel",
-                        $"Z21 R-BUS technical channel '{invalidZ21Channel}' on '{displayName}' must be a positive integer (>= 1).",
+                        $"Z21 R-BUS technical channel '{invalidZ21Channel}' on '{displayName}' must be an integer between 1 and {Protocol.Z21FeedbackParser.MaxInPort}.",
                         validMappings));
                     continue;
                 }

@@ -212,6 +212,7 @@ internal sealed class FeedbackPortMappingDiagnosticsTests
 
     [TestCase("zone-1", TestName = "{m}(non_numeric_channel)")]
     [TestCase("0", TestName = "{m}(zero_channel)")]
+    [TestCase("161", TestName = "{m}(above_rbus_max_channel)")]
     public void Analyze_InvalidZ21RBusChannel_EmitsError(string invalidChannel)
     {
         var project = new Project
@@ -239,6 +240,31 @@ internal sealed class FeedbackPortMappingDiagnosticsTests
             Assert.That(error.Severity, Is.EqualTo(ProjectDiagnosticSeverity.Error));
             Assert.That(error.Message, Does.Contain(invalidChannel));
         }
+    }
+
+    [Test]
+    public void Analyze_ValidMaxZ21RBusChannel160_DoesNotEmitInvalidChannelError()
+    {
+        var project = new Project
+        {
+            Name = "Valid Z21 Max Channel",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-max",
+                    Name = "Max Z21",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "160", InPort = 1 }]
+                }
+            ]
+        };
+
+        var service = CreateDiagnosticsService(countOfFeedbackPoints: 16);
+        var diagnostics = service.Analyze(project);
+
+        Assert.That(diagnostics.Any(d => d.RuleCode == "FB009"), Is.False);
     }
 
     private static ProjectDiagnosticsService CreateDiagnosticsService(int countOfFeedbackPoints)
