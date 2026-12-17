@@ -321,32 +321,41 @@ internal static partial class SimulatedZ21LogFileTests
     }
 
     [Test]
-    public static async Task AFullQueue_StillWritesWhatWasQueued_AndLogsOnlyFromTheWriter()
+    public static async Task AFullQueue_IsReportedWhileTheWriterHangs_AndOutsideTheSend_AndTheRestIsStillWritten()
     {
         using var stream = new HangingStream();
         var logger = new Mock<ILogger<SimulatedZ21LogFile>>();
         logger.Setup(value => value.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
-        var changes = 0;
-        _status.Changed += (_, _) => changes++;
+        var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendingThread = 0;
+        _status.Changed += (_, _) =>
+        {
+            if (_status.EndReason is not null)
+            {
+                reported.TrySetResult(Volatile.Read(ref sendingThread) == Environment.CurrentManagedThreadId);
+            }
+        };
         var log = CreateLog(_ => stream, logger: logger.Object);
         using var transport = await ConnectAsync(log).ConfigureAwait(false);
         await transport.SendAsync(Handshake).ConfigureAwait(false);
         await stream.WriteStarted.WaitAsync(Timeout).ConfigureAwait(false);
         for (var index = 0; index <= SimulatedZ21LogFile.QueueCapacity; index++)
         {
-            await transport.SendAsync(GetSerialNumber).ConfigureAwait(false);
+            Volatile.Write(ref sendingThread, Environment.CurrentManagedThreadId);
+            var sent = transport.SendAsync(GetSerialNumber);
+            Volatile.Write(ref sendingThread, 0);
+            await sent.ConfigureAwait(false);
         }
 
-        var loggedWhileSending = LogCount(logger);
-        var changedWhileSending = changes;
+        var reportedInsideTheSend = await reported.Task.WaitAsync(Timeout).ConfigureAwait(false);
+        var writesWhenReported = stream.WriteCount;
         stream.Release();
         await log.DisposeAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(loggedWhileSending, Is.Zero, "A logger must not run inside the simulator's serialized section.");
-            Assert.That(changedWhileSending, Is.EqualTo(1), "Only the opened file was reported; no callback while sending.");
-            Assert.That(changes, Is.EqualTo(2));
+            Assert.That(reportedInsideTheSend, Is.False, "No callback may run inside the simulator's serialized section.");
+            Assert.That(writesWhenReported, Is.EqualTo(1), "The writer still hangs when the end is reported.");
             Assert.That(LogCount(logger), Is.EqualTo(1));
             Assert.That(stream.WriteCount, Is.EqualTo(SimulatedZ21LogFile.QueueCapacity + 1));
         }

@@ -105,11 +105,12 @@ public sealed class SimulatedZ21LogFile : IAsyncDisposable
     private void Enqueue(Line line)
     {
         // Only the first refused entry ends the log; after that, and after the disposal, entries are ignored.
-        // The writer logs the reason once it has written the queued rest: this runs inside the simulator's section.
+        // The end is reported on another thread: this runs inside the simulator's section, and the writer may hang.
         const string reason = "commands arrived faster than the file could be written";
-        if (!_queue.Writer.TryWrite(line) && _queue.Writer.TryComplete(new IOException(reason)))
+        if (!_queue.Writer.TryWrite(line) && _queue.Writer.TryComplete())
         {
             _status.SetEndReason(reason);
+            _ = Task.Run(() => End(reason, null));
         }
     }
 
@@ -213,7 +214,7 @@ public sealed class SimulatedZ21LogFile : IAsyncDisposable
     }
 
     /// <summary>Keeps the first reason for the UI, logs this one and tells the UI.</summary>
-    private void End(string reason, Exception exception)
+    private void End(string reason, Exception? exception)
     {
         _status.SetEndReason(reason);
         LogEnded(_logger, reason, exception);
