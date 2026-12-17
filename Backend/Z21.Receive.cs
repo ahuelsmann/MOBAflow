@@ -193,7 +193,7 @@ public partial class Z21
             var groupNumber = Z21FeedbackParser.GetGroupNumber(content);
             var activeInPorts = Z21FeedbackParser.ExtractAllInPorts(content).ToHashSet();
             int[] changedInPorts;
-            int[] stationaryReconnectPorts = [];
+            (int InPort, Guid CorrelationId)[] stationaryReconnectPorts = [];
             bool isFirstReportForGroup;
             bool isReconnectSync;
             long reportEpoch;
@@ -214,6 +214,11 @@ public partial class Z21
                     stationaryReconnectPorts = activeInPorts
                         .Where(previousState.Contains)
                         .Order()
+                        .Select(inPort => (
+                            inPort,
+                            _activeRisingCorrelationIds.TryGetValue(inPort, out var existingCorr)
+                                ? existingCorr
+                                : Guid.NewGuid()))
                         .ToArray();
                 }
 
@@ -235,7 +240,7 @@ public partial class Z21
                 isFirstReportForGroup = _reportedFeedbackGroups.Add(groupNumber);
             }
 
-            foreach (var inPort in stationaryReconnectPorts)
+            foreach (var (inPort, stationaryCorrelationId) in stationaryReconnectPorts)
             {
                 if (!IsFeedbackReportEpochCurrent(reportEpoch))
                 {
@@ -243,7 +248,7 @@ public partial class Z21
                     return;
                 }
 
-                RBusStationaryOccupied?.Invoke(inPort, Guid.NewGuid(), reportEpoch);
+                RBusStationaryOccupied?.Invoke(inPort, stationaryCorrelationId, reportEpoch);
             }
 
             var deliveredCount = 0;
@@ -261,15 +266,24 @@ public partial class Z21
 
                     var inPort = changedInPorts[i];
                     var isActive = activeInPorts.Contains(inPort);
-                    var correlationId = Guid.NewGuid();
                     if (isActive)
                     {
                         var feedback = new FeedbackResult(content, inPort);
+                        lock (_feedbackStateSync)
+                        {
+                            _activeRisingCorrelationIds[inPort] = feedback.CorrelationId;
+                        }
+
                         Received?.Invoke(feedback);
                     }
                     else
                     {
-                        FeedbackReleased?.Invoke(inPort, correlationId);
+                        lock (_feedbackStateSync)
+                        {
+                            _activeRisingCorrelationIds.Remove(inPort);
+                        }
+
+                        FeedbackReleased?.Invoke(inPort, Guid.NewGuid());
                     }
 
                     deliveredCount = i + 1;
@@ -351,6 +365,7 @@ public partial class Z21
                 {
                     // Revert undelivered rising edges so reconnect treats them as fresh rising edges.
                     groupState.Remove(port);
+                    _activeRisingCorrelationIds.Remove(port);
                 }
                 else
                 {

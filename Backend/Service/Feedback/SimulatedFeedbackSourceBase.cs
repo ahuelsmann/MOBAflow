@@ -21,6 +21,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
     private FeedbackVehicleBinding[] _vehicleBindings;
     private FeedbackSourceHealth _currentHealth;
     private long _connectionEpoch;
+    private long _vehicleBindingRevision;
     private bool _disposed;
     private bool _drainingNotifications;
 
@@ -35,7 +36,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
 
         _timeProvider = timeProvider;
         _coalescingWindow = config.CoalescingWindow < TimeSpan.Zero ? TimeSpan.Zero : config.CoalescingWindow;
-        _vehicleBindings = [.. config.VehicleBindings];
+        _vehicleBindings = CloneBindings(config.VehicleBindings);
 
         SourceInstanceId = config.SourceInstanceId;
         SourceType = config.SourceType;
@@ -74,6 +75,17 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
 
     public event Action<FeedbackSourceHealth>? HealthChanged;
 
+    internal long CurrentBindingRevision
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _vehicleBindingRevision;
+            }
+        }
+    }
+
     public void UpdateVehicleBindings(IReadOnlyList<FeedbackVehicleBinding> bindings)
     {
         ArgumentNullException.ThrowIfNull(bindings);
@@ -85,7 +97,11 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 return;
             }
 
-            _vehicleBindings = [.. bindings];
+            if (!BindingsEqual(_vehicleBindings, bindings))
+            {
+                _vehicleBindingRevision++;
+                _vehicleBindings = CloneBindings(bindings);
+            }
         }
     }
 
@@ -361,6 +377,7 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
             }
 
             var resolvedCorrelation = NormalizeCorrelation(correlationId);
+            var bindingRevision = _vehicleBindingRevision;
             foreach (var inPort in mappedPorts)
             {
                 var observation = emitObservation
@@ -369,7 +386,8 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                         SourceType,
                         inPort,
                         identity,
-                        resolvedCorrelation)
+                        resolvedCorrelation,
+                        bindingRevision)
                     : null;
                 var occupancy = emitOccupancy
                     ? new FeedbackOccupancyChanged(
@@ -431,12 +449,12 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                     continue;
                 }
 
-                if (observation is not null && IsFrameEpochCurrent(epoch))
+                if (observation is not null && IsFrameEpochCurrent(epoch, observation.BindingRevision))
                 {
                     ObservationProduced?.Invoke(observation);
                 }
 
-                if (occupancy is not null && IsFrameEpochCurrent(epoch))
+                if (occupancy is not null && IsFrameEpochCurrent(epoch, expectedBindingRevision: -1))
                 {
                     OccupancyChanged?.Invoke(occupancy);
                 }
@@ -454,15 +472,50 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
         }
     }
 
-    private bool IsFrameEpochCurrent(long epoch)
+    private bool IsFrameEpochCurrent(long epoch, long expectedBindingRevision)
     {
         lock (_sync)
         {
             return !_disposed
                 && _currentHealth.State == FeedbackSourceConnectionState.Connected
-                && epoch == _connectionEpoch;
+                && epoch == _connectionEpoch
+                && (expectedBindingRevision < 0 || expectedBindingRevision == _vehicleBindingRevision);
         }
     }
+
+    private static bool BindingsEqual(FeedbackVehicleBinding[] current, IReadOnlyList<FeedbackVehicleBinding> candidate)
+    {
+        if (current.Length != candidate.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < current.Length; i++)
+        {
+            var left = current[i];
+            var right = candidate[i];
+            if (left.LocomotiveId != right.LocomotiveId
+                || left.SourceType != right.SourceType
+                || !string.Equals(left.RawIdentifier, right.RawIdentifier, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static FeedbackVehicleBinding[] CloneBindings(IReadOnlyList<FeedbackVehicleBinding> bindings) =>
+        bindings
+            .Where(b => b is not null)
+            .Select(b => new FeedbackVehicleBinding
+            {
+                Id = b.Id,
+                SourceType = b.SourceType,
+                RawIdentifier = b.RawIdentifier,
+                LocomotiveId = b.LocomotiveId
+            })
+            .ToArray();
 
     private static Guid NormalizeCorrelation(Guid? correlationId) =>
         correlationId is { } value && value != Guid.Empty ? value : Guid.NewGuid();

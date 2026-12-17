@@ -101,11 +101,12 @@ public sealed partial class MobaRuntimeService
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        // Runtime executes against an isolated deep copy of the editor project. This keeps editor
-        // and execution state fully separated: edits made in the UI after activation do not leak
-        // into the running session, and runtime mutations never touch the live editor model.
-        // Entity Ids are preserved by the round-trip, so snapshots and journey reset still resolve
-        // against the same Ids the editor exposes. ActivateProjectAsync takes that copy.
+        // Once the project switch is committed, retire the previous JourneyManager and switch
+        // feedback sources BEFORE attaching the new JourneyManager so live pulses never match
+        // superseded source mappings or bindings against new journey trigger rules.
+        ReplaceActiveProjectContext(null);
+        var sourceWork = _inPortCounters.BeginProjectSourceUpdate(activeProject, seedRetainedOccupancy: true);
+
         var journeyManager = _journeyManagerFactory.Create(activeProject, _executionContextFactory.Create(), _inPortCounters);
         journeyManager.StationChanged += OnJourneyStationChanged;
         journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
@@ -123,9 +124,9 @@ public sealed partial class MobaRuntimeService
         {
             await _interlockingRuntime.ActivateAsync(activeProject.Interlocking, CancellationToken.None).ConfigureAwait(false);
         }
-        // Activate interlocking before configuring/seeding sources so cached R-BUS occupancy seeds
+        // Activate interlocking before seeding/completing sources so cached R-BUS occupancy seeds
         // into the live interlocking state (including retained Z21 sources).
-        await _inPortCounters.ConfigureProjectSourcesAsync(activeProject, publishSnapshot: false, seedRetainedOccupancy: true, CancellationToken.None).ConfigureAwait(false);
+        await _inPortCounters.CompleteProjectSourceUpdateAsync(sourceWork, publishSnapshot: false).ConfigureAwait(false);
         if (_z21.IsConnected)
             await _interlockingRuntime.SynchronizeAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -180,7 +181,7 @@ public sealed partial class MobaRuntimeService
         context.ReplaceDefinitions(
             definitions,
             () => reconciledWork = _inPortCounters.BeginProjectSourceUpdate(definitions));
-        await _inPortCounters.CompleteProjectSourceUpdateAsync(reconciledWork!, publishSnapshot: true, CancellationToken.None).ConfigureAwait(false);
+        await _inPortCounters.CompleteProjectSourceUpdateAsync(reconciledWork!, publishSnapshot: true).ConfigureAwait(false);
         PublishSnapshot();
     }
 

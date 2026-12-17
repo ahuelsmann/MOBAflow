@@ -15,7 +15,7 @@ using Moba.Feedback.Base;
 /// </summary>
 public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 {
-    private const int RecentCorrelationCacheCapacity = 256;
+    private const int RecentCorrelationCacheCapacity = 1024;
     private readonly Lock _sync = new();
     private readonly Lock _occupancyPublishSync = new();
     private readonly IFeedbackSourceComposer _sourceComposer;
@@ -296,6 +296,14 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 || (registration is not null && registration.IsDetached)
                 || (_projectStoreFactory is not null && _counterProjectId is null)
                 || !_counters.ContainsKey(observation.InPort))
+            {
+                return;
+            }
+
+            // Reject queued/in-flight observations from SimulatedFeedbackSourceBase whose identity
+            // was resolved against superseded vehicle bindings before UpdateVehicleBindings ran.
+            if (registration?.Source is SimulatedFeedbackSourceBase
+                && observation.BindingRevision != registration.ExpectedBindingRevision)
             {
                 return;
             }

@@ -12,4 +12,5 @@ public sealed record FeedbackRawObservation(
     FeedbackSourceType SourceType,
     uint InPort,
     FeedbackVehicleIdentity VehicleIdentity,
-    Guid CorrelationId);
+    Guid CorrelationId,
+    long BindingRevision = 0);

@@ -90,6 +90,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     private readonly Lock _feedbackStateSync = new();
     private readonly Dictionary<int, HashSet<int>> _feedbackStatesByGroup = [];
     private readonly Dictionary<int, long> _feedbackGroupUpdateSeq = [];
+    private readonly Dictionary<int, Guid> _activeRisingCorrelationIds = [];
     private readonly HashSet<int> _reconnectSyncPendingGroups = [];
     private readonly HashSet<int> _reportedFeedbackGroups = [];
     private readonly HashSet<int> _freshFeedbackGroupsOnConnection = [];

@@ -248,13 +248,15 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                     FeedbackVehicleIdentity.None,
                     correlationId);
 
+            // Reuse the original physical edge correlation on FeedbackRawObservation for counter
+            // deduplication, while emitting a fresh occupancy correlation so interlocking restores state.
             _pendingNotifications.Enqueue((
                 observation,
                 new FeedbackOccupancyChanged(
                     SourceInstanceId,
                     mappedInPort,
                     IsOccupied: true,
-                    correlationId,
+                    Guid.NewGuid(),
                     channel),
                 null,
                 _connectionEpoch,

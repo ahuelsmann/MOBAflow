@@ -4739,6 +4739,472 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
+    [Test]
+    public static async Task ReactivatingSameProjectWithChangedMappings_SwitchesMappingsBeforeEnablingNewJourneyRules()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 4, 0, 0, TimeSpan.Zero));
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        var createdSources = new System.Collections.Concurrent.ConcurrentBag<SimulatedRfidFeedbackSource>();
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(rfidProvider, s => createdSources.Add((SimulatedRfidFeedbackSource)s))]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var activateCallCount = 0;
+        var secondActivateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecondActivate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interlocking = new Mock<IInterlockingRuntime>();
+        interlocking.Setup(i => i.ActivateAsync(It.IsAny<InterlockingDefinition>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (Interlocked.Increment(ref activateCallCount) == 2)
+                {
+                    secondActivateEntered.TrySetResult();
+                    await releaseSecondActivate.Task.ConfigureAwait(false);
+                }
+            });
+
+        var workflowTriggered = 0;
+        var workflowService = new Mock<IWorkflowService>();
+        workflowService
+            .Setup(s => s.ExecuteAsync(It.IsAny<WorkflowExecutionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkflowExecutionRequest, CancellationToken>((_, _) => Interlocked.Increment(ref workflowTriggered))
+            .ReturnsAsync((WorkflowExecutionRequest req, CancellationToken _) => new WorkflowExecutionResult
+            {
+                ExecutionId = Guid.NewGuid(),
+                WorkflowId = req.Workflow.Id,
+                SourceCorrelationId = req.SourceCorrelationId,
+                Status = WorkflowExecutionStatus.Succeeded
+            });
+
+        using var runtime = TestRuntimes.Create(
+            z21.Object,
+            counters,
+            new TestRuntimeOptions
+            {
+                Settings = settings,
+                EventBus = eventBus,
+                WorkflowService = workflowService.Object,
+                InterlockingRuntime = interlocking.Object
+            });
+
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "ReactivateGuard" };
+        var projectId = Guid.NewGuid();
+        var journeyId = Guid.NewGuid();
+
+        var initialProject = new Project
+        {
+            Id = projectId,
+            Name = "ReactivateProject",
+            Workflows = [workflow],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-reactivate",
+                    Name = "Reactivate RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+                }
+            ],
+            Journeys =
+            [
+                new Journey
+                {
+                    Id = journeyId,
+                    Name = "J1",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan
+                    {
+                        Events = [new JourneyEvent { InPort = 2, Count = 1, WorkflowId = workflow.Id, Enabled = true }]
+                    }
+                }
+            ]
+        };
+
+        var reactivatedProject = new Project
+        {
+            Id = projectId,
+            Name = "ReactivateProject",
+            Workflows = [workflow],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-reactivate",
+                    Name = "Reactivate RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 2 }]
+                }
+            ],
+            Journeys =
+            [
+                new Journey
+                {
+                    Id = journeyId,
+                    Name = "J1",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan
+                    {
+                        Events = [new JourneyEvent { InPort = 1, Count = 1, WorkflowId = workflow.Id, Enabled = true }]
+                    }
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(initialProject).ConfigureAwait(false);
+        var oldSource = createdSources.Single();
+
+        var reactivateTask = runtime.ActivateProjectAsync(reactivatedProject);
+        await secondActivateEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        try
+        {
+            // Pulse arriving on the retired source while ActivateAsync is pending must not trigger the new InPort 1 rule.
+            oldSource.SubmitTagRead("ANT-1", "TAG-1", sequence: 1);
+        }
+        finally
+        {
+            releaseSecondActivate.TrySetResult();
+        }
+
+        await reactivateTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        Assert.That(Volatile.Read(ref workflowTriggered), Is.Zero);
+    }
+
+    [Test]
+    public static async Task QueuedSimulatedObservation_SupersededByBindingUpdate_IsRejectedBeforeCounting()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 4, 0, 0, TimeSpan.Zero));
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        SimulatedRfidFeedbackSource? rfid = null;
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(rfidProvider, s => rfid = (SimulatedRfidFeedbackSource)s)]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var locoA = new Locomotive { Name = "Loco A", DigitalAddress = 3 };
+        var locoB = new Locomotive { Name = "Loco B", DigitalAddress = 5 };
+        var project = new Project
+        {
+            Name = "QueuedBindingProject",
+            Locomotives = [locoA, locoB],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-q",
+                    Name = "Queued RFID",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 0,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+                }
+            ],
+            FeedbackVehicleBindings =
+            [
+                new FeedbackVehicleBinding { SourceType = FeedbackSourceType.Rfid, RawIdentifier = "TAG-1", LocomotiveId = locoA.Id }
+            ]
+        };
+
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+
+        var pausedFirstObservation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseFirstObservation = new ManualResetEventSlim();
+        rfid!.ObservationProduced += obs =>
+        {
+            if (obs.CorrelationId != Guid.Empty && !pausedFirstObservation.Task.IsCompleted)
+            {
+                pausedFirstObservation.TrySetResult();
+                releaseFirstObservation.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+
+        var firstEmit = Task.Run(() => rfid.SubmitTagRead("ANT-1", "TAG-1", sequence: 1));
+        await pausedFirstObservation.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        try
+        {
+            // Frame 2 is queued inside SimulatedRfidFeedbackSource._pendingNotifications with old BindingRevision.
+            rfid.SubmitTagRead("ANT-1", "TAG-1", sequence: 2);
+
+            // Reconcile bindings -> TAG-1 now resolves to locoB; queued Frame 2 must be dropped cleanly.
+            project.FeedbackVehicleBindings[0].LocomotiveId = locoB.Id;
+            await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        }
+        finally
+        {
+            releaseFirstObservation.Set();
+        }
+
+        await firstEmit.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+    }
+
+    [Test]
+    public static async Task Z21_DisconnectSplittingTwoExplicitSourcesMappedToSameLogicalInPort_DeduplicatesStationaryReconnectCount()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var udp = new FakeUdpClientWrapper();
+        var z21 = TestRuntimes.CreateZ21(udp, eventBus);
+        await using var z21Lifetime = z21.ConfigureAwait(false);
+        var settings = CreateSettings(countOfFeedbackPoints: 8);
+        var composer = new FeedbackSourceComposer(z21, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "SharedLogicalSplitProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-first",
+                    Name = "Z21 First",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 2, AllowSharedInPort = true }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "z21-second",
+                    Name = "Z21 Second",
+                    SourceType = FeedbackSourceType.Occupancy,
+                    ProviderKey = Z21OccupancyFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "5", InPort = 2, AllowSharedInPort = true }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+
+        var splitOnce = false;
+        counters.Counted += (_, obs) =>
+        {
+            if (!splitOnce && obs.InPort == 2)
+            {
+                splitOnce = true;
+                z21.MarkFeedbackReconnectPending();
+            }
+        };
+
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(1UL));
+
+        await z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        udp.RaiseReceived(Z21Packets.RBusFeedbackInPort5);
+
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(1UL));
+    }
+
+    [Test]
+    public static async Task MultiChannelSourceWithOneCollidingPort_KeepsNonCollidingChannelsActiveWhileReportingFault()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 17, 4, 0, 0, TimeSpan.Zero));
+        var rfidProvider = new SimulatedRfidFeedbackSourceProvider(timeProvider);
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        SimulatedRfidFeedbackSource? rfid = null;
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])
+            [
+                new CapturingProvider(rfidProvider, s => rfid = (SimulatedRfidFeedbackSource)s),
+                camProvider
+            ]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "PartialCollisionProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-multi",
+                    Name = "Multi Reader",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    PortMappings =
+                    [
+                        new FeedbackPortMapping { TechnicalChannel = "CH-OK", InPort = 1, AllowSharedInPort = false },
+                        new FeedbackPortMapping { TechnicalChannel = "CH-COLLIDE", InPort = 2, AllowSharedInPort = false }
+                    ]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-other",
+                    Name = "Cam Other",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z-2", InPort = 2, AllowSharedInPort = false }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        var statuses = counters.GetSourceStatuses().ToDictionary(s => s.SourceInstanceId);
+        rfid!.SubmitTagRead("CH-OK", "TAG-1", sequence: 1);
+        rfid.SubmitTagRead("CH-COLLIDE", "TAG-2", sequence: 2);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(statuses["rfid-multi"].State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
+            Assert.That(statuses["rfid-multi"].ErrorCode, Is.EqualTo("feedback.shared_inport_collision"));
+            Assert.That(statuses["cam-other"].ErrorCode, Is.EqualTo("feedback.shared_inport_collision"));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL), "Valid non-colliding channel must stay active.");
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.Zero, "Colliding channel must remain suppressed.");
+        }
+    }
+
+    [Test]
+    public static async Task ConfigureProjectSourcesAsync_CancelledAfterCommit_StillDisposesRetiredSources()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var oldSource = new ControllableSource("src-old", FeedbackSourceType.Rfid);
+        using var newSource = new ControllableSource("src-new", FeedbackSourceType.Rfid);
+        using var cts = new CancellationTokenSource();
+        var cancellingProvider = new Mock<IFeedbackSourceProvider>();
+        cancellingProvider.SetupGet(p => p.ProviderKey).Returns("prov-cancel");
+        cancellingProvider.SetupGet(p => p.SourceType).Returns(FeedbackSourceType.Rfid);
+        cancellingProvider.Setup(p => p.Create(It.IsAny<FeedbackSourceConfig>()))
+            .Returns((FeedbackSourceConfig _) =>
+            {
+                cts.Cancel();
+                return newSource;
+            });
+
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])
+            [
+                new SingleSourceProvider("prov-old", FeedbackSourceType.Rfid, oldSource),
+                cancellingProvider.Object
+            ]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "Initial",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "src-old",
+                    Name = "Old",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-old",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "Updated",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "src-new",
+                    Name = "New",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-cancel",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        }, cts.Token).ConfigureAwait(false);
+
+        Assert.That(oldSource.Disposed, Is.True);
+    }
+
+    [Test]
+    public static async Task UpdateVehicleBindings_ThrowsOnRetainedSource_QuarantinesFailingSourceWithoutBreakingSiblings()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var failingSource = new ControllableSource("src-bad-bindings", FeedbackSourceType.Rfid) { ThrowOnUpdateBindings = true };
+        using var healthySource = new ControllableSource("src-good-bindings", FeedbackSourceType.Rfid);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])
+            [
+                new SingleSourceProvider("prov-bad", FeedbackSourceType.Rfid, failingSource),
+                new SingleSourceProvider("prov-good", FeedbackSourceType.Rfid, healthySource)
+            ]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var project = new Project
+        {
+            Name = "BindingUpdateFaultProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "src-bad-bindings",
+                    Name = "Bad Bindings Source",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-bad",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                },
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "src-good-bindings",
+                    Name = "Good Bindings Source",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-good",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "B", InPort = 2 }]
+                }
+            ]
+        };
+
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+        await counters.ConfigureProjectSourcesAsync(project).ConfigureAwait(false);
+
+        failingSource.EmitObservation(1);
+        healthySource.EmitObservation(2);
+
+        var statuses = counters.GetSourceStatuses().ToDictionary(s => s.SourceInstanceId);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(failingSource.Disposed, Is.True);
+            Assert.That(statuses["src-bad-bindings"].State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
+            Assert.That(statuses["src-bad-bindings"].ErrorCode, Is.EqualTo("feedback.provider_binding_update_failed"));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
+            Assert.That(statuses["src-good-bindings"].State, Is.EqualTo(FeedbackSourceConnectionState.Connected));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 2).Count, Is.EqualTo(1UL));
+        }
+    }
+
     private sealed class CapturingProvider(
         IFeedbackSourceProvider inner,
         Action<IFeedbackSource> onCreated) : IFeedbackSourceProvider
@@ -4822,6 +5288,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         public FeedbackSourceCapabilities Capabilities { get; } = new(sourceType, true, true, true);
         public FeedbackSourceHealth CurrentHealth => _health;
         public bool Disposed { get; private set; }
+        public bool ThrowOnUpdateBindings { get; set; }
 
         public event Action<FeedbackRawObservation>? ObservationProduced;
         public event Action<FeedbackOccupancyChanged>? OccupancyChanged;
@@ -4839,7 +5306,13 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
             HealthChanged?.Invoke(_health);
         }
 
-        public void UpdateVehicleBindings(IReadOnlyList<FeedbackVehicleBinding> bindings) { }
+        public void UpdateVehicleBindings(IReadOnlyList<FeedbackVehicleBinding> bindings)
+        {
+            if (ThrowOnUpdateBindings)
+            {
+                throw new InvalidOperationException($"Simulated binding update failure for {SourceInstanceId}");
+            }
+        }
 
         public void Dispose()
         {

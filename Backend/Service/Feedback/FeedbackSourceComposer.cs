@@ -21,7 +21,8 @@ public sealed record FeedbackSourceBindingPlan(
     Func<IFeedbackSource> CreateSource,
     IReadOnlyList<FeedbackPortMapping>? PortMappings = null,
     Func<Action, bool>? EnqueueBusDispatch = null,
-    string? OccupancyContributorKey = null);
+    string? OccupancyContributorKey = null,
+    FeedbackSourceHealth? ConfigurationFault = null);
 
 /// <summary>
 /// Resolves active <see cref="IFeedbackSource"/> plans for a project from registered providers or the default Z21 fallback.
@@ -264,18 +265,35 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 .Order()
                 .ToArray();
 
+            var nonCollidingMappings = collidingForSource.Length > 0
+                ? definition.PortMappings
+                    .Where(mapping => !collidedPorts.Contains(mapping.InPort))
+                    .ToArray()
+                : null;
+
+            FeedbackSourceHealth? configurationFault = null;
             if (collidingForSource.Length > 0)
             {
                 var portList = string.Join(", ", collidingForSource);
-                plans.Add(CreateFaultedPlan(
-                    instanceId,
+                var message = $"InPort {portList} is mapped by multiple sources without AllowSharedInPort=true on every mapping.";
+                if (nonCollidingMappings!.Length == 0)
+                {
+                    plans.Add(CreateFaultedPlan(
+                        instanceId,
+                        displayName,
+                        definition.SourceType,
+                        vehicleBindings,
+                        "feedback.shared_inport_collision",
+                        message,
+                        validMappings));
+                    continue;
+                }
+
+                configurationFault = new FeedbackSourceHealth(
                     displayName,
-                    definition.SourceType,
-                    vehicleBindings,
+                    FeedbackSourceConnectionState.Faulted,
                     "feedback.shared_inport_collision",
-                    $"InPort {portList} is mapped by multiple sources without AllowSharedInPort=true on every mapping.",
-                    validMappings));
-                continue;
+                    message);
             }
 
             if (string.IsNullOrEmpty(providerKey) || !_providers.TryGetValue(providerKey, out var provider))
@@ -305,7 +323,7 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
             }
 
             var coalescing = TimeSpan.FromMilliseconds(Math.Max(0, definition.CoalescingWindowMilliseconds));
-            var mappings = definition.PortMappings
+            var allNormalizedMappings = definition.PortMappings
                 .Select(mapping => new FeedbackPortMapping
                 {
                     TechnicalChannel = isZ21RBus
@@ -315,14 +333,26 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                     AllowSharedInPort = mapping.AllowSharedInPort
                 })
                 .ToArray();
-            var fingerprint = ComputeConfigFingerprint(instanceId, displayName, definition.SourceType, definition.IsEnabled, mappings, providerKey, coalescing);
+            var activeMappings = nonCollidingMappings is not null
+                ? nonCollidingMappings
+                    .Select(mapping => new FeedbackPortMapping
+                    {
+                        TechnicalChannel = isZ21RBus
+                            ? Z21OccupancyFeedbackSource.NormalizeChannelKey(mapping.TechnicalChannel)
+                            : mapping.TechnicalChannel,
+                        InPort = mapping.InPort,
+                        AllowSharedInPort = mapping.AllowSharedInPort
+                    })
+                    .ToArray()
+                : allNormalizedMappings;
+            var fingerprint = ComputeConfigFingerprint(instanceId, displayName, definition.SourceType, definition.IsEnabled, activeMappings, providerKey, coalescing, configurationFault?.ErrorCode);
 
             var config = new FeedbackSourceConfig(
                 instanceId,
                 displayName,
                 definition.SourceType,
                 providerKey,
-                mappings,
+                activeMappings,
                 vehicleBindings,
                 coalescing,
                 fingerprint);
@@ -339,8 +369,10 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 fingerprint,
                 vehicleBindings,
                 () => provider.Create(config),
-                mappings,
-                enqueueBusDispatch));
+                allNormalizedMappings,
+                enqueueBusDispatch,
+                OccupancyContributorKey: null,
+                ConfigurationFault: configurationFault));
         }
 
         return plans;
@@ -507,13 +539,15 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         bool isEnabled,
         IReadOnlyList<FeedbackPortMapping> portMappings,
         string providerKey,
-        TimeSpan coalescing)
+        TimeSpan coalescing,
+        string? configurationFaultCode = null)
     {
         var builder = new StringBuilder();
         AppendLengthPrefixed(builder, instanceId);
         AppendLengthPrefixed(builder, displayName);
         builder.Append((int)sourceType).Append('|');
         AppendLengthPrefixed(builder, providerKey);
+        AppendLengthPrefixed(builder, configurationFaultCode);
         builder.Append(isEnabled ? '1' : '0').Append('|')
             .Append(coalescing.Ticks).Append('|');
         AppendPortMappings(builder, portMappings);

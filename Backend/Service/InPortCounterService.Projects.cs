@@ -107,7 +107,7 @@ public sealed partial class InPortCounterService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var work = BeginProjectSourceUpdate(project, seedRetainedOccupancy);
-        return CompleteProjectSourceUpdateAsync(work, publishSnapshot, cancellationToken);
+        return CompleteProjectSourceUpdateAsync(work, publishSnapshot);
     }
 
     internal ReconciledSourcesWork BeginProjectSourceUpdate(Project project, bool seedRetainedOccupancy = false)
@@ -120,15 +120,29 @@ public sealed partial class InPortCounterService
             var (toDispose, toUpdateBindings, toSeedOccupancy, changed) = ReconcileSourcesLocked(project, seedRetainedOccupancy);
             // Apply updated vehicle bindings while _sync (and any caller's JourneyManager._stateSync)
             // is held so new journey rules never evaluate an observation resolved against old bindings.
+            // Sources whose UpdateVehicleBindings throws are quarantined into a faulted placeholder.
             foreach (var (source, bindings) in toUpdateBindings)
             {
+                var entryIndex = _activeSources.FindIndex(candidate => ReferenceEquals(candidate.Source, source));
+                if (entryIndex < 0)
+                {
+                    continue;
+                }
+
+                var entry = _activeSources[entryIndex];
                 try
                 {
                     source.UpdateVehicleBindings(bindings);
+                    if (source is SimulatedFeedbackSourceBase sim)
+                    {
+                        entry.ExpectedBindingRevision = sim.CurrentBindingRevision;
+                    }
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    LogFeedbackProviderLifecycleFailed(_logger, ex, source.SourceInstanceId, "update bindings");
+                    LogFeedbackProviderLifecycleFailed(_logger, ex, entry.SourceInstanceId, "update bindings");
+                    QuarantineFailedBindingUpdateLocked(entryIndex, entry, toDispose, ex);
+                    changed = true;
                 }
             }
 
@@ -144,11 +158,9 @@ public sealed partial class InPortCounterService
 
     internal Task CompleteProjectSourceUpdateAsync(
         ReconciledSourcesWork work,
-        bool publishSnapshot,
-        CancellationToken cancellationToken = default)
+        bool publishSnapshot)
     {
         ArgumentNullException.ThrowIfNull(work);
-        cancellationToken.ThrowIfCancellationRequested();
 
         try
         {
@@ -175,6 +187,39 @@ public sealed partial class InPortCounterService
         return Task.CompletedTask;
     }
 
+    private void QuarantineFailedBindingUpdateLocked(
+        int entryIndex,
+        ActiveSourceRegistration entry,
+        List<IFeedbackSource> toDispose,
+        Exception ex)
+    {
+        entry.IsDetached = true;
+        UnsubscribeSource(entry);
+        toDispose.Add(entry.Source);
+        InvalidateSourceOccupancyLocked(entry.ContributorKey, entry.EnqueueBusDispatch);
+
+        var displayName = string.IsNullOrWhiteSpace(entry.Source.CurrentHealth.DisplayName)
+            ? entry.SourceInstanceId
+            : entry.Source.CurrentHealth.DisplayName;
+        var health = new FeedbackSourceHealth(
+            displayName,
+            FeedbackSourceConnectionState.Faulted,
+            "feedback.provider_binding_update_failed",
+            ex.Message);
+        var replacementPlan = new FeedbackSourceBindingPlan(
+            entry.SourceInstanceId,
+            displayName,
+            entry.ConfiguredSourceType,
+            $"{entry.ConfigFingerprint}#binding-fault",
+            [],
+            () => new NullFeedbackSource(entry.SourceInstanceId, displayName, entry.ConfiguredSourceType, health),
+            entry.PortMappings,
+            EnqueueBusDispatch: null,
+            OccupancyContributorKey: entry.ContributorKey,
+            ConfigurationFault: health);
+        _activeSources[entryIndex] = AttachSourceLocked(CreateSourceIsolated(replacementPlan), replacementPlan);
+    }
+
     internal sealed record ReconciledSourcesWork(
         List<IFeedbackSource> ToDispose,
         List<Z21OccupancyFeedbackSource> ToSeedOccupancy,
@@ -192,13 +237,17 @@ public sealed partial class InPortCounterService
                 .Select(entry =>
                 {
                     var health = entry.Source.CurrentHealth;
+                    var effectiveHealth = entry.ConfigurationFault is { } configFault
+                        && health.State == FeedbackSourceConnectionState.Connected
+                        ? configFault
+                        : health;
                     return new FeedbackSourceStatusSnapshot(
                         entry.SourceInstanceId,
-                        health.DisplayName,
+                        effectiveHealth.DisplayName,
                         entry.Source.SourceType,
-                        health.State,
-                        health.ErrorCode,
-                        health.ErrorMessage);
+                        effectiveHealth.State,
+                        effectiveHealth.ErrorCode,
+                        effectiveHealth.ErrorMessage);
                 })
                 .ToArray());
         }
@@ -443,7 +492,9 @@ public sealed partial class InPortCounterService
             plan.EnqueueBusDispatch,
             OnObservation,
             OnOccupancy,
-            OnHealth);
+            OnHealth,
+            plan.ConfigurationFault,
+            source is SimulatedFeedbackSourceBase sim ? sim.CurrentBindingRevision : 0);
 
         source.ObservationProduced += OnObservation;
         source.OccupancyChanged += OnOccupancy;
@@ -1032,7 +1083,9 @@ public sealed partial class InPortCounterService
         Func<Action, bool>? enqueueBusDispatch,
         Action<FeedbackRawObservation> onObservation,
         Action<FeedbackOccupancyChanged> onOccupancy,
-        Action<FeedbackSourceHealth> onHealth)
+        Action<FeedbackSourceHealth> onHealth,
+        FeedbackSourceHealth? configurationFault,
+        long expectedBindingRevision)
     {
         public string SourceInstanceId { get; } = sourceInstanceId;
         public string ContributorKey { get; } = contributorKey;
@@ -1044,6 +1097,8 @@ public sealed partial class InPortCounterService
         public Action<FeedbackRawObservation> OnObservation { get; } = onObservation;
         public Action<FeedbackOccupancyChanged> OnOccupancy { get; } = onOccupancy;
         public Action<FeedbackSourceHealth> OnHealth { get; } = onHealth;
+        public FeedbackSourceHealth? ConfigurationFault { get; } = configurationFault;
+        public long ExpectedBindingRevision { get; set; } = expectedBindingRevision;
         public bool IsDetached { get; set; }
     }
 }
