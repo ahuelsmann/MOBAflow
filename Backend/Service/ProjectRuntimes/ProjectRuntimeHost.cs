@@ -38,6 +38,8 @@ public sealed class ProjectRuntimeHost(
     private readonly List<Guid> _order = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, Guid> _snapshotSubscriptions = [];
+    private readonly HashSet<Guid> _replacingProjectIds = [];
+    private readonly Dictionary<Guid, Project> _pendingUpdates = [];
     private Guid? _selectedId;
     private Guid? _requestedSelection;
     private int _disposed;
@@ -309,12 +311,34 @@ public sealed class ProjectRuntimeHost(
                 {
                     _order.Add(snapshot.Id);
                 }
+
+                _replacingProjectIds.Add(snapshot.Id);
+                _pendingUpdates.Remove(snapshot.Id);
             }
 
-            await RemoveCoreAsync(snapshot.Id, stopLocomotives: true, cancellationToken).ConfigureAwait(false);
-            await AddCoreAsync(project, snapshot, cancellationToken).ConfigureAwait(false);
-            await ReconcileZ21OwnersAsync([previousKey, Get(snapshot.Id)?.Z21Key], cancellationToken).ConfigureAwait(false);
-            await _factory.DisconnectUnusedAsync().ConfigureAwait(false);
+            try
+            {
+                await RemoveCoreAsync(snapshot.Id, stopLocomotives: true, cancellationToken).ConfigureAwait(false);
+                Project effectiveSnapshot;
+                lock (_runtimes)
+                {
+                    effectiveSnapshot = _pendingUpdates.Remove(snapshot.Id, out var pendingUpdate)
+                        ? pendingUpdate
+                        : snapshot;
+                }
+
+                await AddCoreAsync(project, effectiveSnapshot, cancellationToken).ConfigureAwait(false);
+                await ReconcileZ21OwnersAsync([previousKey, Get(snapshot.Id)?.Z21Key], cancellationToken).ConfigureAwait(false);
+                await _factory.DisconnectUnusedAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_runtimes)
+                {
+                    _replacingProjectIds.Remove(snapshot.Id);
+                    _pendingUpdates.Remove(snapshot.Id);
+                }
+            }
         }
         finally
         {
@@ -327,7 +351,36 @@ public sealed class ProjectRuntimeHost(
     {
         ArgumentNullException.ThrowIfNull(project);
         _factory.RenameOwner(project);
-        return Get(project.Id)?.UpdateAsync(project, cancellationToken) ?? Task.CompletedTask;
+        ProjectRuntime? runtime;
+        var shouldQueueForReplacement = false;
+        lock (_runtimes)
+        {
+            runtime = _runtimes.GetValueOrDefault(project.Id);
+            shouldQueueForReplacement = runtime is null && _replacingProjectIds.Contains(project.Id);
+        }
+
+        if (runtime is not null)
+        {
+            return runtime.UpdateAsync(project, cancellationToken);
+        }
+
+        if (!shouldQueueForReplacement)
+        {
+            return Task.CompletedTask;
+        }
+
+        var detachedUpdate = MobaRuntimeService.CloneForRuntime(project);
+        lock (_runtimes)
+        {
+            runtime = _runtimes.GetValueOrDefault(project.Id);
+            if (runtime is null && _replacingProjectIds.Contains(project.Id))
+            {
+                _pendingUpdates[project.Id] = detachedUpdate;
+                return Task.CompletedTask;
+            }
+        }
+
+        return runtime?.UpdateAsync(project, cancellationToken) ?? Task.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -350,11 +403,16 @@ public sealed class ProjectRuntimeHost(
     private async Task AddCoreAsync(Project identityProject, Project detachedSnapshot, CancellationToken cancellationToken)
     {
         var runtime = _factory.Create(identityProject, detachedSnapshot);
+        Project? latePendingUpdate = null;
         lock (_runtimes)
         {
             _runtimes[detachedSnapshot.Id] = runtime;
             _snapshotSubscriptions[detachedSnapshot.Id] =
                 runtime.Connection.EventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
+            if (_pendingUpdates.Remove(detachedSnapshot.Id, out var queued))
+            {
+                latePendingUpdate = queued;
+            }
         }
 
         if (_requestedSelection == detachedSnapshot.Id)
@@ -365,6 +423,10 @@ public sealed class ProjectRuntimeHost(
         try
         {
             await runtime.StartAsync(cancellationToken).ConfigureAwait(false);
+            if (latePendingUpdate is not null)
+            {
+                await runtime.UpdateAsync(latePendingUpdate, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -44,17 +44,30 @@ public sealed partial class InPortCounterService
     public Task<bool> TryInitializeAsync(CancellationToken cancellationToken = default)
     {
         Task<bool> load;
+        var restoredRetained = false;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_initialized) return Task.FromResult(true);
+            if (_projectStoreFactory is null && TryRestoreRetainedUnsavedFixedLocked())
+            {
+                restoredRetained = true;
+                load = Task.FromResult(true);
+            }
+            else
+            {
+                // Concurrent callers share one load; the next caller retries a failed load.
+                // Task.Run keeps store continuations and subscriber callbacks outside this lock.
+                // One caller's cancellation only ends its own wait, never the shared load.
+                if (_loadTask is null || _loadTask.IsCompleted)
+                    _loadTask = Task.Run(LoadSavedCountsAsync, CancellationToken.None);
+                load = _loadTask;
+            }
+        }
 
-            // Concurrent callers share one load; the next caller retries a failed load.
-            // Task.Run keeps store continuations and subscriber callbacks outside this lock.
-            // One caller's cancellation only ends its own wait, never the shared load.
-            if (_loadTask is null || _loadTask.IsCompleted)
-                _loadTask = Task.Run(LoadSavedCountsAsync, CancellationToken.None);
-            load = _loadTask;
+        if (restoredRetained)
+        {
+            PublishSnapshotChanged();
         }
 
         return load.WaitAsync(cancellationToken);

@@ -1005,9 +1005,12 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
 
     private void ApplyLocalRuntimeSnapshot(MobaRuntimeSnapshot snapshot)
     {
-        CounterPersistenceError = snapshot.InPortCounterPersistenceError ?? string.Empty;
-        _localCounters = snapshot.InPortCounters;
-        ApplyLocalCounters();
+        if (MatchesSelectedLocalProject(snapshot))
+        {
+            CounterPersistenceError = snapshot.InPortCounterPersistenceError ?? string.Empty;
+            _localCounters = snapshot.InPortCounters;
+            ApplyLocalCounters();
+        }
         var projection = RuntimeSnapshotProjector.ProjectMaui(snapshot);
         var status = projection.Status;
 

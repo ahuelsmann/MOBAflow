@@ -8419,6 +8419,179 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         }
     }
 
+    [Test]
+    public static async Task ProjectRuntimeHost_UpdateAsyncDuringReplaceAsync_AppliesEditedDefinitionToReplacement()
+    {
+        var appBus = new EventBus(NullLogger<EventBus>.Instance);
+        var registry = new Moba.Backend.Service.ProjectRuntimes.Z21ConnectionRegistry(
+            () => new ForwardingEventBus(new EventBus(NullLogger<EventBus>.Instance), appBus),
+            _ => Mock.Of<IZ21>());
+        await using var registryLifetime = registry.ConfigureAwait(false);
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStore = true;
+        var services = new Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeServices
+        {
+            Settings = CreateSettings(countOfFeedbackPoints: 4),
+            ActionExecutor = Mock.Of<IActionExecutor>(),
+            WorkflowDependencies = new WorkflowServiceDependencies
+            {
+                Validator = Mock.Of<IWorkflowValidator>(),
+                EffectPlanner = Mock.Of<IWorkflowEffectPlanner>(),
+                EventBus = Mock.Of<IEventBus>(),
+                TraceStore = Mock.Of<IWorkflowTraceStore>(),
+                TimeProvider = TimeProvider.System,
+                Logger = NullLogger<WorkflowService>.Instance
+            },
+            SharedExecutionContext = new ActionExecutionContext { Z21 = Mock.Of<IZ21>() },
+            StopTransitionService = new JourneyStopTransitionService(),
+            RuntimeStateStore = Mock.Of<IJourneyRuntimeStateStore>(),
+            TimeProvider = TimeProvider.System,
+            LoggerFactory = NullLoggerFactory.Instance,
+            CounterPersistence = _ =>
+            {
+                if (firstStore)
+                {
+                    firstStore = false;
+                    return InPortCounterPersistence.InStore(new BlockingSaveStoreWithSignal(saveStarted, releaseSave.Task));
+                }
+
+                return InPortCounterPersistence.InMemory;
+            }
+        };
+
+        var host = new Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeHost(
+            new Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeFactory(registry, services),
+            NullLogger<Moba.Backend.Service.ProjectRuntimes.ProjectRuntimeHost>.Instance,
+            new Moba.Backend.Service.Validation.LocomotiveTrainReferenceAnalyzer());
+        await using var hostLifetime = host.ConfigureAwait(false);
+
+        var project = new Project
+        {
+            Name = "QueuedUpdateDuringReplace",
+            Z21 = { IpAddress = "127.0.0.1" },
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-1",
+                    Name = "Cam 1",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+                }
+            ]
+        };
+
+        await host.AddAsync(project).ConfigureAwait(false);
+        host.Get(project.Id)!.Counters.Set(1, 2);
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Start ReplaceAsync; it detaches the old runtime and blocks flushing its pending save.
+        var replaceTask = host.ReplaceAsync(project);
+        await WaitUntilAsync(() => host.Get(project.Id) is null).ConfigureAwait(false);
+
+        // Operator edits the project and SolutionSession sends UpdateAsync while detached during replacement.
+        project.FeedbackSources.Add(new FeedbackSourceDefinition
+        {
+            SourceInstanceId = "cam-2",
+            Name = "Cam 2",
+            SourceType = FeedbackSourceType.Camera,
+            ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z2", InPort = 2 }]
+        });
+        await host.UpdateAsync(project).ConfigureAwait(false);
+
+        releaseSave.TrySetResult();
+        await replaceTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        var rebuilt = host.Get(project.Id)!;
+        Assert.That(
+            rebuilt.Runtime.Current.FeedbackSources.Select(s => s.SourceInstanceId),
+            Is.EqualTo((string[])["cam-1", "cam-2"]));
+    }
+
+    [Test]
+    public static async Task DeactivateProjectAsync_WhenFlushFails_RetainsUnsavedCountsForReselectionAndRetriesSave()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var sourceIndex = 0;
+        var provider = new FactorySourceProvider("prov-rfid-unsaved", FeedbackSourceType.Rfid, () =>
+            new ControllableSource($"rfid-unsaved-{Interlocked.Increment(ref sourceIndex)}", FeedbackSourceType.Rfid));
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[provider]);
+        var store = new ToggleFailingSaveStore();
+        var projectId = Guid.NewGuid();
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance,
+            InPortCounterPersistence.PerProject(id => id == projectId ? store : new ToggleFailingSaveStore()), eventBus);
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = Mock.Of<IInterlockingRuntime>(),
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        var project = new Project
+        {
+            Id = projectId,
+            Name = "RetainUnsavedCounts",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-unsaved",
+                    Name = "RFID Unsaved",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-rfid-unsaved",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        provider.LastCreated!.EmitObservation(1);
+        await WaitUntilAsync(() => counters.GetSnapshot().Single(c => c.InPort == 1).Count == 1UL).ConfigureAwait(false);
+        await counters.FlushAsync().ConfigureAwait(false);
+        Assert.That((await store.LoadAsync().ConfigureAwait(false))[1], Is.EqualTo(1UL));
+
+        store.ThrowOnNextSave = true;
+        provider.LastCreated!.EmitObservation(1);
+        await WaitUntilAsync(() => counters.GetSnapshot().Single(c => c.InPort == 1).Count == 2UL).ConfigureAwait(false);
+        await Assert.ThrowsAsync<IOException>(async () => await runtime.DeactivateProjectAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+        // Reselecting the project after a transient write failure restores the unsaved count (2)
+        // instead of overwriting it with the stale saved value (1) and retries persistence.
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        await counters.FlushAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(2UL));
+            Assert.That((await store.LoadAsync().ConfigureAwait(false))[1], Is.EqualTo(2UL));
+        }
+    }
+
     private sealed class FactorySourceProvider(
         string key,
         FeedbackSourceType type,
@@ -8437,10 +8610,12 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
 
     private sealed class ToggleFailingSaveStore : IInPortCounterStore
     {
+        private Dictionary<uint, ulong> _saved = [];
+
         public bool ThrowOnNextSave { get; set; }
 
         public Task<IReadOnlyDictionary<uint, ulong>> LoadAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyDictionary<uint, ulong>>(new Dictionary<uint, ulong>());
+            Task.FromResult<IReadOnlyDictionary<uint, ulong>>(new Dictionary<uint, ulong>(_saved));
 
         public Task SaveAsync(IReadOnlyDictionary<uint, ulong> counts, CancellationToken cancellationToken = default)
         {
@@ -8450,6 +8625,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
                 throw new IOException("Simulated flush failure during project deselection.");
             }
 
+            _saved = counts.ToDictionary(pair => pair.Key, pair => pair.Value);
             return Task.CompletedTask;
         }
     }

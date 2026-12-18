@@ -201,6 +201,9 @@ public sealed partial class MauiViewModel
             {
                 ClearSignalBoxElements();
                 ApplyFeedbackSources([]);
+                CounterPersistenceError = string.Empty;
+                _localCounters = [];
+                ApplyLocalCounters();
                 PublishFleetUpdate(_runtimeProjection.GetBestAvailableLocomotiveFleet(), publishEmpty: true);
             });
         }
@@ -208,6 +211,17 @@ public sealed partial class MauiViewModel
         {
             _uiDispatcher.InvokeOnUi(() =>
             {
+                if (MatchesSelectedLocalProject(_runtimeSnapshots.Current))
+                {
+                    CounterPersistenceError = _runtimeSnapshots.Current.InPortCounterPersistenceError ?? string.Empty;
+                    _localCounters = _runtimeSnapshots.Current.InPortCounters;
+                }
+                else
+                {
+                    CounterPersistenceError = string.Empty;
+                    _localCounters = [];
+                }
+                ApplyLocalCounters();
                 ApplyFeedbackSources(
                     !ShouldSuppressLocalFeedbackSources
                     && ShouldApplyLocalProjectSnapshot()

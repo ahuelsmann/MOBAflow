@@ -737,6 +737,80 @@ internal sealed partial class MauiViewModelInitializationTests
         dependencies.MobaRuntimeMock.Verify(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Test]
+    public void LocalCounterMetadata_IsClearedOnProjectSwitch_AndIgnoresStaleOtherProjectSnapshot()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A" };
+        var projectB = new Moba.Domain.Project { Name = "Layout B" };
+        var solution = new Moba.Domain.Solution { Projects = [projectA, projectB] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+        var projectVmB = projectContext.SolutionViewModel!.Projects.Single(p => p.Model.Id == projectB.Id);
+
+        var dependencies = CreateDependencies(new UiSettings());
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var viewModel = CreateViewModel(dependencies, eventBus, projectContext: projectContext);
+        viewModel.CountOfFeedbackPoints = 1;
+
+        var locoA = Guid.NewGuid();
+        var feedbackTimeA = DateTimeOffset.UtcNow;
+        var staleSnapshotA = new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            InPortCounterPersistenceError = "Project A disk warning",
+            InPortCounters = (InPortCounterSnapshot[])
+            [
+                new InPortCounterSnapshot(1, 5, feedbackTimeA, TimeSpan.FromSeconds(12), Moba.Domain.FeedbackSourceType.Rfid, locoA)
+            ]
+        };
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(staleSnapshotA));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Statistics[0].Count, Is.EqualTo(5));
+            Assert.That(viewModel.Statistics[0].LastSourceType, Is.EqualTo(Moba.Domain.FeedbackSourceType.Rfid));
+            Assert.That(viewModel.Statistics[0].LastLocomotiveId, Is.EqualTo(locoA));
+            Assert.That(viewModel.CounterPersistenceError, Is.EqualTo("Project A disk warning"));
+        }
+
+        // Switching to Project B immediately clears Project A's counter projection.
+        projectContext.SelectedProject = projectVmB;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Statistics[0].Count, Is.Zero);
+            Assert.That(viewModel.Statistics[0].LastFeedbackTime, Is.Null);
+            Assert.That(viewModel.Statistics[0].LastLapTime, Is.Null);
+            Assert.That(viewModel.Statistics[0].LastSourceType, Is.Null);
+            Assert.That(viewModel.Statistics[0].LastLocomotiveId, Is.Null);
+            Assert.That(viewModel.CounterPersistenceError, Is.Empty);
+        }
+
+        // A late local snapshot from Project A must not overwrite Project B's Statistics.
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(staleSnapshotA));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Statistics[0].Count, Is.Zero);
+            Assert.That(viewModel.Statistics[0].LastSourceType, Is.Null);
+            Assert.That(viewModel.Statistics[0].LastLocomotiveId, Is.Null);
+        }
+
+        // Snapshot matching Project B updates Statistics cleanly.
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            ProjectId = projectB.Id,
+            InPortCounters = (InPortCounterSnapshot[])
+            [
+                new InPortCounterSnapshot(1, 2, null, null, Moba.Domain.FeedbackSourceType.Camera, null)
+            ]
+        }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Statistics[0].Count, Is.EqualTo(2));
+            Assert.That(viewModel.Statistics[0].LastSourceType, Is.EqualTo(Moba.Domain.FeedbackSourceType.Camera));
+            Assert.That(viewModel.Statistics[0].LastLocomotiveId, Is.Null);
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,

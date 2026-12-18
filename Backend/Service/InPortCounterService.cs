@@ -192,6 +192,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 _persistenceError = null;
             }
 
+            if (_counterProjectId is { } activeProjectId)
+            {
+                _retainedUnsavedCountsByProject.Remove(activeProjectId);
+            }
+            else if (_projectStoreFactory is null)
+            {
+                _retainedUnsavedFixedCounts = null;
+            }
+
             EnsureInitialized();
             foreach (var inPort in _counters.Keys.ToArray())
             {
@@ -729,6 +738,8 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _heldActivationObservations.Clear();
             _holdingForActivation = false;
             _pendingActivationJourneyHandler = null;
+            _retainedUnsavedCountsByProject.Clear();
+            _retainedUnsavedFixedCounts = null;
             _configuredOccupancyContributorsByPort.Clear();
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();

@@ -19,6 +19,8 @@ public sealed partial class InPortCounterService
     private readonly Dictionary<uint, long> _z21ConnectionEpochByPort = [];
     private readonly HashSet<uint> _pendingSwitchAbortReplayPorts = [];
     private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision, long VehicleBindingRevision, bool BusEventDispatchedAtIntake)> _heldActivationObservations = new();
+    private readonly Dictionary<Guid, Dictionary<uint, ulong>> _retainedUnsavedCountsByProject = [];
+    private Dictionary<uint, ulong>? _retainedUnsavedFixedCounts;
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
     private long _activationRevision = 1;
@@ -71,9 +73,25 @@ public sealed partial class InPortCounterService
             await previousWriter.WaitAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             var store = _projectStoreFactory(projectId);
+            var restoredRetained = false;
             lock (_sync)
             {
-                sourcesToDispose = ClearActiveProjectStateLocked(store, projectId, initialized: false);
+                if (_retainedUnsavedCountsByProject.Remove(projectId, out var retainedCounts))
+                {
+                    sourcesToDispose = ClearActiveProjectStateLocked(store, projectId, initialized: true);
+                    foreach (var inPort in _counters.Keys.ToArray())
+                    {
+                        _counters[inPort] = new InPortCounterSnapshot(inPort, retainedCounts.GetValueOrDefault(inPort), null, null);
+                    }
+
+                    QueueSaveLocked();
+                    restoredRetained = true;
+                }
+                else
+                {
+                    sourcesToDispose = ClearActiveProjectStateLocked(store, projectId, initialized: false);
+                }
+
                 // Old store drain is finished and the new project store is active; allow pre-load
                 // feedback buffering while TryInitializeAsync loads the new project's saved counts.
                 committedStoreSwap = true;
@@ -84,9 +102,16 @@ public sealed partial class InPortCounterService
             DisposeSourcesIsolated(sourcesToDispose);
             onStoreCommitted?.Invoke();
 
-            // The store swap is committed. Finish its load so the runtime can activate the same project,
-            // even if this caller cancels; cancellation remains honored before the swap.
-            await TryInitializeAsync(CancellationToken.None).ConfigureAwait(false);
+            if (restoredRetained)
+            {
+                PublishSnapshotChanged();
+            }
+            else
+            {
+                // The store swap is committed. Finish its load so the runtime can activate the same project,
+                // even if this caller cancels; cancellation remains honored before the swap.
+                await TryInitializeAsync(CancellationToken.None).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -165,6 +190,30 @@ public sealed partial class InPortCounterService
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
+                if (flushFailure is not null && _initialized && !_loadFailed && _store is not null)
+                {
+                    var unsavedSnapshot = _counters.ToDictionary(pair => pair.Key, pair => pair.Value.Count);
+                    if (hasPerProjectStore && _counterProjectId is { } failingProjectId)
+                    {
+                        _retainedUnsavedCountsByProject[failingProjectId] = unsavedSnapshot;
+                    }
+                    else if (!hasPerProjectStore)
+                    {
+                        _retainedUnsavedFixedCounts = unsavedSnapshot;
+                    }
+                }
+                else if (flushFailure is null)
+                {
+                    if (hasPerProjectStore && _counterProjectId is { } flushedProjectId)
+                    {
+                        _retainedUnsavedCountsByProject.Remove(flushedProjectId);
+                    }
+                    else if (!hasPerProjectStore)
+                    {
+                        _retainedUnsavedFixedCounts = null;
+                    }
+                }
+
                 var shouldMarkReload = !hasPerProjectStore && _store is not null && (_initialized || _needsFixedStoreReload);
                 sourcesToDispose = ClearActiveProjectStateLocked(
                     store: hasPerProjectStore ? null : _store,
@@ -197,17 +246,54 @@ public sealed partial class InPortCounterService
     private Task EnsureFixedStoreReloadedAsync(CancellationToken cancellationToken)
     {
         bool needsReload;
+        var restoredRetained = false;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            needsReload = _projectStoreFactory is null
-                && _store is not null
-                && _needsFixedStoreReload
-                && !_initialized
-                && !_loadFailed;
+            if (_projectStoreFactory is null && _store is not null && TryRestoreRetainedUnsavedFixedLocked())
+            {
+                restoredRetained = true;
+                needsReload = false;
+            }
+            else
+            {
+                needsReload = _projectStoreFactory is null
+                    && _store is not null
+                    && _needsFixedStoreReload
+                    && !_initialized
+                    && !_loadFailed;
+            }
+        }
+
+        if (restoredRetained)
+        {
+            PublishSnapshotChanged();
+            return Task.CompletedTask;
         }
 
         return needsReload ? TryInitializeAsync(cancellationToken) : Task.CompletedTask;
+    }
+
+    private bool TryRestoreRetainedUnsavedFixedLocked()
+    {
+        if (_store is null || _retainedUnsavedFixedCounts is not { } retainedFixed)
+        {
+            return false;
+        }
+
+        _retainedUnsavedFixedCounts = null;
+        ReconcileInputsLocked();
+        foreach (var inPort in _counters.Keys.ToArray())
+        {
+            _counters[inPort] = new InPortCounterSnapshot(inPort, retainedFixed.GetValueOrDefault(inPort), null, null);
+        }
+
+        _initialized = true;
+        _needsFixedStoreReload = false;
+        _loadFailed = false;
+        _persistenceError = null;
+        QueueSaveLocked();
+        return true;
     }
 
     private List<IFeedbackSource> ClearActiveProjectStateLocked(
