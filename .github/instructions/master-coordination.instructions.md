@@ -42,7 +42,7 @@ model mappings live in [AI-assisted development](../../docs/developer/AI-DEVELOP
 | Companion Reviewer | `Architect`, `Systems` or `Creative` (different model family from writer) | Reviews the design note and every pushed commit read-only on the task branch while the slice grows |
 | Independent Final Reviewer | `Architect` (fresh session) + cross-model `Systems`/`Creative` check | Read-only final review before Master merge on the exact head and base without implementation history |
 | Executive Assistant | `Builder` / `Architect` cloud session | Portable work (docs, specs, CI-proved changes, triage) delegated by the COO; no merge authority; work needing the local machine, a device, the WinUI app or a secret stays local |
-| Domain Leads (Quality, Security, Communications, Documentation, DevOps, Art) | `Architect`, `Systems`, `Creative` and `Builder` role cells | Deliver assigned work in their domain through the same cross-model flow |
+| Domain Leads (Quality, Security, Communications, Documentation, DevOps, Art) | `Architect`, `Systems`, `Creative` and `Builder` capability-profile cells | Deliver assigned work in their domain through the same cross-model flow |
 
 Since 2026-11-06 the human's personal acceptance is no merge gate: the human uses the apps and files feedback as
 issues. Checks not run and states not inspected are recorded as limitations, never as passed.
