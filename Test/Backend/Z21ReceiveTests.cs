@@ -217,6 +217,95 @@ internal sealed class Z21ReceiveTests
         }
     }
 
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    public async Task DatasetLengthBelowHeader_StopsSplittingWithoutDecoding(int dataLen)
+    {
+        var monitor = new Z21Monitor(NullLogger<Z21Monitor>.Instance);
+        var harness = new Harness(monitor);
+        byte[] packet = [(byte)dataLen, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+
+        harness.Udp.RaiseReceived(packet);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(monitor.GetPackets().Single().Data, Is.EqualTo(packet));
+            Assert.That(harness.Events, Is.Empty);
+            Assert.That(harness.Z21.IsConnected, Is.False);
+        }
+    }
+
+    [TestCase(new byte[] { 0x14, 0x00, 0x84, 0x00, 0xE8, 0x03 })]
+    [TestCase(new byte[] { 0x02, 0x00, 0x84, 0x00, 0xE8, 0x03 })]
+    [TestCase(new byte[] { 0x14, 0x00, 0x84 })]
+    public async Task ValidFirstDataset_FollowedByBrokenSecond_DecodesOnlyTheFirst(byte[] brokenSecond)
+    {
+        var monitor = new Z21Monitor(NullLogger<Z21Monitor>.Instance);
+        var harness = new Harness(monitor);
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+
+        harness.Udp.RaiseReceived([.. bcStopped, .. brokenSecond]);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Events.Select(@event => @event.GetType()), Is.EqualTo(new[]
+            {
+                typeof(Z21ConnectionEstablishedEvent),
+                typeof(XBusStatusChangedEvent)
+            }));
+            Assert.That(monitor.GetPackets().Single().Data, Is.EqualTo(bcStopped));
+        }
+    }
+
+    [Test]
+    public async Task Reconnect_ForgetsFlagsMergedOnThePreviousConnection()
+    {
+        var harness = new Harness();
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        byte[] programming = [0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63];
+
+        await harness.Z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        harness.Udp.RaiseReceived(bcStopped);
+        await harness.Z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        harness.Udp.RaiseReceived(programming);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        AssertLastStatusIsProgrammingOnFreshBaseline(harness);
+    }
+
+    [Test]
+    public async Task Disconnect_ForgetsFlagsMergedBeforeIt()
+    {
+        var harness = new Harness();
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        byte[] programming = [0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63];
+
+        await harness.Z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        harness.Udp.RaiseReceived(bcStopped);
+        await harness.Z21.DisconnectAsync().ConfigureAwait(false);
+        harness.Udp.RaiseReceived(programming);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        AssertLastStatusIsProgrammingOnFreshBaseline(harness);
+    }
+
+    private static void AssertLastStatusIsProgrammingOnFreshBaseline(Harness harness)
+    {
+        var statuses = harness.Events.OfType<XBusStatusChangedEvent>().ToArray();
+        Assert.That(statuses, Has.Length.EqualTo(2));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(statuses[0].EmergencyStop, Is.True);
+            Assert.That(statuses[1].EmergencyStop, Is.False, "the emergency stop of the previous connection must not leak");
+            Assert.That(statuses[1].TrackOff, Is.True);
+            Assert.That(statuses[1].Programming, Is.True);
+        }
+    }
+
     [Test]
     public async Task LocoInfo_PublishesDecodedStateAndConfirmsConnection()
     {
