@@ -63,6 +63,7 @@ public partial class JourneyManager : IJourneyManager
     private readonly InPortCounterService _inPortCounterService;
     private readonly TimeProvider _timeProvider;
     private readonly IAutomationWorkScheduler _workScheduler;
+    private readonly EventHandler<FeedbackCountedObservation> _feedbackHandler;
     private bool _disposed;
 
     /// <summary>
@@ -124,6 +125,7 @@ public partial class JourneyManager : IJourneyManager
         _workScheduler = dependencies.WorkScheduler ?? new ProductionAutomationWorkScheduler(_timeProvider);
         _executionContextFactory = new ActionExecutionContextFactory(executionContext);
         _executionCoordinator = dependencies.ExecutionCoordinator;
+        _feedbackHandler = OnInPortCounted;
 
         foreach (var journey in project.Journeys)
         {
@@ -132,12 +134,11 @@ public partial class JourneyManager : IJourneyManager
 
         if (!dependencies.DeferFeedbackHandlerAttachment)
         {
-            _inPortCounterService.SetJourneyFeedbackHandler(OnInPortCounted);
+            _inPortCounterService.SetJourneyFeedbackHandler(_feedbackHandler);
         }
     }
 
-    internal void HandleCountedFeedback(object? sender, FeedbackCountedObservation args) =>
-        OnInPortCounted(sender, args);
+    internal EventHandler<FeedbackCountedObservation> FeedbackHandler => _feedbackHandler;
 
     /// <inheritdoc />
     public void UpdateDefinitions(Project definitions) =>
@@ -497,7 +498,7 @@ public partial class JourneyManager : IJourneyManager
             }
 
             _disposed = true;
-            _inPortCounterService.RemoveJourneyFeedbackHandler(OnInPortCounted);
+            _inPortCounterService.RemoveJourneyFeedbackHandler(_feedbackHandler);
             _executionCoordinator.Dispose();
         }
     }

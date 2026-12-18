@@ -1103,11 +1103,20 @@ public sealed partial class MauiViewModel : ObservableObject, IDisposable
             ApplyBestAvailableLocomotiveFleet();
         }
 
-        if ((_mobileRuntimeCoordinator.PreferRemoteRuntime || IsRemoteFeedbackStreamReachable)
-            && MatchesSelectedProject(snapshot))
+        if (MatchesSelectedProject(snapshot))
         {
-            _hasRemoteFeedbackSnapshotForSelection = IsRemoteFeedbackStreamReachable;
-            ApplyFeedbackSources(snapshot.FeedbackSources);
+            if (_mobileRuntimeCoordinator.PreferRemoteRuntime || IsRemoteFeedbackStreamReachable)
+            {
+                _pendingRemoteFeedbackSnapshot = null;
+                _hasRemoteFeedbackSnapshotForSelection = IsRemoteFeedbackStreamReachable;
+                ApplyFeedbackSources(snapshot.FeedbackSources);
+            }
+            else if (IsMobaflowConnectionEnabled)
+            {
+                // Initial hub ConnectAsync can publish its first snapshot just before IsRuntimeHubConnected
+                // and IsRestApiReachable flip true on the UI thread; retain it until the stream is reachable.
+                _pendingRemoteFeedbackSnapshot = snapshot;
+            }
         }
 
         if (snapshot.SignalBoxElements.Count > 0

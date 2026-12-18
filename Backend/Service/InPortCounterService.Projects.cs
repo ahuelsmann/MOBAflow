@@ -22,6 +22,7 @@ public sealed partial class InPortCounterService
     private Guid? _configuredProjectId;
     private long _activationRevision = 1;
     private bool _switchingProject;
+    private bool _needsFixedStoreReload;
 
     /// <summary>
     /// Flushes the previous mobile project's counts and restores the selected project's own store.
@@ -36,7 +37,13 @@ public sealed partial class InPortCounterService
         Action? onStoreCommitted,
         CancellationToken cancellationToken = default)
     {
-        if (_projectStoreFactory is null || _counterProjectId == projectId) return;
+        if (_projectStoreFactory is null)
+        {
+            await EnsureFixedStoreReloadedAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (_counterProjectId == projectId) return;
         cancellationToken.ThrowIfCancellationRequested();
         Task<bool>? previousLoad;
         lock (_sync)
@@ -111,7 +118,8 @@ public sealed partial class InPortCounterService
     {
         Task<bool>? previousLoad = null;
         var hasPerProjectStore = _projectStoreFactory is not null;
-        if (hasPerProjectStore)
+        var hasBackedStore = hasPerProjectStore || _store is not null;
+        if (hasBackedStore)
         {
             lock (_sync)
             {
@@ -125,7 +133,7 @@ public sealed partial class InPortCounterService
         Exception? flushFailure = null;
         try
         {
-            if (hasPerProjectStore)
+            if (hasBackedStore)
             {
                 if (previousLoad is not null)
                 {
@@ -154,10 +162,12 @@ public sealed partial class InPortCounterService
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
+                var shouldMarkReload = !hasPerProjectStore && _store is not null && (_initialized || _needsFixedStoreReload);
                 sourcesToDispose = ClearActiveProjectStateLocked(
                     store: hasPerProjectStore ? null : _store,
                     counterProjectId: null,
-                    initialized: hasPerProjectStore || _initialized);
+                    initialized: hasPerProjectStore || (!shouldMarkReload && _initialized));
+                _needsFixedStoreReload = shouldMarkReload;
                 _pendingSwitchAbortReplayPorts.Clear();
                 _switchingProject = false;
             }
@@ -171,7 +181,7 @@ public sealed partial class InPortCounterService
         }
         finally
         {
-            if (hasPerProjectStore)
+            if (hasBackedStore)
             {
                 lock (_sync)
                 {
@@ -179,6 +189,22 @@ public sealed partial class InPortCounterService
                 }
             }
         }
+    }
+
+    private Task EnsureFixedStoreReloadedAsync(CancellationToken cancellationToken)
+    {
+        bool needsReload;
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            needsReload = _projectStoreFactory is null
+                && _store is not null
+                && _needsFixedStoreReload
+                && !_initialized
+                && !_loadFailed;
+        }
+
+        return needsReload ? TryInitializeAsync(cancellationToken) : Task.CompletedTask;
     }
 
     private List<IFeedbackSource> ClearActiveProjectStateLocked(

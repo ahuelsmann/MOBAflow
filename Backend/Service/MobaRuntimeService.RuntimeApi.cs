@@ -30,6 +30,12 @@ public sealed partial class MobaRuntimeService
             new EventId(3, nameof(LogStopLocomotiveFailed)),
             "Setting locomotive {Address} to speed 0 failed");
 
+    private static readonly Action<ILogger, Exception?> LogRollbackAfterActivationFailureFailed =
+        LoggerMessage.Define(
+            LogLevel.Error,
+            new EventId(4, nameof(LogRollbackAfterActivationFailureFailed)),
+            "Deactivating runtime after failed interlocking activation failed");
+
     internal async Task<LocomotiveTrainRuntimeCapture?> CaptureLocomotiveTrainUsageAsync(
         ILocomotiveTrainReferenceAnalyzer analyzer, Guid projectId, Guid? locomotiveId, CancellationToken cancellationToken)
     {
@@ -126,7 +132,7 @@ public sealed partial class MobaRuntimeService
                     activeProject,
                     seedRetainedOccupancy: true,
                     advanceActivationRevision: true,
-                    nextJourneyFeedbackHandler: journeyManager.HandleCountedFeedback);
+                    nextJourneyFeedbackHandler: journeyManager.FeedbackHandler);
 
                 var nextContext = new ActiveProjectContext(activeProject, journeyManager);
                 ReplaceActiveProjectContext(nextContext);
@@ -174,6 +180,20 @@ public sealed partial class MobaRuntimeService
                         publishSnapshot: false,
                         applyInterlockingOccupancy: interlockingActivated)
                     .ConfigureAwait(false);
+            }
+
+            if (sourceWork is not null && !interlockingActivated)
+            {
+                // Interlocking activation failed after the project's sources and JourneyManager were installed:
+                // retire the newly installed automation state so no workflows run without interlocking.
+                try
+                {
+                    await DeactivateProjectCoreAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    LogRollbackAfterActivationFailureFailed(_logger, ex);
+                }
             }
         }
 

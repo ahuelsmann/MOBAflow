@@ -284,6 +284,19 @@ public sealed class ProjectDiagnosticsService(
                 });
             }
 
+            if (source.CoalescingWindowMilliseconds < 0)
+            {
+                diagnostics.Add(new ProjectDiagnostic(
+                    $"feedback:coalescing:negative:{source.Id:N}",
+                    ProjectDiagnosticSeverity.Error,
+                    "Feedback",
+                    $"Feedback source '{displayName}' defines a negative coalescing window ({source.CoalescingWindowMilliseconds} ms).",
+                    [source.Id])
+                {
+                    RuleCode = "FB011"
+                });
+            }
+
             if (source.PortMappings is null)
             {
                 continue;

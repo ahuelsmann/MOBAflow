@@ -8,6 +8,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 using CommunityToolkit.Mvvm.Input;
 
+using Contracts.Runtime;
+
 using Domain;
 
 using Interface;
@@ -25,6 +27,8 @@ public sealed partial class MauiViewModel
     private bool _mobaflowSessionWasActive;
 
     private bool _remoteFeedbackStreamWasReachable;
+
+    private MobaRuntimeSnapshot? _pendingRemoteFeedbackSnapshot;
 
     private bool _mobaflowConnectInProgress;
 
@@ -277,6 +281,7 @@ public sealed partial class MauiViewModel
         _mobaflowSessionWasActive = mobaflowSessionActive;
 
         var feedbackStreamReachable = IsRemoteFeedbackStreamReachable;
+        var feedbackStreamStarted = !_remoteFeedbackStreamWasReachable && feedbackStreamReachable;
         var feedbackStreamEnded = _remoteFeedbackStreamWasReachable && !feedbackStreamReachable;
         _remoteFeedbackStreamWasReachable = feedbackStreamReachable;
 
@@ -292,8 +297,18 @@ public sealed partial class MauiViewModel
             ApplyBestAvailableLocomotiveFleet();
         }
 
+        if (feedbackStreamStarted
+            && _pendingRemoteFeedbackSnapshot is { } bufferedRemoteSnapshot
+            && MatchesSelectedProject(bufferedRemoteSnapshot))
+        {
+            _pendingRemoteFeedbackSnapshot = null;
+            _hasRemoteFeedbackSnapshotForSelection = true;
+            ApplyFeedbackSources(bufferedRemoteSnapshot.FeedbackSources);
+        }
+
         if (feedbackStreamEnded)
         {
+            _pendingRemoteFeedbackSnapshot = null;
             _hasRemoteFeedbackSnapshotForSelection = false;
             ApplyFeedbackSources(MatchesSelectedLocalProject(_runtimeSnapshots.Current)
                 ? _runtimeSnapshots.Current.FeedbackSources

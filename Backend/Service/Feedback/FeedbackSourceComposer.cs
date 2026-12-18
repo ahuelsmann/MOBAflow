@@ -322,7 +322,20 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
                 continue;
             }
 
-            var coalescing = TimeSpan.FromMilliseconds(Math.Max(0, definition.CoalescingWindowMilliseconds));
+            if (definition.CoalescingWindowMilliseconds < 0)
+            {
+                plans.Add(CreateFaultedPlan(
+                    instanceId,
+                    displayName,
+                    definition.SourceType,
+                    vehicleBindings,
+                    "feedback.invalid_coalescing_window",
+                    $"Feedback source '{displayName}' defines a negative coalescing window ({definition.CoalescingWindowMilliseconds} ms). Use 0 or a positive value.",
+                    validMappings));
+                continue;
+            }
+
+            var coalescing = TimeSpan.FromMilliseconds(definition.CoalescingWindowMilliseconds);
             var allNormalizedMappings = definition.PortMappings
                 .Select(mapping => new FeedbackPortMapping
                 {

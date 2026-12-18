@@ -316,6 +316,35 @@ internal sealed class FeedbackPortMappingDiagnosticsTests
         }
     }
 
+    [Test]
+    public void Analyze_NegativeCoalescingWindow_EmitsError()
+    {
+        var source = new FeedbackSourceDefinition
+        {
+            SourceInstanceId = "rfid-neg",
+            Name = "RFID Negative Window",
+            SourceType = FeedbackSourceType.Rfid,
+            ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+            CoalescingWindowMilliseconds = -100,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+        };
+        var project = new Project
+        {
+            Name = "Negative Coalescing Project",
+            FeedbackSources = [source]
+        };
+
+        var service = CreateDiagnosticsService(countOfFeedbackPoints: 16);
+        var diagnostics = service.Analyze(project);
+        var error = diagnostics.Single(d => d.RuleCode == "FB011");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(error.Severity, Is.EqualTo(ProjectDiagnosticSeverity.Error));
+            Assert.That(error.TargetIds, Is.EquivalentTo(new[] { source.Id }));
+        }
+    }
+
     private static ProjectDiagnosticsService CreateDiagnosticsService(int countOfFeedbackPoints)
     {
         var settings = new AppSettings();

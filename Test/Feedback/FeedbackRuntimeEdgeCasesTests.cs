@@ -18,6 +18,7 @@ using Moba.Test.Mocks;
 using Moba.Test.TestData;
 using Moq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 [TestFixture]
@@ -7859,6 +7860,283 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
             Assert.That(Volatile.Read(ref onConnectionLostCount), Is.Zero);
             Assert.That(counters.GetSourceStatuses().Single().State, Is.EqualTo(FeedbackSourceConnectionState.Connected));
             Assert.That(interlocking.Current.Blocks[block1Id].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+        }
+    }
+
+    [Test]
+    public static async Task ActivateProjectAsync_WhenInterlockingActivationThrows_RetiresInstalledSourcesAndJourneyManager()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var rfidSource = new ControllableSource("rfid-fail-il", FeedbackSourceType.Rfid);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("prov-rfid-fail-il", FeedbackSourceType.Rfid, rfidSource)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var journeyTransitions = 0;
+        eventBus.Subscribe<JourneyRuntimeTransitionEvent>(e =>
+        {
+            if (e.Kind == JourneyRuntimeTransitionKind.FeedbackAccepted)
+            {
+                Interlocked.Increment(ref journeyTransitions);
+            }
+        });
+
+        var interlocking = new InterlockingRuntimeService(
+            z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = interlocking,
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        var duplicateTurnoutId = Guid.NewGuid();
+        var project = new Project
+        {
+            Name = "InvalidInterlocking",
+            Workflows = [new Workflow { Name = "W" }],
+            Journeys =
+            [
+                new Journey
+                {
+                    Name = "J1",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan
+                    {
+                        Events = [new JourneyEvent { InPort = 1, Count = 1, Enabled = true }]
+                    }
+                }
+            ],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-fail-il",
+                    Name = "RFID Fail Interlocking",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-rfid-fail-il",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ],
+            Interlocking = new InterlockingDefinition
+            {
+                Turnouts =
+                [
+                    new TurnoutDefinition { Id = duplicateTurnoutId, Name = "T1" },
+                    new TurnoutDefinition { Id = duplicateTurnoutId, Name = "T2" }
+                ]
+            }
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>(async () => await runtime.ActivateProjectAsync(project).ConfigureAwait(false)).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rfidSource.Disposed, Is.True);
+            Assert.That(runtime.Current.ProjectId, Is.EqualTo(Guid.Empty));
+            Assert.That(runtime.Current.FeedbackSources, Is.Empty);
+        }
+
+        // Emitting on the retired source after failed activation must neither count nor trigger journeys.
+        rfidSource.EmitObservation(1);
+        await Task.Delay(50).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Volatile.Read(ref journeyTransitions), Is.Zero);
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
+        }
+    }
+
+    [Test]
+    public static async Task DeactivateProjectAsync_WithFixedInStore_FlushesAndReloadsSavedCountsOnReactivation()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var sourceCount = 0;
+        var provider = new FactorySourceProvider("prov-rfid-fixed", FeedbackSourceType.Rfid, () =>
+            new ControllableSource($"rfid-fixed-{Interlocked.Increment(ref sourceCount)}", FeedbackSourceType.Rfid));
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[provider]);
+        var store = new InMemoryCounterStore();
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance,
+            InPortCounterPersistence.InStore(store), eventBus);
+        await counters.TryInitializeAsync().ConfigureAwait(false);
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = Mock.Of<IInterlockingRuntime>(),
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        var project = new Project
+        {
+            Name = "FixedStoreProject",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-fixed",
+                    Name = "RFID Fixed",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-rfid-fixed",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        provider.LastCreated!.EmitObservation(1);
+        await WaitUntilAsync(() => counters.GetSnapshot().Single(c => c.InPort == 1).Count == 1UL).ConfigureAwait(false);
+
+        await runtime.DeactivateProjectAsync().ConfigureAwait(false);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
+
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+
+        provider.LastCreated!.EmitObservation(1);
+        await WaitUntilAsync(() => counters.GetSnapshot().Single(c => c.InPort == 1).Count == 2UL).ConfigureAwait(false);
+        Assert.That((await store.LoadAsync().ConfigureAwait(false))[1], Is.EqualTo(2UL));
+    }
+
+    [Test]
+    public static void JourneyManager_FeedbackHandler_IsRemovedOnDispose_AllowingCollection()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var composer = new FeedbackSourceComposer(z21.Object, settings, Array.Empty<IFeedbackSourceProvider>());
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+
+        var weakRef = CreateAttachAndDisposeDeferredJourneyManager(journeyFactory, counters, z21.Object);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.That(weakRef.TryGetTarget(out _), Is.False);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<Moba.Backend.Manager.JourneyManager> CreateAttachAndDisposeDeferredJourneyManager(
+        Moba.Backend.Manager.JourneyManagerFactory journeyFactory,
+        InPortCounterService counters,
+        IZ21 z21)
+    {
+        var project = new Project { Name = "DetachSameDelegate" };
+        var manager = journeyFactory.CreateDeferred(project, new ActionExecutionContext { Z21 = z21 }, counters);
+        var work = counters.BeginProjectSourceUpdate(
+            project,
+            seedRetainedOccupancy: false,
+            advanceActivationRevision: false,
+            nextJourneyFeedbackHandler: manager.FeedbackHandler);
+        counters.CompleteProjectSourceUpdateAsync(work, publishSnapshot: false).GetAwaiter().GetResult();
+        manager.Dispose();
+        return new WeakReference<Moba.Backend.Manager.JourneyManager>(manager);
+    }
+
+    [Test]
+    public static async Task FeedbackSourceComposer_NegativeCoalescingWindow_FaultsSource()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SimulatedRfidFeedbackSourceProvider(TimeProvider.System)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "NegativeCoalescing",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-neg",
+                    Name = "RFID Negative Window",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = SimulatedRfidFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = -250,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "ANT-1", InPort = 1 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        var status = counters.GetSourceStatuses().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(status.State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
+            Assert.That(status.ErrorCode, Is.EqualTo("feedback.invalid_coalescing_window"));
+        }
+    }
+
+    private sealed class FactorySourceProvider(
+        string key,
+        FeedbackSourceType type,
+        Func<ControllableSource> factory) : IFeedbackSourceProvider
+    {
+        public string ProviderKey => key;
+        public FeedbackSourceType SourceType => type;
+        public ControllableSource? LastCreated { get; private set; }
+
+        public IFeedbackSource Create(FeedbackSourceConfig config)
+        {
+            LastCreated = factory();
+            return LastCreated;
         }
     }
 

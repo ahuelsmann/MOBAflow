@@ -188,6 +188,7 @@ public sealed partial class MauiViewModel
 
         if (_shownProjectId != projectId)
         {
+            _pendingRemoteFeedbackSnapshot = null;
             _hasRemoteFeedbackSnapshotForSelection = false;
         }
 

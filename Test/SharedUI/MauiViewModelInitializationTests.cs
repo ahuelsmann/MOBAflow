@@ -657,6 +657,59 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public void InitialRemoteFeedbackSnapshot_ArrivingBeforeHubConnectedFlipsTrue_IsAppliedWhenHubConnects()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A" };
+        var solution = new Moba.Domain.Solution { Projects = [projectA] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var settings = new UiSettings();
+        settings.RestApi.IsConnectionEnabled = true;
+        settings.RestApi.CurrentIpAddress = "192.168.0.50";
+        settings.RestApi.Port = 5001;
+
+        var dependencies = CreateDependencies(settings);
+        dependencies.PhotoUploadMock
+            .Setup(service => service.HealthCheckAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync(true);
+        var hubClientMock = new Mock<IRuntimeHubRemoteClient>();
+        var coordinator = new MobileRuntimeCoordinator(dependencies.MobaRuntimeMock.Object, hubClientMock.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+
+        var viewModel = CreateViewModel(
+            dependencies,
+            eventBus,
+            runtimeHubRemoteClient: hubClientMock.Object,
+            coordinator: coordinator,
+            projectContext: projectContext);
+        viewModel.SetMobaflowConnectionEnabledForTest(true);
+        viewModel.IsRestApiReachable = true;
+        viewModel.SetRemoteZ21Connected(false);
+
+        // RuntimeHubRemoteClient.ConnectAsync publishes the initial snapshot before SetRuntimeHubConnected(true) runs.
+        eventBus.Publish(new RemoteRuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            ProjectId = projectA.Id,
+            FeedbackSources = (FeedbackSourceStatusSnapshot[])
+            [
+                new FeedbackSourceStatusSnapshot("host-cam", "Host Camera", Moba.Domain.FeedbackSourceType.Camera, Moba.Domain.FeedbackSourceConnectionState.Connected)
+            ]
+        }));
+        Assert.That(viewModel.FeedbackSources, Is.Empty);
+
+        // Once the hub flag turns true (even with remote Z21 disconnected), the buffered initial status appears.
+        hubClientMock.SetupGet(client => client.IsConnected).Returns(true);
+        viewModel.SetRuntimeHubConnected(true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.FeedbackSources, Has.Count.EqualTo(1));
+            Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Host Camera (Connected)"));
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,

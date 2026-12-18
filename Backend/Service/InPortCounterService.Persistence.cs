@@ -117,6 +117,7 @@ public sealed partial class InPortCounterService
             foreach (var inPort in _counters.Keys.ToArray())
                 _counters[inPort] = new InPortCounterSnapshot(inPort, saved.GetValueOrDefault(inPort), null, null);
             _initialized = true;
+            _needsFixedStoreReload = false;
             _loadFailed = false;
             _persistenceError = null;
             while (_feedbackBeforeLoad.TryDequeue(out var pending))

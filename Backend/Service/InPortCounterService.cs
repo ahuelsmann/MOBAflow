@@ -187,6 +187,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 // The explicit reset is the operator's recovery from an unreadable counter file.
                 ReconcileInputsLocked();
                 _initialized = true;
+                _needsFixedStoreReload = false;
                 _loadFailed = false;
                 _persistenceError = null;
             }
