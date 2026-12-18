@@ -19,6 +19,9 @@ public partial class Z21
     private static readonly Action<ILogger, int, Exception?> LogMalformedFeedback = LoggerMessage.Define<int>(
         LogLevel.Warning, new EventId(1, nameof(LogMalformedFeedback)), "Ignored a malformed R-Bus feedback packet of {Length} bytes");
 
+    private static readonly Action<ILogger, string, Exception?> LogFeedbackSubscriberFailed = LoggerMessage.Define<string>(
+        LogLevel.Warning, new EventId(2, nameof(LogFeedbackSubscriberFailed)), "R-Bus feedback subscriber for {EventName} failed");
+
     #region Message Receiving & Parsing
     /// <summary>
     /// Queues an event without blocking the UDP receiver.
@@ -249,10 +252,14 @@ public partial class Z21
                     return;
                 }
 
-                RBusStationaryOccupied?.Invoke(inPort, stationaryCorrelationId, reportEpoch);
+                InvokeFeedbackSubscribers(
+                    RBusStationaryOccupied,
+                    nameof(RBusStationaryOccupied),
+                    handler => handler(inPort, stationaryCorrelationId, reportEpoch));
             }
 
             var deliveredCount = 0;
+            var loopExitedNormally = false;
             var previousReportEpoch = t_activeRBusReportEpoch;
             t_activeRBusReportEpoch = reportEpoch;
             try
@@ -262,6 +269,7 @@ public partial class Z21
                     if (!IsFeedbackReportEpochCurrent(reportEpoch))
                     {
                         RollbackUndeliveredFeedbackEdges(groupNumber, groupUpdateSeq, changedInPorts, activeInPorts, deliveredCount);
+                        loopExitedNormally = true;
                         return;
                     }
 
@@ -275,7 +283,10 @@ public partial class Z21
                             _activeRisingCorrelationIds[inPort] = feedback.CorrelationId;
                         }
 
-                        Received?.Invoke(feedback);
+                        InvokeFeedbackSubscribers(
+                            Received,
+                            nameof(Received),
+                            handler => handler(feedback));
                     }
                     else
                     {
@@ -284,7 +295,11 @@ public partial class Z21
                             _activeRisingCorrelationIds.Remove(inPort);
                         }
 
-                        FeedbackReleased?.Invoke(inPort, Guid.NewGuid());
+                        var releaseCorrelation = Guid.NewGuid();
+                        InvokeFeedbackSubscribers(
+                            FeedbackReleased,
+                            nameof(FeedbackReleased),
+                            handler => handler(inPort, releaseCorrelation));
                     }
 
                     deliveredCount = i + 1;
@@ -294,15 +309,24 @@ public partial class Z21
                         inPort,
                         isActive);
                 }
+
+                loopExitedNormally = true;
             }
             finally
             {
                 t_activeRBusReportEpoch = previousReportEpoch;
+                if (!loopExitedNormally)
+                {
+                    RollbackUndeliveredFeedbackEdges(groupNumber, groupUpdateSeq, changedInPorts, activeInPorts, deliveredCount);
+                }
             }
 
             if ((isFirstReportForGroup || isReconnectSync) && IsFeedbackReportEpochCurrent(reportEpoch))
             {
-                RBusGroupSnapshotReceived?.Invoke(groupNumber, activeInPorts, reportEpoch);
+                InvokeFeedbackSubscribers(
+                    RBusGroupSnapshotReceived,
+                    nameof(RBusGroupSnapshotReceived),
+                    handler => handler(groupNumber, activeInPorts, reportEpoch));
             }
 
             return;
@@ -342,6 +366,25 @@ public partial class Z21
         }
 
         _logger.LogWarning("Unknown message: {Payload}", Z21Protocol.ToHex(content));
+    }
+
+    private void InvokeFeedbackSubscribers<TDelegate>(
+        TDelegate? multicast,
+        string eventName,
+        Action<TDelegate> invoke)
+        where TDelegate : Delegate
+    {
+        foreach (var subscriber in Delegate.EnumerateInvocationList(multicast))
+        {
+            try
+            {
+                invoke(subscriber);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                LogFeedbackSubscriberFailed(_logger, eventName, ex);
+            }
+        }
     }
 
     private void RollbackUndeliveredFeedbackEdges(

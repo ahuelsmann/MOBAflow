@@ -136,15 +136,8 @@ public partial class JourneyManager : IJourneyManager
         }
     }
 
-    internal void AttachFeedbackHandler()
-    {
-        lock (_stateSync)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-        }
-
-        _inPortCounterService.SetJourneyFeedbackHandler(OnInPortCounted);
-    }
+    internal void HandleCountedFeedback(object? sender, FeedbackCountedObservation args) =>
+        OnInPortCounted(sender, args);
 
     /// <inheritdoc />
     public void UpdateDefinitions(Project definitions) =>

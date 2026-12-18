@@ -122,6 +122,7 @@ public sealed partial class InPortCounterService
         }
 
         List<IFeedbackSource> sourcesToDispose;
+        Exception? flushFailure = null;
         try
         {
             if (hasPerProjectStore)
@@ -135,7 +136,14 @@ public sealed partial class InPortCounterService
                 lock (_sync) { flushPrevious = !_loadFailed; }
                 if (flushPrevious)
                 {
-                    await FlushAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await FlushAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+                    {
+                        flushFailure = ex;
+                    }
                 }
 
                 Task previousWriter;
@@ -156,6 +164,10 @@ public sealed partial class InPortCounterService
 
             DisposeSourcesIsolated(sourcesToDispose);
             PublishSnapshotChanged();
+            if (flushFailure is not null)
+            {
+                throw flushFailure;
+            }
         }
         finally
         {
@@ -222,7 +234,8 @@ public sealed partial class InPortCounterService
     internal ReconciledSourcesWork BeginProjectSourceUpdate(
         Project project,
         bool seedRetainedOccupancy = false,
-        bool advanceActivationRevision = false)
+        bool advanceActivationRevision = false,
+        EventHandler<FeedbackCountedObservation>? nextJourneyFeedbackHandler = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -262,6 +275,11 @@ public sealed partial class InPortCounterService
                     QuarantineFailedBindingUpdateLocked(entryIndex, entry, toDispose, ex);
                     changed = true;
                 }
+            }
+
+            if (nextJourneyFeedbackHandler is not null)
+            {
+                _journeyFeedbackHandler = nextJourneyFeedbackHandler;
             }
 
             var startPublishing = !_publishingCounts && _pendingCounts.Count > 0;

@@ -606,6 +606,57 @@ internal sealed partial class MauiViewModelInitializationTests
         dependencies.MobaRuntimeMock.Verify(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Test]
+    public async Task DeselectingLastProject_WhenDeactivateThrows_ClearsSelectionAndReactivatesOnReselect()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A", Z21 = { IpAddress = "192.168.0.10" } };
+        var solution = new Moba.Domain.Solution { Projects = [projectA] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+        var projectVmA = projectContext.SolutionViewModel!.Projects.Single();
+
+        var dependencies = CreateDependencies(new UiSettings());
+        dependencies.MobaRuntimeMock
+            .SetupGet(runtime => runtime.Current)
+            .Returns(new MobaRuntimeSnapshot { ProjectId = projectA.Id });
+
+        var activated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dependencies.MobaRuntimeMock
+            .Setup(runtime => runtime.ActivateProjectAsync(It.IsAny<Moba.Domain.Project>(), It.IsAny<CancellationToken>()))
+            .Callback(() => activated.TrySetResult())
+            .Returns(Task.CompletedTask);
+        dependencies.MobaRuntimeMock
+            .Setup(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Simulated counter flush failure."));
+
+        var viewModel = CreateViewModel(dependencies, projectContext: projectContext);
+
+        projectContext.SelectedProject = null;
+        var failureReportedAt = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!(viewModel.Z21ConnectionStatus ?? string.Empty).StartsWith("Project selection failed:", StringComparison.Ordinal))
+        {
+            if (DateTime.UtcNow > failureReportedAt)
+            {
+                Assert.Fail($"Expected failure status within timeout; last status: '{viewModel.Z21ConnectionStatus}'.");
+            }
+
+            await Task.Delay(10).ConfigureAwait(false);
+        }
+
+        projectContext.SelectedProject = projectVmA;
+        await activated.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            dependencies.MobaRuntimeMock.Verify(
+                runtime => runtime.ActivateProjectAsync(It.IsAny<Moba.Domain.Project>(), It.IsAny<CancellationToken>()),
+                Times.Once);
+            dependencies.MobaRuntimeMock.Verify(
+                runtime => runtime.UpdateProjectAsync(It.IsAny<Moba.Domain.Project>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,

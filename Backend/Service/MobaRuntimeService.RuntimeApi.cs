@@ -108,28 +108,29 @@ public sealed partial class MobaRuntimeService
         // Prepare the replacement JourneyManager before committing source or context changes so a
         // construction failure on same-project reactivation keeps the running project and sources active,
         // while deferring handler attachment until feedback sources and bindings match the new project.
-        var journeyManager = _journeyManagerFactory.CreateDeferred(activeProject, _executionContextFactory.Create(), _inPortCounters);
-        journeyManager.StationChanged += OnJourneyStationChanged;
-        journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
-
+        Manager.JourneyManager? journeyManager = _journeyManagerFactory.CreateDeferred(activeProject, _executionContextFactory.Create(), _inPortCounters);
         InPortCounterService.ReconciledSourcesWork? sourceWork = null;
-        var contextCommitted = false;
         var interlockingActivated = false;
         try
         {
+            journeyManager.StationChanged += OnJourneyStationChanged;
+            journeyManager.FeedbackReceived += OnJourneyRuntimeChanged;
+
             Interlocked.Increment(ref _activeProjectMutationCount);
             try
             {
-                ReplaceActiveProjectContext(null);
+                // Atomically detach old sources, bind new sources, and switch the counter service's
+                // journey handler under one lock so live observations neither cross project boundaries
+                // nor drop an accepted count between retiring the old manager and attaching the new one.
                 sourceWork = _inPortCounters.BeginProjectSourceUpdate(
                     activeProject,
                     seedRetainedOccupancy: true,
-                    advanceActivationRevision: true);
-                journeyManager.AttachFeedbackHandler();
+                    advanceActivationRevision: true,
+                    nextJourneyFeedbackHandler: journeyManager.HandleCountedFeedback);
 
                 var nextContext = new ActiveProjectContext(activeProject, journeyManager);
                 ReplaceActiveProjectContext(nextContext);
-                contextCommitted = true;
+                journeyManager = null;
             }
             finally
             {
@@ -156,12 +157,13 @@ public sealed partial class MobaRuntimeService
         }
         finally
         {
-            if (!contextCommitted)
+            if (journeyManager is not null)
             {
                 journeyManager.StationChanged -= OnJourneyStationChanged;
                 journeyManager.FeedbackReceived -= OnJourneyRuntimeChanged;
-                journeyManager.Dispose();
             }
+
+            journeyManager?.Dispose();
 
             // Always dispose retired sources even if interlocking activation fails,
             // while seeding occupancy only once interlocking is active for this project.
@@ -202,6 +204,7 @@ public sealed partial class MobaRuntimeService
 
     private async Task DeactivateProjectCoreAsync()
     {
+        Exception? counterTeardownFailure = null;
         Interlocked.Increment(ref _activeProjectMutationCount);
         try
         {
@@ -209,7 +212,14 @@ public sealed partial class MobaRuntimeService
             _locomotiveStates.Clear();
             _lastLocomotiveDriveCommandAt.Clear();
             _lastLocomotiveFunctionCommandAt.Clear();
-            await _inPortCounters.DeactivateProjectAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await _inPortCounters.DeactivateProjectAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                counterTeardownFailure = ex;
+            }
         }
         finally
         {
@@ -230,6 +240,10 @@ public sealed partial class MobaRuntimeService
         }
 
         PublishSnapshot();
+        if (counterTeardownFailure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(counterTeardownFailure).Throw();
+        }
     }
 
     /// <inheritdoc />

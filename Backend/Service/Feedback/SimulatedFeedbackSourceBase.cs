@@ -377,32 +377,48 @@ public abstract class SimulatedFeedbackSourceBase : IFeedbackSource
                 if (suppressExplicitPass || withinCoalescingWindow)
                 {
                     state.LastAcceptedSequence = sequence;
-                    return;
-                }
+                    if (!Capabilities.SupportsOccupancyState || state.ConfirmedOccupancyEpoch == _connectionEpoch)
+                    {
+                        return;
+                    }
 
-                state.LastAcceptedSequence = sequence;
-                state.StationarySignature = signature;
-                state.IsExplicitPassActive = persistPassUntilDeparture;
-                state.ActiveSignatures.Add(signature);
-                if (persistPassUntilDeparture)
-                {
-                    state.ActiveExplicitPassSignatures.Add(signature);
-                }
-                if (_coalescingWindow > TimeSpan.Zero)
-                {
-                    PruneExpiredSignatures(state.LastAcceptedBySignature, nowUtc, _coalescingWindow);
-                    state.LastAcceptedBySignature[signature] = nowUtc;
-                }
-
-                mappedPorts = ports;
-                identity = resolveIdentity(_vehicleBindings);
-                emitObservation = true;
-                emitOccupancy = Capabilities.SupportsOccupancyState;
-                occupancyValue = true;
-                if (emitOccupancy)
-                {
+                    // A fresh post-reconnect frame (even with an already-active explicit pass or
+                    // within the coalescing window) still proves the vehicle is occupying the
+                    // channel on the new connection epoch without recounting.
                     state.ConfirmedOccupancyEpoch = _connectionEpoch;
                     state.ConfirmedOccupiedState = true;
+                    mappedPorts = ports;
+                    identity = FeedbackVehicleIdentity.None;
+                    emitObservation = false;
+                    emitOccupancy = true;
+                    occupancyValue = true;
+                }
+                else
+                {
+                    state.LastAcceptedSequence = sequence;
+                    state.StationarySignature = signature;
+                    state.IsExplicitPassActive = persistPassUntilDeparture;
+                    state.ActiveSignatures.Add(signature);
+                    if (persistPassUntilDeparture)
+                    {
+                        state.ActiveExplicitPassSignatures.Add(signature);
+                    }
+                    if (_coalescingWindow > TimeSpan.Zero)
+                    {
+                        PruneExpiredSignatures(state.LastAcceptedBySignature, nowUtc, _coalescingWindow);
+                        state.LastAcceptedBySignature[signature] = nowUtc;
+                    }
+
+                    mappedPorts = ports;
+                    identity = resolveIdentity(_vehicleBindings);
+                    emitObservation = true;
+                    emitOccupancy = Capabilities.SupportsOccupancyState;
+                    occupancyValue = true;
+                    if (emitOccupancy)
+                    {
+                        state.ConfirmedOccupancyEpoch = _connectionEpoch;
+                        state.ConfirmedOccupiedState = true;
+                    }
                 }
             }
 

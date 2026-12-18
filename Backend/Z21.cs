@@ -293,7 +293,9 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// Sends LAN_LOGOFF to immediately free the client slot on the Z21.
     /// Without this, the Z21 waits 60 seconds before removing inactive clients.
     /// </summary>
-    public async Task DisconnectAsync()
+    public Task DisconnectAsync() => DisconnectCoreAsync();
+
+    private async Task<long> DisconnectCoreAsync()
     {
         await _connectionLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
@@ -348,7 +350,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
                 _hasAcceptedFeedbackOnAttempt = false;
             }
 
-            MarkFeedbackReconnectPending();
+            var postDisconnectEpoch = MarkFeedbackReconnectPending();
 
             if (wasConnected)
             {
@@ -364,6 +366,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
             // Step 6: Stop UDP (this sets _client = null)
             await _udp.StopAsync().ConfigureAwait(false);
             _logger.LogInformation("Z21 disconnected successfully");
+            return postDisconnectEpoch;
         }
         finally
         {

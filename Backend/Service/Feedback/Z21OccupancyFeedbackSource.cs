@@ -70,7 +70,6 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         _z21.Received += OnZ21Received;
         _z21.FeedbackReleased += OnZ21FeedbackReleased;
         _z21.OnConnectedChanged += OnZ21ConnectedChanged;
-        _z21.OnConnectionLost += OnZ21ConnectionLost;
         if (_z21 is Z21 concreteZ21)
         {
             // Seed already-known active hardware inputs so replacing a runtime adapter while Z21 is
@@ -83,9 +82,16 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
                 }
             }
 
+            // Concrete Z21 delivers disconnect/loss notifications under _connectionLock via
+            // OnConnectedChanged(false) and RBusConnectionEnded; skipping OnConnectionLost prevents
+            // stale keepalive continuations after _connectionLock release from tearing down a newer session.
             concreteZ21.RBusStationaryOccupied += OnZ21StationaryOccupied;
             concreteZ21.RBusGroupSnapshotReceived += OnZ21GroupSnapshotReceived;
             concreteZ21.RBusConnectionEnded += OnZ21RBusConnectionEnded;
+        }
+        else
+        {
+            _z21.OnConnectionLost += OnZ21ConnectionLost;
         }
     }
 
@@ -188,12 +194,15 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
         _z21.Received -= OnZ21Received;
         _z21.FeedbackReleased -= OnZ21FeedbackReleased;
         _z21.OnConnectedChanged -= OnZ21ConnectedChanged;
-        _z21.OnConnectionLost -= OnZ21ConnectionLost;
         if (_z21 is Z21 concreteZ21)
         {
             concreteZ21.RBusStationaryOccupied -= OnZ21StationaryOccupied;
             concreteZ21.RBusGroupSnapshotReceived -= OnZ21GroupSnapshotReceived;
             concreteZ21.RBusConnectionEnded -= OnZ21RBusConnectionEnded;
+        }
+        else
+        {
+            _z21.OnConnectionLost -= OnZ21ConnectionLost;
         }
     }
 

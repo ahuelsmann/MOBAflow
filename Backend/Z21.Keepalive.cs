@@ -141,16 +141,29 @@ public partial class Z21
         }
     }
 
+    internal Task HandleConnectionLostForTestAsync(Func<Task>? beforeNotify = null) =>
+        HandleConnectionLostCoreAsync(beforeNotify);
+
     /// <summary>
     /// Handles connection lost scenario - disconnects and raises event.
     /// </summary>
-    private async Task HandleConnectionLostAsync()
+    private Task HandleConnectionLostAsync() => HandleConnectionLostCoreAsync(beforeNotify: null);
+
+    private async Task HandleConnectionLostCoreAsync(Func<Task>? beforeNotify)
     {
         try
         {
             MarkFeedbackReconnectPending();
-            await DisconnectAsync().ConfigureAwait(false);
-            OnConnectionLost?.Invoke();
+            var disconnectEpoch = await DisconnectCoreAsync().ConfigureAwait(false);
+            if (beforeNotify is not null)
+            {
+                await beforeNotify().ConfigureAwait(false);
+            }
+
+            if (FeedbackConnectionEpoch == disconnectEpoch)
+            {
+                OnConnectionLost?.Invoke();
+            }
         }
         catch (Exception ex)
         {
