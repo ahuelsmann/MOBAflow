@@ -6,7 +6,7 @@
 - Risk class (H/M/L):
 - Locked areas:
 - Writer:
-- Companion / review profiles (P1-P4, or none for class L):
+- Companion / review roles (Architect, Systems, Creative, Builder, or none for class L):
 
 ## Summary
 

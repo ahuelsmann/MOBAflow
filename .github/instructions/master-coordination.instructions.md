@@ -21,28 +21,28 @@ assignment includes the flow below through merge unless explicitly limited ("dra
 
 Roles define responsibilities and survive model updates. Every role and slice team draws on four capability
 profiles across **Claude Code**, **ChatGPT Codex** and **Antigravity** under the maxim **quality first** (concrete
-model mappings live in [AI-assisted development](../../docs/developer/AI-DEVELOPMENT.md#capability-profiles-and-models); **`Claude Fable 5.2` is prohibited** — the maximum Claude tier is `Claude Opus 5.5`, with `Claude Sonnet 5.5` for `P4`):
+model mappings live in [AI-assisted development](../../docs/developer/AI-DEVELOPMENT.md#capability-profiles-and-models); **`Claude Fable 5.2` is prohibited** — the maximum Claude tier is `Claude Opus 5.5`, with `Claude Sonnet 5.5` for `Builder`):
 
 | Profile | Core strength | Typical duties |
 | --- | --- | --- |
-| `P1` Depth, Architecture & Safety | Concurrency (`async/await`, EventBus), Z21 protocol, safety invariants, adversarial review | Architecture design, high-risk code, independent final review, safety gate |
-| `P2` Repo, Build & Fact Precision | Build graph (`Moba.slnx`), Spec Kit consistency, CI/Sonar/mutation verification, fact checking | Backlog/spec alignment, companion review, cross-model review, CI/delivery |
-| `P3` System Context, Product & UI/UX | Large multi-file context, WinUI/MAUI interaction, Light/Dark themes, clear user copy and visuals | Product/UX design review, UI/TrackPlan guidance, MOBAnews and wiki clarity |
-| `P4` Cadence, Triage & Fast Delivery | Low-latency status checks, routine slices, test/doc additions, board and timer monitoring | Triage, portable/doc slices, pre-checks, rapid iteration |
+| `Architect` Depth, Architecture & Safety | Concurrency (`async/await`, EventBus), Z21 protocol, safety invariants, adversarial review | Architecture design, high-risk code, independent final review, safety gate |
+| `Systems` Repo, Build & Fact Precision | Build graph (`Moba.slnx`), Spec Kit consistency, CI/Sonar/mutation verification, fact checking | Backlog/spec alignment, companion review, cross-model review, CI/delivery |
+| `Creative` System Context, Product & UI/UX | Large multi-file context, WinUI/MAUI interaction, Light/Dark themes, clear user copy and visuals | Product/UX design review, UI/TrackPlan guidance, MOBAnews and wiki clarity |
+| `Builder` Cadence, Triage & Fast Delivery | Low-latency status checks, routine slices, test/doc additions, board and timer monitoring | Triage, portable/doc slices, pre-checks, rapid iteration |
 
 | Role | Primary profile(s) | Responsibility |
 | --- | --- | --- |
 | Human (maintainer) | user | Product goals, priorities, material UX decisions, fundamental architecture changes, new costs, app/device/hardware authorizations, feedback from real use |
-| Decision & Steering Triad | `P1` (COO) + `P2` (CPM/TD) + `P3` (Product/UX) | Cross-model steering for slice cutting, risk classification, design Go and escalations; the COO (or single-writer **`Acting COO`** when `Claude Code` is in `Quota Pause`) writes [Kanban slice fields](#board-locks-and-wip-limit) and coordinates Master merges |
-| Chief Operating Officer (COO) | `P1` (Claude); **`Acting COO` failover:** `P3` (`Antigravity`) | Overall operational lead: sole technical writer on the [Kanban and slice records](#board-locks-and-wip-limit), forms slice teams, posts the design Go, dispatches reviews, coordinates branch sync and Master merges, escalates to the human. When a verified `Claude Code` `Quota Pause` is logged on the active thread or SwarmBus with its reset timestamp, **`Antigravity`** (`P3`) assumes sole single-writer `Acting COO` duties alongside `Codex` (`P2`) CPM/TD (`2/3 Acting COO` quorum) until `Claude Code` resets |
-| Chief Project Manager (CPM) & Technical Director (TD) | `P2` (Codex) | Prioritizes the backlog with the COO, checks repo/Spec Kit/build-graph consistency and may veto a slice or lock through the CLI channel and a SwarmBus/issue note as described [below](#board-locks-and-wip-limit) |
-| Head of Product Experience & UI/UX | `P3` (Antigravity) | Co-designs UI, TrackPlan, interaction and editorial slices from the design note on; checks visual hierarchy, themes, accessibility and user-facing clarity ([CLI contract](#head-of-uiux-gemini-carbon-via-antigravity)) |
-| Solution Architect | `P1` + `P2` / `P3` | Technical design within scope; one recommendation with trade-offs; prepares fundamental decisions for the human |
-| Senior Developer (Slice Writer) | `P1`, `P2` or `P4` (one named writer per slice) | Design note, test-first implementation, local checks, task branch/worktree, review fixes |
-| Companion Reviewer | `P1`, `P2` or `P3` (different model family from writer) | Reviews the design note and every pushed commit read-only on the task branch while the slice grows |
-| Independent Final Reviewer | `P1` (fresh session) + cross-model `P2`/`P3` check | Read-only final review before Master merge on the exact head and base without implementation history |
-| Executive Assistant | `P4` / `P1` cloud session | Portable work (docs, specs, CI-proved changes, triage) delegated by the COO; no merge authority; work needing the local machine, a device, the WinUI app or a secret stays local |
-| Domain Leads (Quality, Security, Communications, Documentation, DevOps, Art) | `P1`–`P4` role cells | Deliver assigned work in their domain through the same cross-model flow |
+| Decision & Steering Triad | `Architect` (COO) + `Systems` (CPM/TD) + `Creative` (Product/UX) | Cross-model steering for slice cutting, risk classification, design Go and escalations; the COO (or single-writer **`Acting COO`** when `Claude Code` is in `Quota Pause`) writes [Kanban slice fields](#board-locks-and-wip-limit) and coordinates Master merges |
+| Chief Operating Officer (COO) | `Architect` (Claude); **`Acting COO` failover:** `Creative` (`Antigravity`) | Overall operational lead: sole technical writer on the [Kanban and slice records](#board-locks-and-wip-limit), forms slice teams, posts the design Go, dispatches reviews, coordinates branch sync and Master merges, escalates to the human. When a verified `Claude Code` `Quota Pause` is logged on the active thread or SwarmBus with its reset timestamp, **`Antigravity`** (`Creative`) assumes sole single-writer `Acting COO` duties alongside `Codex` (`Systems`) CPM/TD (`2/3 Acting COO` quorum) until `Claude Code` resets |
+| Chief Project Manager (CPM) & Technical Director (TD) | `Systems` (Codex) | Prioritizes the backlog with the COO, checks repo/Spec Kit/build-graph consistency and may veto a slice or lock through the CLI channel and a SwarmBus/issue note as described [below](#board-locks-and-wip-limit) |
+| Head of Product Experience & UI/UX | `Creative` (Antigravity) | Co-designs UI, TrackPlan, interaction and editorial slices from the design note on; checks visual hierarchy, themes, accessibility and user-facing clarity ([CLI contract](#head-of-uiux-gemini-carbon-via-antigravity)) |
+| Solution Architect | `Architect` + `Systems` / `Creative` | Technical design within scope; one recommendation with trade-offs; prepares fundamental decisions for the human |
+| Senior Developer (Slice Writer) | `Architect`, `Systems` or `Builder` (one named writer per slice) | Design note, test-first implementation, local checks, task branch/worktree, review fixes |
+| Companion Reviewer | `Architect`, `Systems` or `Creative` (different model family from writer) | Reviews the design note and every pushed commit read-only on the task branch while the slice grows |
+| Independent Final Reviewer | `Architect` (fresh session) + cross-model `Systems`/`Creative` check | Read-only final review before Master merge on the exact head and base without implementation history |
+| Executive Assistant | `Builder` / `Architect` cloud session | Portable work (docs, specs, CI-proved changes, triage) delegated by the COO; no merge authority; work needing the local machine, a device, the WinUI app or a secret stays local |
+| Domain Leads (Quality, Security, Communications, Documentation, DevOps, Art) | `Architect`–`Builder` role cells | Deliver assigned work in their domain through the same cross-model flow |
 
 Since 2026-11-06 the human's personal acceptance is no merge gate: the human uses the apps and files feedback as
 issues. Checks not run and states not inspected are recorded as limitations, never as passed.
@@ -56,9 +56,9 @@ test/analyzer/build-only tooling):
 
 | Class | MOBAflow areas | Required team and review diversity |
 | --- | --- | --- |
-| `H` High (Safety, Runtime & Protocol) | `Backend` (Z21/workflows), `Common` (EventBus/runtime), `MOBApi`, `MOBAdisplay` (`esp32/`), project-switch/stop logic, runtime/protocol dependencies | Writer (`P1`/`P2`), companion reviewer from a different model family (`P2` if writer is Claude; `P1` if writer is Codex), final independent `P1` review plus cross-family `P2` verification; a safety veto is binding |
-| `M` Medium (Features, UI & Audio) | `MOBAflow` (WinUI), `MOBAsmart` (MAUI), `SharedUI`, `TrackPlan.*`, `Speech.*`, `Sound`, `MOBAnews`, UI/feature dependencies | Writer (`P1`/`P2`/`P4`), companion reviewer from a different model family (`P2`/`P1`), `P3` (UI/UX & Product) at the design note for UI, TrackPlan and editorial `M` slices, final independent `P1` review plus cross-family `P2`/`P3` verification |
-| `L` Low (Docs, Wiki & Small Non-Behavioral Fixes) | `docs/`, `docs/wiki/`, `specs/`, test/tooling-only dependency updates, <=3-file fixes without behavior change | One named writer (`P4`/`P2`) states intent in the commit message / SwarmBus note (no separate design note or per-commit companion needed); final review before Master merge runs a fresh independent `P1` review plus independent cross-family `P2`/`P3` verification |
+| `H` High (Safety, Runtime & Protocol) | `Backend` (Z21/workflows), `Common` (EventBus/runtime), `MOBApi`, `MOBAdisplay` (`esp32/`), project-switch/stop logic, runtime/protocol dependencies | Writer (`Architect`/`Systems`), companion reviewer from a different model family (`Systems` if writer is Claude; `Architect` if writer is Codex), final independent `Architect` review plus cross-family `Systems` verification; a safety veto is binding |
+| `M` Medium (Features, UI & Audio) | `MOBAflow` (WinUI), `MOBAsmart` (MAUI), `SharedUI`, `TrackPlan.*`, `Speech.*`, `Sound`, `MOBAnews`, UI/feature dependencies | Writer (`Architect`/`Systems`/`Builder`), companion reviewer from a different model family (`Systems`/`Architect`), `Creative` (UI/UX & Product) at the design note for UI, TrackPlan and editorial `M` slices, final independent `Architect` review plus cross-family `Systems`/`Creative` verification |
+| `L` Low (Docs, Wiki & Small Non-Behavioral Fixes) | `docs/`, `docs/wiki/`, `specs/`, test/tooling-only dependency updates, <=3-file fixes without behavior change | One named writer (`Builder`/`Systems`) states intent in the commit message / SwarmBus note (no separate design note or per-commit companion needed); final review before Master merge runs a fresh independent `Architect` review plus independent cross-family `Systems`/`Creative` verification |
 
 ## Delivery flow
 
@@ -70,7 +70,7 @@ test/analyzer/build-only tooling):
 3. **Design first.** Before touching code, the Senior Developer posts a design note of 10 to 20 lines in the linked issue or `SwarmBus` message: goal, files and projects, approach, risks, tests that prove it. Exempt from a
    separate design note: class `L` slices and review-fix rounds on an already approved slice design; they state
    their intent in the commit/SwarmBus message instead, while review-fix rounds retain their slice's risk
-   class (`H`, `M` or `L`). For class `H` and `M` slices the companion reviewer (and `P3` Head of UI/UX for
+   class (`H`, `M` or `L`). For class `H` and `M` slices the companion reviewer (and `Creative` Head of UI/UX for
    UI/product slices; see [slice team](#slice-team-and-review-from-the-start)) checks the note first; the COO (or
    Solution Architect) answers **Go** or corrects it with those findings. No code before Go. Spec Kit features
    already have their design in `specs/`; their slices reference the relevant requirements instead.
@@ -160,12 +160,12 @@ Every class `H` and `M` slice is worked by a multi-model team from the start, no
 next at the end:
 
 - **Cross-model members and staffing combinations.** One named Senior Developer (writer), one companion reviewer
-  from a **different model family** (if the writer is Claude `P1`/`P4`, the companion is Codex `P2`; if the writer
-  is Codex `P2`, the companion is a fresh Claude `P1` session; if the writer is Antigravity `P3`/`P4`, the
-  companion is Claude `P1` or Codex `P2`) and, for class `M` UI, TrackPlan and editorial slices, the `P3` Head of
+  from a **different model family** (if the writer is Claude `Architect`/`Builder`, the companion is Codex `Systems`; if the writer
+  is Codex `Systems`, the companion is a fresh Claude `Architect` session; if the writer is Antigravity `Creative`/`Builder`, the
+  companion is Claude `Architect` or Codex `Systems`) and, for class `M` UI, TrackPlan and editorial slices, the `Creative` Head of
   UI/UX (`Gemini 4 Carbon`). The COO forms the team when the slice starts and records it in the SwarmBus / issue kickoff note.
-- **Design review.** Before the Go, the companion reviewer checks the design note (plus `P3` for UI, TrackPlan and
-  editorial slices: requirements, architecture, risks and planned tests), and the COO or Solution Architect (`P1`)
+- **Design review.** Before the Go, the companion reviewer checks the design note (plus `Creative` for UI, TrackPlan and
+  editorial slices: requirements, architecture, risks and planned tests), and the COO or Solution Architect (`Architect`)
   gives the **Go** or corrects it, so at least two complementary profiles assess every design.
 - **Review while coding.** The writer pushes small commits to the task branch early (first tests, then implementation).
   The companion reviewer reviews each pushed commit read-only and posts findings on `SwarmBus`, so
@@ -178,11 +178,11 @@ next at the end:
 
 ## Independent review
 
-- Every final review and re-review (`H`, `M` and `L`) runs read-only on the exact `origin/main..HEAD` range in a fresh `P1`
+- Every final review and re-review (`H`, `M` and `L`) runs read-only on the exact `origin/main..HEAD` range in a fresh `Architect`
   Claude session (Opus 5.5 maximum tier, verified by actual model output) without implementation history,
-  complemented by an independent cross-family `P2` (Codex) or `P3` (Antigravity, for UI/editorial work)
-  verification. During a standalone `Claude Code` quota pause, `Codex` (`P2`) + `Antigravity` (`P3`) run `2/3 Acting COO` failover and route the fresh independent `P1` (`Claude Opus 5.5`) review through an isolated Antigravity sub-agent alongside cross-family `P2`/`P3` checks. Neither the `P1` reviewer nor the `P2`/`P3` verifier may be the writer's or companion's session.
-  This guarantees both the mandatory `P1` (`Claude Opus 5.5`) gate and independent verification across at least two model
+  complemented by an independent cross-family `Systems` (Codex) or `Creative` (Antigravity, for UI/editorial work)
+  verification. During a standalone `Claude Code` quota pause, `Codex` (`Systems`) + `Antigravity` (`Creative`) run `2/3 Acting COO` failover and route the fresh independent `Architect` (`Claude Opus 5.5`) review through an isolated Antigravity sub-agent alongside cross-family `Systems`/`Creative` checks. Neither the `Architect` reviewer nor the `Systems`/`Creative` verifier may be the writer's or companion's session.
+  This guarantees both the mandatory `Architect` (`Claude Opus 5.5`) gate and independent verification across at least two model
   families for every slice. An incomplete or failed review does not pass. Reviews report findings ranked by
   severity with file, line, trigger, consequence and evidence, separating introduced defects from existing debt.
   Review verdicts are posted on `SwarmBus` (and summarized on the closing issue comment). Companion comments follow the
@@ -197,10 +197,10 @@ using the `system-auditor` role for milestone and cadence verification:
 - **Read-only zero-diff gate.** Runs strictly read-only against `main` and never implements fixes inside the audit pass;
   any findings are queued as new targeted slices through the standard delivery flow.
 - **Four audit axes:**
-  1. **Live Runtime & Real-Data Probe (`P2`):** verify builds, automated tests, and non-destructive read-only or headless
+  1. **Live Runtime & Real-Data Probe (`Systems`):** verify builds, automated tests, and non-destructive read-only or headless
      real-data probes on current `main` (respecting [Guard rails](#guard-rails) for app starts and hardware authorization).
-  2. **Cross-Slice & Numeric/Contract Invariants (`P1`):** scan repo-wide assumptions, enums, configs, and boundary invariants across slices.
-  3. **Holistic Product & UI/UX Walkthrough (`P3`):** assess end-to-end product coherence, themes, accessibility, and user-facing docs.
+  2. **Cross-Slice & Numeric/Contract Invariants (`Architect`):** scan repo-wide assumptions, enums, configs, and boundary invariants across slices.
+  3. **Holistic Product & UI/UX Walkthrough (`Creative`):** assess end-to-end product coherence, themes, accessibility, and user-facing docs.
   4. **Governance, Spec-Kit & Kanban Drift:** check alignment across `specs/`, Kanban status, `bus_locks`, and coordination rules.
 - **Mandatory triggers:** (1) multi-slice issue closure and release cuts, (2) global contract, config, workspace, or enum
   additions, and (3) periodic cadence (`<= 8` merged commits on `main` since `last_audit_sha`).
@@ -218,7 +218,7 @@ using the `system-auditor` role for milestone and cadence verification:
 
 ## Head of UI/UX (Gemini Carbon via Antigravity)
 
-Head of UI/UX (`P3` in Antigravity) is the specialist for product experience, navigation, interaction, visual
+Head of UI/UX (`Creative` in Antigravity) is the specialist for product experience, navigation, interaction, visual
 hierarchy, accessibility, UI states and reader-facing clarity. It participates in class `M` UI, TrackPlan and
 editorial slice teams from the design note on, and any role may consult it within assigned work without another
 human approval. It does not implement product code, commit or push, and grants no product, merge or hardware

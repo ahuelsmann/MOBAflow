@@ -8,11 +8,11 @@ Read [AGENTS.md](../../../AGENTS.md) and the relevant entries in the
 [instruction index](../../../.github/instructions/instructions-index.md).
 
 For a PR, follow the [delivery flow](../../../.github/instructions/master-coordination.instructions.md#delivery-flow):
-a companion reviewer from a different model family than the writer (Codex `P2` when writer is Claude; Claude `P1`
-when writer is Codex; Claude `P1` or Codex `P2` when writer is Antigravity) accompanies each class `H` and `M`
+a companion reviewer from a different model family than the writer (Codex `Systems` when writer is Claude; Claude `Architect`
+when writer is Codex; Claude `Architect` or Codex `Systems` when writer is Antigravity) accompanies each class `H` and `M`
 slice from its design note on and posts per-commit findings as PR review comments; at Ready the Chief Operating
-Officer (COO, Claude) dispatches for every slice (`H`, `M` and `L`) a separate fresh independent `P1` (Opus 5.5 or
-higher) review of the exact comparison alongside independent cross-family `P2`/`P3` verification (neither may be
+Officer (COO, Claude) dispatches for every slice (`H`, `M` and `L`) a separate fresh independent `Architect` (Opus 5.5 or
+higher) review of the exact comparison alongside independent cross-family `Systems`/`Creative` verification (neither may be
 the writer's or companion's session), posts the review, and arms head-bound auto-merge once no Blocker, High or
 Medium remains and all gates are green. Review-fix rounds retain their slice's risk class, and dependency updates
 take the risk class of the affected area. As companion, comment read-only on each new commit; as final reviewer,
