@@ -227,7 +227,8 @@ internal sealed class Z21ReceiveTests
         var harness = new Harness(monitor);
         byte[] packet = [(byte)dataLen, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
 
-        harness.Udp.RaiseReceived(packet);
+        // A splitter that does not advance would never return; fail instead of hanging the runner.
+        await Task.Run(() => harness.Udp.RaiseReceived(packet)).WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         await harness.Z21.DisposeAsync().ConfigureAwait(false);
 
         using (Assert.EnterMultipleScope())
@@ -257,7 +258,28 @@ internal sealed class Z21ReceiveTests
                 typeof(Z21ConnectionEstablishedEvent),
                 typeof(XBusStatusChangedEvent)
             }));
+            Assert.That(harness.Events.OfType<XBusStatusChangedEvent>().Single().EmergencyStop, Is.True);
             Assert.That(monitor.GetPackets().Single().Data, Is.EqualTo(bcStopped));
+        }
+    }
+
+    [Test]
+    public async Task SameConnection_KeepsMergedFlags_ControlForTheResetTests()
+    {
+        var harness = new Harness();
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        byte[] programming = [0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63];
+
+        await harness.Z21.ConnectAsync(System.Net.IPAddress.Loopback).ConfigureAwait(false);
+        harness.Udp.RaiseReceived(bcStopped);
+        harness.Udp.RaiseReceived(programming);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        var last = harness.Events.OfType<XBusStatusChangedEvent>().Last();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(last.EmergencyStop, Is.True, "without a reconnect the emergency stop must be kept");
+            Assert.That(last.Programming, Is.True);
         }
     }
 
