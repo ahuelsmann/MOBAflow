@@ -80,6 +80,47 @@ internal static class SimulatedZ21SampleSolutionTests
         string CurrentStop() => runtime.Current.JourneyStates.Values.Single().CurrentStationName;
     }
 
+    [Test]
+    public static async Task AFreeReport_NeverCountsAndLeavesTheJourneyInPlace()
+    {
+        const uint barrierInPort = 2;
+        var project = await LoadProjectAsync().ConfigureAwait(false);
+        using var transport = new SimulatedZ21Transport(
+            NullLogger<SimulatedZ21Transport>.Instance, new SimulatedZ21Device(), TimeProvider.System);
+        var bus = new EventBus(NullLogger<EventBus>.Instance);
+        using var z21 = TestRuntimes.CreateZ21(transport, bus);
+        var settings = new AppSettings { Counter = new CounterSettings { CountOfFeedbackPoints = 2, UseTimerFilter = false } };
+        using var counters = TestRuntimes.Counters(z21, settings);
+        List<IWorkflowActionHandler> handlers = [TestWorkflowServices.ChangeJourneyStop()];
+        var executor = new ActionExecutor(handlers, NullLogger<ActionExecutor>.Instance);
+        using var runtime = TestRuntimes.Create(z21, counters, new TestRuntimeOptions
+        {
+            WorkflowService = TestWorkflowServices.Workflow(executor),
+            Settings = settings,
+            EventBus = bus
+        });
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        await z21.ConnectAsync(IPAddress.Parse(project.Z21.IpAddress), project.Z21.Port).ConfigureAwait(false);
+        await WaitUntilAsync(() => (transport.GetState().BroadcastFlags & 0x02) != 0).ConfigureAwait(false);
+
+        transport.SetFeedback(SampleInPort, occupied: true);
+        await WaitUntilAsync(() => CurrentStop() == "Lakeside").ConfigureAwait(false);
+        transport.SetFeedback(SampleInPort, occupied: false);
+        // Reports reach the counters in the order the Z21 sends them, and counting is synchronous. Once the
+        // later report on the barrier input is counted, the free report before it has been handled.
+        transport.SetFeedback((int)barrierInPort, occupied: true);
+        await WaitUntilAsync(() => Count(barrierInPort) == 1).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Count(SampleInPort), Is.EqualTo(1), "A free report must not count.");
+            Assert.That(CurrentStop(), Is.EqualTo("Lakeside"));
+        }
+
+        ulong Count(uint inPort) => counters.GetSnapshot().Single(counter => counter.InPort == inPort).Count;
+        string CurrentStop() => runtime.Current.JourneyStates.Values.Single().CurrentStationName;
+    }
+
     private static async Task<Project> LoadProjectAsync()
     {
         var path = Path.Combine(TestContext.CurrentContext.TestDirectory, "TestFile", "simulated-layout.json");
