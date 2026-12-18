@@ -82,6 +82,7 @@
     <ItemGroup>
         <Content Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="solution.json" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Samples\*.json" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="photos\**\*" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="data.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
