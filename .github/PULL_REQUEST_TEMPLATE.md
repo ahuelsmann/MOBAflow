@@ -6,7 +6,7 @@
 - Risk class (H/M/L):
 - Locked areas:
 - Writer:
-- Companion role (Architect, Systems, Creative or Builder; none for class L):
+- Companion role (Architect, Systems or Creative; none for class L):
 - Final review (fresh Architect plus cross-family Systems/Creative, required for every class):
 
 ## Summary
