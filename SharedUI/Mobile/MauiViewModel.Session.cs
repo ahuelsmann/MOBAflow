@@ -51,6 +51,19 @@ public sealed partial class MauiViewModel
     public string SessionLockedHint =>
         "Signal box and control require an active connection to MOBAflow and the Z21 on the PC.";
 
+    internal void SetMobaflowConnectionEnabledForTest(bool isEnabled)
+    {
+        _isApplyingLoadedSettings = true;
+        try
+        {
+            IsMobaflowConnectionEnabled = isEnabled;
+        }
+        finally
+        {
+            _isApplyingLoadedSettings = false;
+        }
+    }
+
     internal void SetRuntimeHubConnected(bool isConnected)
     {
         if (_isRuntimeHubConnected == isConnected)

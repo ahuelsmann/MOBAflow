@@ -240,7 +240,7 @@ internal sealed partial class MauiViewModelInitializationTests
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);
 
         var viewModel = CreateViewModel(dependencies, eventBus, runtimeHubRemoteClient: hubClientMock.Object, coordinator: coordinator);
-        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.SetMobaflowConnectionEnabledForTest(true);
         viewModel.IsRestApiReachable = true;
         viewModel.SetRuntimeHubConnected(true);
         viewModel.SetRemoteZ21Connected(true);
@@ -319,7 +319,7 @@ internal sealed partial class MauiViewModelInitializationTests
             runtimeHubRemoteClient: hubClientMock.Object,
             coordinator: coordinator,
             projectContext: projectContext);
-        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.SetMobaflowConnectionEnabledForTest(true);
         viewModel.IsRestApiReachable = true;
         viewModel.SetRuntimeHubConnected(true);
         viewModel.SetRemoteZ21Connected(true);
@@ -424,7 +424,7 @@ internal sealed partial class MauiViewModelInitializationTests
             runtimeHubRemoteClient: hubClientMock.Object,
             coordinator: coordinator,
             projectContext: projectContext);
-        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.SetMobaflowConnectionEnabledForTest(true);
         viewModel.IsRestApiReachable = true;
         viewModel.SetRuntimeHubConnected(true);
         viewModel.SetRemoteZ21Connected(true);
@@ -478,7 +478,7 @@ internal sealed partial class MauiViewModelInitializationTests
             runtimeHubRemoteClient: hubClientMock.Object,
             coordinator: coordinator,
             projectContext: projectContext);
-        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.SetMobaflowConnectionEnabledForTest(true);
         viewModel.IsRestApiReachable = true;
         viewModel.SetRuntimeHubConnected(true);
         viewModel.SetRemoteZ21Connected(true);
@@ -544,7 +544,7 @@ internal sealed partial class MauiViewModelInitializationTests
             runtimeHubRemoteClient: hubClientMock.Object,
             coordinator: coordinator,
             projectContext: projectContext);
-        viewModel.IsMobaflowConnectionEnabled = true;
+        viewModel.SetMobaflowConnectionEnabledForTest(true);
         viewModel.IsRestApiReachable = true;
         viewModel.SetRuntimeHubConnected(true);
         viewModel.SetRemoteZ21Connected(false);
@@ -574,6 +574,36 @@ internal sealed partial class MauiViewModelInitializationTests
             ]
         }));
         Assert.That(viewModel.FeedbackSourcesStatusText, Is.EqualTo("Cam Remote (Connected)"));
+    }
+
+    [Test]
+    public async Task DeselectingLastProject_CallsDeactivateProjectAsyncOnLocalRuntime()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A", Z21 = { IpAddress = "192.168.0.10" } };
+        var solution = new Moba.Domain.Solution { Projects = [projectA] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var dependencies = CreateDependencies(new UiSettings());
+        dependencies.MobaRuntimeMock
+            .SetupGet(runtime => runtime.Current)
+            .Returns(new MobaRuntimeSnapshot { ProjectId = projectA.Id });
+        dependencies.MobaRuntimeMock
+            .Setup(runtime => runtime.ActivateProjectAsync(It.IsAny<Moba.Domain.Project>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var deactivated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dependencies.MobaRuntimeMock
+            .Setup(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => deactivated.TrySetResult())
+            .Returns(Task.CompletedTask);
+
+        var viewModel = CreateViewModel(dependencies, projectContext: projectContext);
+        _ = viewModel;
+
+        projectContext.SelectedProject = null;
+        await deactivated.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        dependencies.MobaRuntimeMock.Verify(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private MauiViewModel CreateViewModel(

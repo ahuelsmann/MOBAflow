@@ -7,12 +7,12 @@ using Domain;
 /// <summary>
 /// Z21 connection events - fired when the Z21 device connects.
 /// </summary>
-public sealed record Z21ConnectionEstablishedEvent : EventBase;
+public sealed record Z21ConnectionEstablishedEvent(long? ConnectionEpoch = null) : EventBase;
 
 /// <summary>
 /// Z21 connection events - fired when the Z21 device disconnects.
 /// </summary>
-public sealed record Z21ConnectionLostEvent : EventBase;
+public sealed record Z21ConnectionLostEvent(long? ConnectionEpoch = null) : EventBase;
 
 /// <summary>
 /// Track power state has changed.
@@ -676,7 +676,8 @@ public sealed record FeedbackStateChangedEvent(
     bool IsZ21Backed = true,
     Guid? ProjectId = null,
     Guid? TransitionId = null,
-    long? ActivationRevision = null) : EventBase;
+    long? ActivationRevision = null,
+    long? Z21ConnectionEpoch = null) : EventBase;
 
 /// <summary>
 /// Ordered raw turnout observation received from Z21. <see cref="FunctionAddress"/> is the raw zero-based FAdr

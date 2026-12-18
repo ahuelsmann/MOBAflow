@@ -16,6 +16,7 @@ public sealed partial class InPortCounterService
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _configuredOccupancyContributorsByPort = [];
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _occupiedMappingsByPort = [];
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _clearMappingsByPort = [];
+    private readonly Dictionary<uint, long> _z21ConnectionEpochByPort = [];
     private readonly HashSet<uint> _pendingSwitchAbortReplayPorts = [];
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
@@ -62,29 +63,7 @@ public sealed partial class InPortCounterService
             var store = _projectStoreFactory(projectId);
             lock (_sync)
             {
-                sourcesToDispose = DetachAllSourcesLocked();
-                _configuredProjectId = null;
-                _configuredOccupancyContributorsByPort.Clear();
-                _occupiedMappingsByPort.Clear();
-                _clearMappingsByPort.Clear();
-                _nonQueuedOccupancySeqByPort.Clear();
-                _queuedOccupancySeqByPort.Clear();
-                _recentZ21CorrelationOrder.Clear();
-                _recentZ21Correlations.Clear();
-                _store = store;
-                _counterProjectId = projectId;
-                _initialized = false;
-                _loadFailed = false;
-                _loadTask = null;
-                _persistenceError = null;
-                _counters.Clear();
-                _inputRevisions.Clear();
-                _pendingCounts.Clear();
-                _feedbackBeforeLoad.Clear();
-                _generation++;
-                _occupancyEpoch++;
-                _activationRevision++;
-                ReconcileInputsLocked();
+                sourcesToDispose = ClearActiveProjectStateLocked(store, projectId, initialized: false);
                 // Old store drain is finished and the new project store is active; allow pre-load
                 // feedback buffering while TryInitializeAsync loads the new project's saved counts.
                 committedStoreSwap = true;
@@ -126,6 +105,100 @@ public sealed partial class InPortCounterService
                 PublishPendingCounts();
             }
         }
+    }
+
+    internal async Task DeactivateProjectAsync(CancellationToken cancellationToken = default)
+    {
+        Task<bool>? previousLoad = null;
+        var hasPerProjectStore = _projectStoreFactory is not null;
+        if (hasPerProjectStore)
+        {
+            lock (_sync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _switchingProject = true;
+                previousLoad = _loadTask;
+            }
+        }
+
+        List<IFeedbackSource> sourcesToDispose;
+        try
+        {
+            if (hasPerProjectStore)
+            {
+                if (previousLoad is not null)
+                {
+                    await previousLoad.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                bool flushPrevious;
+                lock (_sync) { flushPrevious = !_loadFailed; }
+                if (flushPrevious)
+                {
+                    await FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                Task previousWriter;
+                lock (_sync) { previousWriter = _saveTask; }
+                await previousWriter.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            lock (_sync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                sourcesToDispose = ClearActiveProjectStateLocked(
+                    store: hasPerProjectStore ? null : _store,
+                    counterProjectId: null,
+                    initialized: hasPerProjectStore || _initialized);
+                _pendingSwitchAbortReplayPorts.Clear();
+                _switchingProject = false;
+            }
+
+            DisposeSourcesIsolated(sourcesToDispose);
+            PublishSnapshotChanged();
+        }
+        finally
+        {
+            if (hasPerProjectStore)
+            {
+                lock (_sync)
+                {
+                    _switchingProject = false;
+                }
+            }
+        }
+    }
+
+    private List<IFeedbackSource> ClearActiveProjectStateLocked(
+        IInPortCounterStore? store,
+        Guid? counterProjectId,
+        bool initialized)
+    {
+        var sourcesToDispose = DetachAllSourcesLocked();
+        _configuredProjectId = null;
+        _configuredOccupancyContributorsByPort.Clear();
+        _occupiedMappingsByPort.Clear();
+        _clearMappingsByPort.Clear();
+        _z21ConnectionEpochByPort.Clear();
+        _nonQueuedOccupancySeqByPort.Clear();
+        _queuedOccupancySeqByPort.Clear();
+        _recentZ21CorrelationOrder.Clear();
+        _recentZ21Correlations.Clear();
+        _store = store;
+        _counterProjectId = counterProjectId;
+        _initialized = initialized;
+        _loadFailed = false;
+        _loadTask = null;
+        _persistenceError = null;
+        _counters.Clear();
+        _inputRevisions.Clear();
+        _pendingCounts.Clear();
+        _feedbackBeforeLoad.Clear();
+        _generation++;
+        _occupancyEpoch++;
+        _activationRevision++;
+        ReconcileInputsLocked();
+        return sourcesToDispose;
     }
 
     /// <summary>
@@ -623,6 +696,11 @@ public sealed partial class InPortCounterService
             }
 
             var correlationId = occupancy.CorrelationId == Guid.Empty ? Guid.NewGuid() : occupancy.CorrelationId;
+            if (occupancy.SourceConnectionEpoch is { } connEpoch)
+            {
+                _z21ConnectionEpochByPort[inPort] = Math.Max(_z21ConnectionEpochByPort.GetValueOrDefault(inPort), connEpoch);
+            }
+
             AddContributor(_configuredOccupancyContributorsByPort, inPort, contributor);
 
             var enqueue = registration.EnqueueBusDispatch;
@@ -922,7 +1000,10 @@ public sealed partial class InPortCounterService
             IsZ21Backed: isZ21Backed,
             ProjectId: ResolveCurrentProjectIdLocked(),
             TransitionId: Guid.NewGuid(),
-            ActivationRevision: _activationRevision);
+            ActivationRevision: _activationRevision,
+            Z21ConnectionEpoch: isZ21Backed && _z21ConnectionEpochByPort.TryGetValue(inPort, out var z21ConnEpoch)
+                ? z21ConnEpoch
+                : null);
 
     private Guid? ResolveCurrentProjectIdLocked() =>
         _counterProjectId ?? _configuredProjectId;

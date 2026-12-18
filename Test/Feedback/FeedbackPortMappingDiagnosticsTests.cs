@@ -283,6 +283,39 @@ internal sealed class FeedbackPortMappingDiagnosticsTests
         Assert.That(error.Severity, Is.EqualTo(ProjectDiagnosticSeverity.Error));
     }
 
+    [Test]
+    public void Analyze_JourneyEventWithMissingRequiredLocomotive_EmitsError()
+    {
+        var missingLocomotiveId = Guid.NewGuid();
+        var journeyEvent = new JourneyEvent
+        {
+            InPort = 1,
+            Count = 1,
+            RequiredLocomotiveId = missingLocomotiveId,
+            Enabled = true
+        };
+        var journey = new Journey
+        {
+            Name = "Missing Loco Filter Journey",
+            EventPlan = new JourneyEventPlan { Events = [journeyEvent] }
+        };
+        var project = new Project
+        {
+            Name = "Journey Filter Missing Loco",
+            Journeys = [journey]
+        };
+
+        var service = CreateDiagnosticsService(countOfFeedbackPoints: 16);
+        var diagnostics = service.Analyze(project);
+        var error = diagnostics.Single(d => d.RuleCode == "FB010");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(error.Severity, Is.EqualTo(ProjectDiagnosticSeverity.Error));
+            Assert.That(error.TargetIds, Is.EquivalentTo(new[] { journey.Id, journeyEvent.Id, missingLocomotiveId }));
+        }
+    }
+
     private static ProjectDiagnosticsService CreateDiagnosticsService(int countOfFeedbackPoints)
     {
         var settings = new AppSettings();

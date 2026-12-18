@@ -56,6 +56,7 @@ $speechBaseClosurePatterns = @(
 ) + $commonClosurePatterns
 $backendClosurePatterns = @(
     '^Backend/',
+    '^Feedback\.Base/',
     '^Sound/'
 ) + $speechBaseClosurePatterns
 $sharedUiClosurePatterns = @(
@@ -106,6 +107,7 @@ $mutationLaneInputPatterns = [ordered] @{
     )
     MutationBackend = $sharedUiClosurePatterns + @(
         '^Test/Backend/',
+        '^Test/Feedback/',
         '^Test/Integration/WorkflowExecutionEndToEndTests\.cs$',
         '^Test/GlobalUsings\.cs$',
         '^Test/Helpers/(ManualTimeProvider|ServiceRegistrations|TestProjectRuntimeHost|TestRuntimes|TestWorkflowServices)\.cs$',
@@ -157,6 +159,7 @@ $knownDotNetPatterns = @(
     '^Domain/',
     '^Common/',
     '^Contracts/',
+    '^Feedback\.Base/',
     '^Backend/',
     '^SharedUI/',
     '^Speech\.Azure/',

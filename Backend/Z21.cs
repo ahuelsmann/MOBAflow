@@ -167,7 +167,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
         }
     }
 
-    internal void MarkFeedbackReconnectPending()
+    internal long MarkFeedbackReconnectPending()
     {
         lock (_feedbackStateSync)
         {
@@ -175,6 +175,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
             _freshFeedbackGroupsOnConnection.Clear();
             _reconnectSyncPendingGroups.UnionWith(_feedbackStatesByGroup.Keys);
             _feedbackConnectionEpoch++;
+            return _feedbackConnectionEpoch;
         }
     }
 
@@ -250,6 +251,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
             {
                 _acceptingRBusReports = true;
                 _hasAcceptedFeedbackOnAttempt = false;
+                _feedbackConnectionEpoch++;
             }
 
             await _udp.ConnectAsync(address, port, _cancellationTokenSource.Token).ConfigureAwait(false);
@@ -298,7 +300,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
         {
             // Stop accepting R-BUS reports immediately so late packets from a closing socket
             // cannot emit fresh clear/occupied snapshots during or after disconnect.
-            MarkFeedbackReconnectPending();
+            var disconnectEpoch = MarkFeedbackReconnectPending();
 
             // Step 1: Stop timers FIRST to prevent new callbacks from starting
             StopKeepaliveTimer();
@@ -351,11 +353,11 @@ public partial class Z21 : IZ21, IAsyncDisposable
             if (wasConnected)
             {
                 OnConnectedChanged?.Invoke(false);
-                QueueEvent(new Z21ConnectionLostEvent());
+                QueueEvent(new Z21ConnectionLostEvent(disconnectEpoch));
             }
             else if (hadAcceptedFeedback)
             {
-                QueueEvent(new Z21ConnectionLostEvent());
+                QueueEvent(new Z21ConnectionLostEvent(disconnectEpoch));
                 RBusConnectionEnded?.Invoke();
             }
 

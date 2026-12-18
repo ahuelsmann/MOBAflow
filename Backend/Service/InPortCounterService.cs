@@ -715,6 +715,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _configuredOccupancyContributorsByPort.Clear();
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();
+            _z21ConnectionEpochByPort.Clear();
             _nonQueuedOccupancySeqByPort.Clear();
             _queuedOccupancySeqByPort.Clear();
             _recentZ21CorrelationOrder.Clear();

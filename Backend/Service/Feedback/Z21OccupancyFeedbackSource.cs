@@ -553,7 +553,10 @@ public sealed class Z21OccupancyFeedbackSource : IFeedbackSource
 
                 if (occupancy is not null && IsEpochCurrent(sourceEpoch, z21Epoch))
                 {
-                    OccupancyChanged?.Invoke(occupancy);
+                    var stampedOccupancy = z21Epoch >= 0
+                        ? occupancy with { SourceConnectionEpoch = z21Epoch }
+                        : occupancy;
+                    OccupancyChanged?.Invoke(stampedOccupancy);
                 }
             }
         }

@@ -9,4 +9,5 @@ public sealed record FeedbackOccupancyChanged(
     uint InPort,
     bool IsOccupied,
     Guid CorrelationId,
-    string? TechnicalChannel = null);
+    string? TechnicalChannel = null,
+    long? SourceConnectionEpoch = null);

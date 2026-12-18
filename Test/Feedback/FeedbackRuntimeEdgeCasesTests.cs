@@ -7198,6 +7198,163 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
     }
 
     [Test]
+    public static async Task DeactivateProjectAsync_RetiresNonZ21SourcesAndJourneyContext_PreventsPostDeselectionIncrementsAndWorkflows()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        using var nonZ21Source = new ControllableSource("rfid-mobile", FeedbackSourceType.Rfid);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SingleSourceProvider("prov-rfid-mobile", FeedbackSourceType.Rfid, nonZ21Source)]);
+        var projectId = Guid.NewGuid();
+        var stores = new Dictionary<Guid, InMemoryCounterStore> { [projectId] = new() };
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance,
+            InPortCounterPersistence.PerProject(id => stores[id]), eventBus);
+
+        var journeyTransitions = 0;
+        eventBus.Subscribe<JourneyRuntimeTransitionEvent>(e =>
+        {
+            if (e.Kind == JourneyRuntimeTransitionKind.FeedbackAccepted)
+            {
+                Interlocked.Increment(ref journeyTransitions);
+            }
+        });
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = Mock.Of<IInterlockingRuntime>(),
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        var project = new Project
+        {
+            Id = projectId,
+            Name = "MobileDeselect",
+            Workflows = [new Workflow { Name = "W" }],
+            Journeys =
+            [
+                new Journey
+                {
+                    Name = "J1",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan
+                    {
+                        Events =
+                        [
+                            new JourneyEvent { InPort = 1, Count = 1, Enabled = true },
+                            new JourneyEvent { InPort = 1, Count = 2, Enabled = true }
+                        ]
+                    }
+                }
+            ],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-mobile",
+                    Name = "RFID Mobile",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-rfid-mobile",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        };
+
+        await runtime.ActivateProjectAsync(project).ConfigureAwait(false);
+        nonZ21Source.EmitObservation(1);
+        await WaitUntilAsync(() => Volatile.Read(ref journeyTransitions) == 1).ConfigureAwait(false);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+
+        await runtime.DeactivateProjectAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nonZ21Source.Disposed, Is.True);
+            Assert.That(runtime.Current.ProjectId, Is.EqualTo(Guid.Empty));
+            Assert.That(runtime.Current.FeedbackSources, Is.Empty);
+        }
+
+        // Emitting again on the retired non-Z21 source must neither increment saved counts nor trigger journeys.
+        nonZ21Source.EmitObservation(1);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Volatile.Read(ref journeyTransitions), Is.EqualTo(1));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
+            Assert.That((await stores[projectId].LoadAsync().ConfigureAwait(false))[1], Is.EqualTo(1UL));
+        }
+    }
+
+    [Test]
+    public static async Task Interlocking_DelayedZ21ConnectionLostEvent_DoesNotClearFreshOccupancyFromNewerConnectionEpoch()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.IsConnected).Returns(true);
+        var interlocking = new InterlockingRuntimeService(
+            z21.Object, eventBus, TimeProvider.System, NullLogger<InterlockingRuntimeService>.Instance);
+        await using var interlockingLifetime = interlocking.ConfigureAwait(false);
+
+        var blockOldId = Guid.NewGuid();
+        var blockFreshId = Guid.NewGuid();
+        await interlocking.ActivateAsync(new InterlockingDefinition
+        {
+            Blocks =
+            [
+                new BlockDefinition
+                {
+                    Id = blockOldId,
+                    Name = "OldEpochBlock",
+                    FeedbackInputs = [new BlockFeedbackInput { InPort = 1, Role = BlockFeedbackRole.Occupied, ActiveState = true }]
+                },
+                new BlockDefinition
+                {
+                    Id = blockFreshId,
+                    Name = "FreshEpochBlock",
+                    FeedbackInputs = [new BlockFeedbackInput { InPort = 2, Role = BlockFeedbackRole.Occupied, ActiveState = true }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        // Session 1 (epoch 1) marks blockOld Occupied; Session 2 (epoch 3) marks blockFresh Occupied ahead of delayed loss (epoch 2).
+        eventBus.Publish(new FeedbackStateChangedEvent(
+            1, IsActive: true, Guid.NewGuid(), IsZ21Backed: true, Z21ConnectionEpoch: 1));
+        eventBus.Publish(new FeedbackStateChangedEvent(
+            2, IsActive: true, Guid.NewGuid(), IsZ21Backed: true, Z21ConnectionEpoch: 3));
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+
+        // Delayed Z21ConnectionLostEvent from the disconnect at epoch 2 arrives after epoch 3 occupancy.
+        eventBus.Publish(new Z21ConnectionLostEvent(ConnectionEpoch: 2));
+        await interlocking.WhenIdleAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(interlocking.Current.Blocks[blockOldId].Occupancy, Is.EqualTo(BlockOccupancy.Unknown));
+            Assert.That(interlocking.Current.Blocks[blockFreshId].Occupancy, Is.EqualTo(BlockOccupancy.Occupied));
+        }
+    }
+
+    [Test]
     public static async Task SimulatedCamera_ConfirmedClearThenInventoryShrinkAndExpand_RestoresFreeState()
     {
         var eventBus = new EventBus(NullLogger<EventBus>.Instance);

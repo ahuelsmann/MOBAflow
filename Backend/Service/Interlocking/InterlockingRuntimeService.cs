@@ -28,12 +28,14 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
     private readonly Task _consumerTask;
     private readonly Dictionary<int, bool> _feedbackStates = [];
     private readonly Dictionary<int, bool> _feedbackZ21Backed = [];
+    private readonly Dictionary<int, long> _feedbackConnectionEpochs = [];
     private readonly HashSet<Guid> _processedObservations = [];
     private readonly HashSet<(int InPort, Guid IdentityId, bool IsActive, bool IsInvalidated)> _processedFeedbackObservations = [];
 
     private InterlockingDefinition? _definition;
     private Guid? _activeProjectId;
     private long? _activeActivationRevision;
+    private long? _latestZ21ConnectionEpoch;
     private SemanticTurnoutRuntimeCoordinator? _coordinator;
     private List<TurnoutInfoChangedEvent>? _deferredTurnoutObservations;
     private CancellationTokenSource _projectCancellation = new();
@@ -66,8 +68,8 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         _consumerTask = ConsumeAsync();
         _subscriptionIds.Add(_eventBus.Subscribe<FeedbackStateChangedEvent>(OnFeedbackStateChanged));
         _subscriptionIds.Add(_eventBus.Subscribe<TurnoutInfoChangedEvent>(OnTurnoutInfoChanged));
-        _subscriptionIds.Add(_eventBus.Subscribe<Z21ConnectionEstablishedEvent>(_ => Enqueue(SynchronizeCoreAsync)));
-        _subscriptionIds.Add(_eventBus.Subscribe<Z21ConnectionLostEvent>(_ => Enqueue(MarkDisconnectedCoreAsync)));
+        _subscriptionIds.Add(_eventBus.Subscribe<Z21ConnectionEstablishedEvent>(e => Enqueue(token => MarkConnectedCoreAsync(e, token))));
+        _subscriptionIds.Add(_eventBus.Subscribe<Z21ConnectionLostEvent>(e => Enqueue(token => MarkDisconnectedCoreAsync(e, token))));
     }
 
     public InterlockingRuntimeState Current
@@ -120,6 +122,7 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
                 _deferredTurnoutObservations = null;
                 _feedbackStates.Clear();
                 _feedbackZ21Backed.Clear();
+                _feedbackConnectionEpochs.Clear();
                 _processedObservations.Clear();
                 _processedFeedbackObservations.Clear();
                 _isSynchronized = false;
@@ -432,11 +435,19 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
             {
                 _feedbackStates.Remove(observation.InPort);
                 _feedbackZ21Backed.Remove(observation.InPort);
+                _feedbackConnectionEpochs.Remove(observation.InPort);
             }
             else
             {
                 _feedbackStates[observation.InPort] = observation.IsActive;
                 _feedbackZ21Backed[observation.InPort] = observation.IsZ21Backed;
+                if (observation.Z21ConnectionEpoch is { } z21ConnEpoch)
+                {
+                    _feedbackConnectionEpochs[observation.InPort] = z21ConnEpoch;
+                    _latestZ21ConnectionEpoch = _latestZ21ConnectionEpoch is { } prevEpoch
+                        ? Math.Max(prevEpoch, z21ConnEpoch)
+                        : z21ConnEpoch;
+                }
             }
 
             RefreshState();
@@ -524,27 +535,74 @@ public sealed class InterlockingRuntimeService : IInterlockingRuntime
         }
     }
 
-    private Task MarkDisconnectedCoreAsync(CancellationToken cancellationToken)
+    private Task MarkConnectedCoreAsync(Z21ConnectionEstablishedEvent established, CancellationToken cancellationToken)
+    {
+        if (established.ConnectionEpoch is { } connEpoch)
+        {
+            lock (_stateSync)
+            {
+                _latestZ21ConnectionEpoch = _latestZ21ConnectionEpoch is { } prevEpoch
+                    ? Math.Max(prevEpoch, connEpoch)
+                    : connEpoch;
+            }
+        }
+
+        return SynchronizeCoreAsync(cancellationToken);
+    }
+
+    private Task MarkDisconnectedCoreAsync(Z21ConnectionLostEvent lostEvent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var correlationId = Guid.NewGuid();
+        bool supersededByNewerConnection;
+        var invalidatedOlderPort = false;
         lock (_stateSync)
         {
             if (_coordinator == null)
                 return Task.CompletedTask;
+
+            var eventEpoch = lostEvent.ConnectionEpoch;
+            supersededByNewerConnection = eventEpoch is { } lossEpoch
+                && _latestZ21ConnectionEpoch is { } latestEpoch
+                && lossEpoch < latestEpoch;
+
             foreach (var inPort in _feedbackStates.Keys.ToArray())
             {
-                if (_feedbackZ21Backed.GetValueOrDefault(inPort, true))
+                if (_feedbackZ21Backed.GetValueOrDefault(inPort, true)
+                    && (eventEpoch is not { } le
+                        || !_feedbackConnectionEpochs.TryGetValue(inPort, out var portEpoch)
+                        || portEpoch <= le))
                 {
                     _feedbackStates.Remove(inPort);
                     _feedbackZ21Backed.Remove(inPort);
+                    _feedbackConnectionEpochs.Remove(inPort);
+                    invalidatedOlderPort = true;
                 }
             }
 
-            _deferredTurnoutObservations?.Clear();
-            _coordinator.MarkDisconnected(correlationId);
-            RefreshState();
-            _isSynchronized = false;
+            if (supersededByNewerConnection)
+            {
+                if (!invalidatedOlderPort)
+                {
+                    return Task.CompletedTask;
+                }
+
+                RefreshState();
+            }
+            else
+            {
+                if (eventEpoch is { } currentLossEpoch)
+                {
+                    _latestZ21ConnectionEpoch = _latestZ21ConnectionEpoch is { } prevEpoch
+                        ? Math.Max(prevEpoch, currentLossEpoch)
+                        : currentLossEpoch;
+                }
+
+                _deferredTurnoutObservations?.Clear();
+                _coordinator.MarkDisconnected(correlationId);
+                RefreshState();
+                _isSynchronized = false;
+            }
         }
         PublishSnapshot(correlationId, "interlocking.disconnected");
         return Task.CompletedTask;

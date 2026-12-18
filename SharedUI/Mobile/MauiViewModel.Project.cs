@@ -137,6 +137,11 @@ public sealed partial class MauiViewModel
     {
         if (project is null)
         {
+            if (_localProjectId is not null)
+            {
+                await _runtimeConnection.DeactivateProjectAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             _localProjectId = null;
             return;
         }

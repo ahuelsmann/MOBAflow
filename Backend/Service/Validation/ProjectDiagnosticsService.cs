@@ -441,6 +441,36 @@ public sealed class ProjectDiagnosticsService(
                 RuleCode = "FB008"
             });
         }
+
+        foreach (var journey in (project.Journeys ?? []).Where(journey => journey is not null))
+        {
+            foreach (var journeyEvent in (journey.EventPlan?.Events ?? []).Where(ev => ev is not null))
+            {
+                if (journeyEvent.RequiredLocomotiveId is not { } requiredLocomotiveId)
+                {
+                    continue;
+                }
+
+                if (requiredLocomotiveId != Guid.Empty && knownLocomotives.Contains(requiredLocomotiveId))
+                {
+                    continue;
+                }
+
+                Guid[] targets = requiredLocomotiveId == Guid.Empty
+                    ? [journey.Id, journeyEvent.Id]
+                    : new[] { journey.Id, journeyEvent.Id, requiredLocomotiveId }.Distinct().Order().ToArray();
+
+                diagnostics.Add(new ProjectDiagnostic(
+                    $"feedback:journey-event:missing-locomotive:{journey.Id:N}:{journeyEvent.Id:N}",
+                    ProjectDiagnosticSeverity.Error,
+                    "Feedback",
+                    $"Journey '{journey.Name}' event for InPort {journeyEvent.InPort} filters on missing locomotive {requiredLocomotiveId:D}.",
+                    targets)
+                {
+                    RuleCode = "FB010"
+                });
+            }
+        }
     }
 
     private static Dictionary<string, FeedbackSourceType> BuildKnownProviders(

@@ -27,6 +27,11 @@ public interface IConnectionRuntime
     Task ActivateProjectAsync(Project editableProject, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Retires the active project's feedback sources, journey manager, and interlocking runtime when no project is selected.
+    /// </summary>
+    Task DeactivateProjectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
     /// Refreshes the runtime's snapshot of the active project's master data after an editor change, without
     /// restarting project execution. Journey progress, running workflows and current signal aspects are kept;
     /// a running workflow finishes with the master data it started with. Ignored for another project.

@@ -187,6 +187,52 @@ public sealed partial class MobaRuntimeService
     }
 
     /// <inheritdoc />
+    public async Task DeactivateProjectAsync(CancellationToken cancellationToken = default)
+    {
+        await _projectActivationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await DeactivateProjectCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _projectActivationLock.Release();
+        }
+    }
+
+    private async Task DeactivateProjectCoreAsync()
+    {
+        Interlocked.Increment(ref _activeProjectMutationCount);
+        try
+        {
+            ReplaceActiveProjectContext(null);
+            _locomotiveStates.Clear();
+            _lastLocomotiveDriveCommandAt.Clear();
+            _lastLocomotiveFunctionCommandAt.Clear();
+            await _inPortCounters.DeactivateProjectAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _projectSnapshotVersion);
+            Interlocked.Decrement(ref _activeProjectMutationCount);
+        }
+
+        if (_interlockingRuntime is Interlocking.InterlockingRuntimeService concreteInterlocking)
+        {
+            await concreteInterlocking.ActivateAsync(
+                new InterlockingDefinition(),
+                Guid.Empty,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        else
+        {
+            await _interlockingRuntime.ActivateAsync(new InterlockingDefinition(), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        PublishSnapshot();
+    }
+
+    /// <inheritdoc />
     public async Task UpdateProjectAsync(Project editableProject, CancellationToken cancellationToken = default)
     {
         // As in ActivateProjectAsync, the copy is taken on the caller's thread before waiting.
