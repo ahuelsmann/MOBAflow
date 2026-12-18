@@ -40,9 +40,9 @@ Carbon` via Antigravity CLI) under the
 ## Capability profiles and models
 
 [Master coordination](../../.github/instructions/master-coordination.instructions.md#capability-profiles-and-roles)
-assigns tasks by canonical role (`Architect`, `Systems`, `Creative`, `Builder`) so rules remain stable when models change. Older issues use the former aliases `P1`–`P4` for these roles, in this order. Current model mapping:
+assigns tasks by capability profile (`Architect`, `Systems`, `Creative`, `Builder`) so rules remain stable when models change. Older issues use the former aliases `P1`–`P4` for these profiles, in this order. Current model mapping:
 
-| Role | Active models and clients | Strengths and typical assignments |
+| Profile | Active models and clients | Strengths and typical assignments |
 | --- | --- | --- |
 | `Architect` Depth, Architecture & Safety | **Claude Opus 5.5** (`Claude Code`, CLI model `claude-opus-5-5`, or `Antigravity` multi-model failover; maximum Claude tier) | Deep architecture, concurrency (`async/await`, `UiThreadEventBusDecorator`), Z21 protocol safety, COO steering, companion/final independent review |
 | `Systems` Repo, Build & Fact Precision | **Sol 6.2 / GPT-6 Astra** (`ChatGPT Codex`, or **GPT-OSS 120B** failover in `Antigravity`) | Solution/build graph (`Moba.slnx`), Spec Kit consistency, CI/Sonar/mutation verification, CPM/TD steering, cross-model companion/final review, non-GitHub Sites publication |

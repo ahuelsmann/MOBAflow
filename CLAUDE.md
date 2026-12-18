@@ -5,7 +5,7 @@
 AGENTS.md owns the repository workflow for every coding agent. Since 2026-11-16 all agents deliver in small
 batches on `main`, expanded on 2026-11-17 into a multi-model agent network across Claude Code, ChatGPT Codex and
 Antigravity as defined in [master coordination](.github/instructions/master-coordination.instructions.md):
-work maps to the roles `Architect`, `Systems`, `Creative` and `Builder` rather than a single fixed model; each slice has its own Draft PR, a
+work maps to the capability profiles `Architect`, `Systems`, `Creative` and `Builder` rather than a single fixed model; each slice has its own Draft PR, a
 risk class (`H`, `M` or `L`; review-fix rounds keep their slice's risk class and dependency updates take the class
 of the affected area), a cross-model slice team for class `H` and `M` (writer + companion reviewer from a different
 model family + `Creative` Head of UI/UX for UI/product work), a Kanban item with locks and a PR slice header,

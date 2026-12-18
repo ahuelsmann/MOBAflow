@@ -20,7 +20,7 @@ assignment includes the flow below through merge unless explicitly limited ("dra
 ## Capability profiles and roles
 
 Roles define responsibilities and survive model updates. Every role and slice team draws on four capability
-profiles across **Claude Code**, **ChatGPT Codex** and **Antigravity** under the maxim **quality first** (concrete
+profiles (`Architect`, `Systems`, `Creative`, `Builder`; roles such as COO or Companion Reviewer below are staffed from them) across **Claude Code**, **ChatGPT Codex** and **Antigravity** under the maxim **quality first** (concrete
 model mappings live in [AI-assisted development](../../docs/developer/AI-DEVELOPMENT.md#capability-profiles-and-models); **`Claude Fable 5.2` is prohibited** — the maximum Claude tier is `Claude Opus 5.5`, with `Claude Sonnet 5.5` for `Builder`):
 
 | Profile | Core strength | Typical duties |
