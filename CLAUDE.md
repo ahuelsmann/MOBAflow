@@ -11,8 +11,8 @@ of the affected area), a cross-model slice team for class `H` and `M` (writer + 
 model family + `Creative` Head of UI/UX for UI/product work), a Kanban item with locks and a PR slice header,
 a short design note and Go before code (class `L` and review-fix rounds state intent in the PR body/commit), test-
 first for new features, merging (never rebasing) the current `main` into the branch before every hand-on push, a
-fresh independent `Architect` (Opus 5.5 or higher, never the writer's or companion's session) plus cross-family `Systems`/`Creative`
-review at Ready for every slice, and head-bound auto-merge once all gates are green. Two failed fix attempts on the
+fresh independent `Architect` (Claude Opus 5.5) plus cross-family `Systems`/`Creative` review, neither in the
+writer's or companion's session, at Ready for every slice, and head-bound auto-merge once all gates are green. Two failed fix attempts on the
 same finding or more than ten agent messages on one topic go to the user.
 
 Any role may consult or include the Head of UI/UX (`Gemini 4 Carbon` via Antigravity) within assigned work under that
