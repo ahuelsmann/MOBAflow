@@ -59,18 +59,20 @@ internal sealed class Z21MessageParserLocoFunctionsTests
         }
     }
 
-    [Test]
-    public void TryParseLocoInfo_BusyFlagWith14Or28SpeedSteps_PreservesStepMode()
+    // DB2 bit 3 is the busy flag B; KKK in bits 0-2: 0 => 14 steps, 2 => 28 steps, 4 => 128 steps.
+    [TestCase(0x08, 14)]
+    [TestCase(0x0A, 28)]
+    [TestCase(0x0C, 128)]
+    public void TryParseLocoInfo_BusyFlag_PreservesStepMode(int db2, int expectedSteps)
     {
-        // DB2 = 0b0000_1010 (B=1 busy, KKK=2 => 28 steps)
-        var data = BuildLocoPacket(speedStepsNibble: 0x0A, speedByte: 0x80, functions: [0, 0, 0, 0, 0]);
+        var data = BuildLocoPacket(speedStepsNibble: (byte)db2, speedByte: 0x80, functions: [0, 0, 0, 0, 0]);
 
         var ok = Z21MessageParser.TryParseLocoInfo(data, out var loco);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(ok, Is.True);
-            Assert.That(loco!.SpeedSteps, Is.EqualTo(28));
+            Assert.That(loco!.SpeedSteps, Is.EqualTo(expectedSteps));
         }
     }
 
