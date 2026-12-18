@@ -121,10 +121,12 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         var conflictingCrossDefinitionChannels = FindConflictingCrossDefinitionChannels(enabledSources);
         var seenInstanceIds = new HashSet<string>(StringComparer.Ordinal);
 
+        var ordinal = 0;
         foreach (var definition in enabledSources)
         {
+            ordinal++;
             var instanceId = definition.ResolveSourceInstanceId();
-            var displayName = string.IsNullOrWhiteSpace(definition.Name) ? instanceId : definition.Name.Trim();
+            var displayName = ResolveDisplayName(definition, ordinal);
             var providerKey = definition.ProviderKey?.Trim() ?? string.Empty;
             var isZ21RBus = string.Equals(providerKey, Z21OccupancyFeedbackSource.ProviderKeyName, StringComparison.OrdinalIgnoreCase);
             var validMappings = (definition.PortMappings ?? [])
@@ -522,6 +524,28 @@ public sealed class FeedbackSourceComposer : IFeedbackSourceComposer
         }
 
         return collided;
+    }
+
+    private static string ResolveDisplayName(FeedbackSourceDefinition definition, int ordinal)
+    {
+        if (!string.IsNullOrWhiteSpace(definition.Name))
+        {
+            return definition.Name.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(definition.SourceInstanceId))
+        {
+            return definition.SourceInstanceId.Trim();
+        }
+
+        var typeLabel = definition.SourceType switch
+        {
+            FeedbackSourceType.Occupancy => "Occupancy",
+            FeedbackSourceType.Rfid => "RFID",
+            FeedbackSourceType.Camera => "Camera",
+            _ => "Feedback"
+        };
+        return $"{typeLabel} #{ordinal}";
     }
 
     private static FeedbackSourceBindingPlan CreateFaultedPlan(

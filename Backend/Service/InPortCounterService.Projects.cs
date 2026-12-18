@@ -18,11 +18,14 @@ public sealed partial class InPortCounterService
     private readonly Dictionary<uint, HashSet<OccupancyContributor>> _clearMappingsByPort = [];
     private readonly Dictionary<uint, long> _z21ConnectionEpochByPort = [];
     private readonly HashSet<uint> _pendingSwitchAbortReplayPorts = [];
+    private readonly Queue<(ActiveSourceRegistration? Registration, FeedbackRawObservation Observation, DateTimeOffset ReceivedAtUtc, long InputRevision, long VehicleBindingRevision, bool BusEventDispatchedAtIntake)> _heldActivationObservations = new();
     private Guid? _counterProjectId;
     private Guid? _configuredProjectId;
     private long _activationRevision = 1;
     private bool _switchingProject;
     private bool _needsFixedStoreReload;
+    private bool _holdingForActivation;
+    private EventHandler<FeedbackCountedObservation>? _pendingActivationJourneyHandler;
 
     /// <summary>
     /// Flushes the previous mobile project's counts and restores the selected project's own store.
@@ -222,6 +225,9 @@ public sealed partial class InPortCounterService
         _queuedOccupancySeqByPort.Clear();
         _recentZ21CorrelationOrder.Clear();
         _recentZ21Correlations.Clear();
+        _holdingForActivation = false;
+        _pendingActivationJourneyHandler = null;
+        _heldActivationObservations.Clear();
         _store = store;
         _counterProjectId = counterProjectId;
         _initialized = initialized;
@@ -261,7 +267,8 @@ public sealed partial class InPortCounterService
         Project project,
         bool seedRetainedOccupancy = false,
         bool advanceActivationRevision = false,
-        EventHandler<FeedbackCountedObservation>? nextJourneyFeedbackHandler = null)
+        EventHandler<FeedbackCountedObservation>? nextJourneyFeedbackHandler = null,
+        bool holdObservationsUntilComplete = false)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -272,6 +279,13 @@ public sealed partial class InPortCounterService
             {
                 _activationRevision++;
                 _occupancyEpoch++;
+            }
+
+            if (holdObservationsUntilComplete)
+            {
+                _holdingForActivation = true;
+                _pendingActivationJourneyHandler = nextJourneyFeedbackHandler;
+                _journeyFeedbackHandler = null;
             }
 
             var (toDispose, toUpdateBindings, toSeedOccupancy, changed) = ReconcileSourcesLocked(project, seedRetainedOccupancy);
@@ -303,7 +317,7 @@ public sealed partial class InPortCounterService
                 }
             }
 
-            if (nextJourneyFeedbackHandler is not null)
+            if (!holdObservationsUntilComplete && nextJourneyFeedbackHandler is not null)
             {
                 _journeyFeedbackHandler = nextJourneyFeedbackHandler;
             }
@@ -335,6 +349,66 @@ public sealed partial class InPortCounterService
         try
         {
             DisposeSourcesIsolated(work.ToDispose);
+
+            lock (_sync)
+            {
+                _holdingForActivation = false;
+                var pendingJourneyHandler = _pendingActivationJourneyHandler;
+                _pendingActivationJourneyHandler = null;
+                if (applyInterlockingOccupancy && !_disposed)
+                {
+                    if (pendingJourneyHandler is not null)
+                    {
+                        _journeyFeedbackHandler = pendingJourneyHandler;
+                    }
+
+                    while (_heldActivationObservations.TryDequeue(out var held))
+                    {
+                        if (!IsPendingObservationCurrentLocked(
+                                held.Registration,
+                                held.Observation,
+                                held.InputRevision,
+                                held.VehicleBindingRevision))
+                        {
+                            continue;
+                        }
+
+                        if (!_initialized)
+                        {
+                            if (!_loadFailed)
+                            {
+                                _feedbackBeforeLoad.Enqueue(held);
+                            }
+                            else
+                            {
+                                var guard = new ObservationGuard(held.Observation.InPort, _generation, held.InputRevision);
+                                EnqueueObservationBusEventLocked(
+                                    CreateReceivedEvent(held.Observation, held.Observation.InPort),
+                                    guard,
+                                    held.Registration);
+                            }
+                        }
+                        else
+                        {
+                            AcceptObservationLocked(
+                                held.Observation,
+                                held.ReceivedAtUtc,
+                                held.Registration,
+                                skipBusEventDispatch: held.BusEventDispatchedAtIntake);
+                        }
+                    }
+
+                    if (!_publishingCounts && _pendingCounts.Count > 0)
+                    {
+                        _publishingCounts = true;
+                        startPublishing = true;
+                    }
+                }
+                else
+                {
+                    _heldActivationObservations.Clear();
+                }
+            }
 
             if (applyInterlockingOccupancy)
             {
@@ -505,6 +579,21 @@ public sealed partial class InPortCounterService
             _recentZ21CorrelationOrder.Clear();
             _recentZ21Correlations.Clear();
             _occupancyEpoch++;
+            if (_projectStoreFactory is null && _store is null)
+            {
+                // Preserve numeric Count on standalone InMemory hosts unless explicitly reset
+                // (see CountersSurviveProjectActivationAndResetOnlyExplicitly), while isolating
+                // timestamps and modular source/vehicle metadata so A never leaks into B or suppresses
+                // B's first activation through the timer filter.
+                foreach (var inPort in _counters.Keys.ToArray())
+                {
+                    var currentCount = _counters[inPort].Count;
+                    _counters[inPort] = new InPortCounterSnapshot(inPort, currentCount, null, null);
+                    _inputRevisions[inPort] = _inputRevisions.GetValueOrDefault(inPort) + 1;
+                }
+
+                _generation++;
+            }
         }
 
         var existingByKey = _activeSources.ToDictionary(
@@ -758,6 +847,11 @@ public sealed partial class InPortCounterService
                     return;
                 }
 
+                if (_holdingForActivation)
+                {
+                    return;
+                }
+
                 var orderGuard = NextOccupancyOrderGuardLocked(inPort, isQueued: enqueue is not null);
 
                 var sourceType = ResolveEffectiveSourceTypeLocked(inPort, registration.Source.SourceType);
@@ -788,6 +882,11 @@ public sealed partial class InPortCounterService
                 if (_switchingProject)
                 {
                     _pendingSwitchAbortReplayPorts.Add(inPort);
+                    return;
+                }
+
+                if (_holdingForActivation)
+                {
                     return;
                 }
 
@@ -892,6 +991,11 @@ public sealed partial class InPortCounterService
             if (_switchingProject)
             {
                 _pendingSwitchAbortReplayPorts.Add(inPort);
+                continue;
+            }
+
+            if (_holdingForActivation)
+            {
                 continue;
             }
 

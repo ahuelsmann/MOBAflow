@@ -128,11 +128,18 @@ public sealed partial class InPortCounterService
                         pending.InputRevision,
                         pending.VehicleBindingRevision))
                 {
-                    AcceptObservationLocked(
-                        pending.Observation,
-                        pending.ReceivedAtUtc,
-                        pending.Registration,
-                        skipBusEventDispatch: pending.BusEventDispatchedAtIntake);
+                    if (_holdingForActivation)
+                    {
+                        _heldActivationObservations.Enqueue(pending);
+                    }
+                    else
+                    {
+                        AcceptObservationLocked(
+                            pending.Observation,
+                            pending.ReceivedAtUtc,
+                            pending.Registration,
+                            skipBusEventDispatch: pending.BusEventDispatchedAtIntake);
+                    }
                 }
             }
             QueueSaveLocked();

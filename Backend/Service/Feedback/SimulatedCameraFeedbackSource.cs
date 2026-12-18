@@ -55,7 +55,7 @@ public sealed class SimulatedCameraFeedbackSource(FeedbackSourceConfig config, T
             isPresent: isPresent,
             isReconnectSnapshot: isReconnectSnapshot,
             correlationId: correlationId,
-            persistPassUntilDeparture: isPresent && hasExplicitPassId);
+            persistPassUntilDeparture: isPresent);
     }
 
     private static FeedbackVehicleIdentity ResolveLabels(

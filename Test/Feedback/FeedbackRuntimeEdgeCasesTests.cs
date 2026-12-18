@@ -8038,6 +8038,7 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
 
         provider.LastCreated!.EmitObservation(1);
         await WaitUntilAsync(() => counters.GetSnapshot().Single(c => c.InPort == 1).Count == 2UL).ConfigureAwait(false);
+        await counters.FlushAsync().ConfigureAwait(false);
         Assert.That((await store.LoadAsync().ConfigureAwait(false))[1], Is.EqualTo(2UL));
     }
 
@@ -8121,6 +8122,300 @@ internal static partial class FeedbackRuntimeEdgeCasesTests
         {
             Assert.That(status.State, Is.EqualTo(FeedbackSourceConnectionState.Faulted));
             Assert.That(status.ErrorCode, Is.EqualTo("feedback.invalid_coalescing_window"));
+        }
+    }
+
+    [Test]
+    public static async Task ActivateProjectAsync_HoldsObservationsAndWorkflowsUntilInterlockingReady_AndDiscardsOnFailure()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        z21.SetupGet(z => z.TrafficMonitor).Returns((Z21Monitor?)null);
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var sourceIndex = 0;
+        var provider = new FactorySourceProvider("prov-rfid-gate", FeedbackSourceType.Rfid, () =>
+            new ControllableSource($"rfid-gate-{Interlocked.Increment(ref sourceIndex)}", FeedbackSourceType.Rfid));
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[provider]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var journeyTransitions = 0;
+        eventBus.Subscribe<JourneyRuntimeTransitionEvent>(e =>
+        {
+            if (e.Kind == JourneyRuntimeTransitionKind.FeedbackAccepted)
+            {
+                Interlocked.Increment(ref journeyTransitions);
+            }
+        });
+
+        var activateStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activateGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interlockingMock = new Mock<IInterlockingRuntime>();
+        interlockingMock.SetupGet(i => i.Current).Returns(InterlockingRuntimeState.Empty);
+        interlockingMock
+            .Setup(i => i.ActivateAsync(It.IsAny<InterlockingDefinition>(), It.IsAny<CancellationToken>()))
+            .Callback(() => activateStarted.TrySetResult())
+            .Returns(() => activateGate.Task);
+        interlockingMock.Setup(i => i.SynchronizeAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
+        var journeyFactory = new Moba.Backend.Manager.JourneyManagerFactory(
+            Mock.Of<IWorkflowService>(),
+            Mock.Of<IJourneyStopTransitionService>(),
+            Mock.Of<IJourneyRuntimeStateStore>(),
+            eventBus,
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+        using var runtime = new MobaRuntimeService(
+            new MobaRuntimeServiceDependencies
+            {
+                Z21 = z21.Object,
+                ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21.Object }),
+                Settings = settings,
+                EventBus = eventBus,
+                JourneyManagerFactory = journeyFactory,
+                InterlockingRuntime = interlockingMock.Object,
+                InPortCounterService = counters,
+                EndpointSource = TestRuntimes.NoZ21
+            },
+            NullLogger<MobaRuntimeService>.Instance);
+
+        static Project CreateProject(string name) => new()
+        {
+            Name = name,
+            Workflows = [new Workflow { Name = "W" }],
+            Journeys =
+            [
+                new Journey
+                {
+                    Name = "J1",
+                    IsActive = true,
+                    EventPlan = new JourneyEventPlan
+                    {
+                        Events = [new JourneyEvent { InPort = 1, Count = 1, Enabled = true }]
+                    }
+                }
+            ],
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-gate",
+                    Name = "RFID Gate",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "prov-rfid-gate",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "A", InPort = 1 }]
+                }
+            ]
+        };
+
+        // Case 1: observation arriving while interlocking ActivateAsync is pending stays held until ready.
+        var activateSuccessTask = runtime.ActivateProjectAsync(CreateProject("SuccessGate"));
+        await activateStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        provider.LastCreated!.EmitObservation(1);
+        await Task.Delay(50).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Volatile.Read(ref journeyTransitions), Is.Zero);
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
+        }
+
+        activateGate.SetResult();
+        await activateSuccessTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await WaitUntilAsync(() => Volatile.Read(ref journeyTransitions) == 1).ConfigureAwait(false);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+
+        // Case 2: observation arriving while interlocking ActivateAsync is pending is discarded when ActivateAsync fails.
+        var failStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activateCall = 0;
+        interlockingMock
+            .Setup(i => i.ActivateAsync(It.IsAny<InterlockingDefinition>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (Interlocked.Increment(ref activateCall) == 1)
+                {
+                    failStarted.TrySetResult();
+                    return failGate.Task;
+                }
+
+                return Task.CompletedTask;
+            });
+
+        var activateFailTask = runtime.ActivateProjectAsync(CreateProject("FailGate"));
+        await failStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        provider.LastCreated!.EmitObservation(1);
+        await Task.Delay(50).ConfigureAwait(false);
+        failGate.SetException(new InvalidOperationException("Simulated interlocking failure"));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await activateFailTask.ConfigureAwait(false)).ConfigureAwait(false);
+        await Task.Delay(50).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Volatile.Read(ref journeyTransitions), Is.EqualTo(1));
+            Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.Zero);
+        }
+    }
+
+    [Test]
+    public static async Task InMemoryCounterService_SwitchingProjects_ResetsCountersAndTimerFilterTimestamp()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        settings.Counter.UseTimerFilter = true;
+        settings.Counter.TimerIntervalSeconds = 10;
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 18, 1, 0, 0, TimeSpan.Zero));
+        var sourceIndex = 0;
+        var provider = new FactorySourceProvider("prov-cam-mem", FeedbackSourceType.Camera, () =>
+            new ControllableSource($"cam-mem-{Interlocked.Increment(ref sourceIndex)}", FeedbackSourceType.Camera));
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[provider]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var locoA = new Locomotive { Id = Guid.NewGuid(), Name = "Loco A" };
+        var projectA = new Project
+        {
+            Name = "Project A",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-a",
+                    Name = "Cam A",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = "prov-cam-mem",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+                }
+            ]
+        };
+        var projectB = new Project
+        {
+            Name = "Project B",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-b",
+                    Name = "Cam B",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = "prov-cam-mem",
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+                }
+            ]
+        };
+
+        await counters.ConfigureProjectSourcesAsync(projectA).ConfigureAwait(false);
+        provider.LastCreated!.EmitObservation(1, FeedbackVehicleIdentity.Known(locoA.Id, "A"));
+        var snapshotA = counters.GetSnapshot().Single(c => c.InPort == 1);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(snapshotA.Count, Is.EqualTo(1UL));
+            Assert.That(snapshotA.LastSourceType, Is.EqualTo(FeedbackSourceType.Camera));
+            Assert.That(snapshotA.LastLocomotiveId, Is.EqualTo(locoA.Id));
+        }
+
+        // Advance only 1 second (< 10s TimerInterval) and switch to Project B.
+        timeProvider.Advance(TimeSpan.FromSeconds(1));
+        await counters.ConfigureProjectSourcesAsync(projectB).ConfigureAwait(false);
+
+        var resetSnapshot = counters.GetSnapshot().Single(c => c.InPort == 1);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(resetSnapshot.Count, Is.EqualTo(1UL));
+            Assert.That(resetSnapshot.LastFeedbackTime, Is.Null);
+            Assert.That(resetSnapshot.LastLapTime, Is.Null);
+            Assert.That(resetSnapshot.LastSourceType, Is.Null);
+            Assert.That(resetSnapshot.LastLocomotiveId, Is.Null);
+        }
+
+        // Project B's first detection must not be suppressed by Project A's timer filter timestamp.
+        provider.LastCreated!.EmitObservation(1);
+        var snapshotB = counters.GetSnapshot().Single(c => c.InPort == 1);
+        Assert.That(snapshotB.Count, Is.EqualTo(2UL));
+    }
+
+    [Test]
+    public static async Task SimulatedCamera_WithoutPassId_LongerThanCoalescingWindow_CountsOnceUntilDeparture()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 18, 1, 10, 0, TimeSpan.Zero));
+        var camProvider = new SimulatedCameraFeedbackSourceProvider(timeProvider);
+        SimulatedCameraFeedbackSource? camera = null;
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new CapturingProvider(camProvider, s => camera = (SimulatedCameraFeedbackSource)s)]);
+        using var counters = new InPortCounterService(
+            composer, settings, timeProvider, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "ImplicitPresence",
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "cam-implicit",
+                    Name = "Cam Implicit",
+                    SourceType = FeedbackSourceType.Camera,
+                    ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+                    CoalescingWindowMilliseconds = 500,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+                }
+            ]
+        }).ConfigureAwait(false);
+
+        camera!.SubmitDetection("Z1", (string[])["BR 218"], sequence: 1);
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+        camera.SubmitDetection("Z1", (string[])["BR 218"], sequence: 2);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(1UL));
+
+        camera.SubmitDetection("Z1", Array.Empty<string>(), sequence: 3, isPresent: false);
+        camera.SubmitDetection("Z1", (string[])["BR 218"], sequence: 4);
+        Assert.That(counters.GetSnapshot().Single(c => c.InPort == 1).Count, Is.EqualTo(2UL));
+    }
+
+    [Test]
+    public static async Task FeedbackSourceComposer_UnnamedSourceWithoutInstanceId_UsesReadableTypeFallbackDisplayName()
+    {
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var z21 = new Mock<IZ21>();
+        var settings = CreateSettings(countOfFeedbackPoints: 4);
+        var composer = new FeedbackSourceComposer(
+            z21.Object,
+            settings,
+            (IFeedbackSourceProvider[])[new SimulatedCameraFeedbackSourceProvider(TimeProvider.System)]);
+        using var counters = new InPortCounterService(
+            composer, settings, TimeProvider.System, NullLogger<InPortCounterService>.Instance, InPortCounterPersistence.InMemory, eventBus);
+
+        var sourceDef = new FeedbackSourceDefinition
+        {
+            SourceInstanceId = string.Empty,
+            Name = string.Empty,
+            SourceType = FeedbackSourceType.Camera,
+            ProviderKey = SimulatedCameraFeedbackSource.ProviderKeyName,
+            PortMappings = [new FeedbackPortMapping { TechnicalChannel = "Z1", InPort = 1 }]
+        };
+
+        await counters.ConfigureProjectSourcesAsync(new Project
+        {
+            Name = "UnnamedSource",
+            FeedbackSources = [sourceDef]
+        }).ConfigureAwait(false);
+
+        var status = counters.GetSourceStatuses().Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(status.SourceInstanceId, Is.EqualTo(sourceDef.Id.ToString("D")));
+            Assert.That(status.DisplayName, Is.EqualTo("Camera #1"));
         }
     }
 

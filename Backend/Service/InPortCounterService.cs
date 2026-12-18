@@ -334,6 +334,19 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     {
         var nowUtc = _timeProvider.GetUtcNow();
 
+        if (_holdingForActivation)
+        {
+            var inPort = observation.InPort;
+            _heldActivationObservations.Enqueue((
+                registration,
+                observation,
+                nowUtc,
+                _inputRevisions.GetValueOrDefault(inPort),
+                _vehicleBindingRevision,
+                false));
+            return;
+        }
+
         if (!_initialized)
         {
             var inPort = observation.InPort;
@@ -713,6 +726,9 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _occupancyEpoch++;
             _pendingCounts.Clear();
             _feedbackBeforeLoad.Clear();
+            _heldActivationObservations.Clear();
+            _holdingForActivation = false;
+            _pendingActivationJourneyHandler = null;
             _configuredOccupancyContributorsByPort.Clear();
             _occupiedMappingsByPort.Clear();
             _clearMappingsByPort.Clear();

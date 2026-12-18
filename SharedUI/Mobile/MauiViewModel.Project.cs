@@ -139,10 +139,7 @@ public sealed partial class MauiViewModel
         {
             try
             {
-                if (_localProjectId is not null)
-                {
-                    await _runtimeConnection.DeactivateProjectAsync(cancellationToken).ConfigureAwait(false);
-                }
+                await _runtimeConnection.DeactivateProjectAsync(cancellationToken).ConfigureAwait(false);
             }
             finally
             {

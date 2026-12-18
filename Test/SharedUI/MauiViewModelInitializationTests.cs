@@ -710,6 +710,33 @@ internal sealed partial class MauiViewModelInitializationTests
         }
     }
 
+    [Test]
+    public async Task DeselectingLastProject_WhenProjectActivatedDirectlyOutsideViewModel_StillCallsDeactivateProjectAsync()
+    {
+        var projectA = new Moba.Domain.Project { Name = "Layout A", Z21 = { IpAddress = "192.168.0.10" } };
+        var solution = new Moba.Domain.Solution { Projects = [projectA] };
+        var projectContext = new MobileSolutionContext(TestViewModelServices.Default);
+        projectContext.ApplySolution(solution, projectA.Name);
+
+        var dependencies = CreateDependencies(new UiSettings());
+        dependencies.MobaRuntimeMock
+            .SetupGet(runtime => runtime.Current)
+            .Returns(MobaRuntimeSnapshot.Empty);
+        var deactivated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dependencies.MobaRuntimeMock
+            .Setup(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => deactivated.TrySetResult())
+            .Returns(Task.CompletedTask);
+
+        var viewModel = CreateViewModel(dependencies, projectContext: projectContext);
+        _ = viewModel;
+
+        projectContext.SelectedProject = null;
+        await deactivated.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        dependencies.MobaRuntimeMock.Verify(runtime => runtime.DeactivateProjectAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private MauiViewModel CreateViewModel(
         TestDependencies dependencies,
         IEventBus? eventBus = null,

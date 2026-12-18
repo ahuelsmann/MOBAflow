@@ -132,7 +132,8 @@ public sealed partial class MobaRuntimeService
                     activeProject,
                     seedRetainedOccupancy: true,
                     advanceActivationRevision: true,
-                    nextJourneyFeedbackHandler: journeyManager.FeedbackHandler);
+                    nextJourneyFeedbackHandler: journeyManager.FeedbackHandler,
+                    holdObservationsUntilComplete: true);
 
                 var nextContext = new ActiveProjectContext(activeProject, journeyManager);
                 ReplaceActiveProjectContext(nextContext);
