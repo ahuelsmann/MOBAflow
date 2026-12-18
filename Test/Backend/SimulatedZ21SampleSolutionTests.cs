@@ -111,6 +111,8 @@ internal static class SimulatedZ21SampleSolutionTests
         transport.SetFeedback((int)barrierInPort, occupied: true);
         await WaitUntilAsync(() => Count(barrierInPort) == 1).ConfigureAwait(false);
 
+        // Journeys act only on published counts (JourneyManager.OnInPortCounted), so an unchanged count is the
+        // proof that the free report cannot move the journey. The stop is a plain sanity check, not a barrier.
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Count(SampleInPort), Is.EqualTo(1), "A free report must not count.");
