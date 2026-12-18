@@ -195,6 +195,37 @@ internal sealed class Z21ReceiveTests
     }
 
     [Test]
+    public async Task ThreeDatasetsInOnePacket_AreEachLoggedAndAMalformedMiddleOneDoesNotStopTheLast()
+    {
+        var monitor = new Z21Monitor(NullLogger<Z21Monitor>.Instance);
+        var harness = new Harness(monitor);
+        byte[] bcStopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        // A loco info that is one byte too short for the parser, but whose DataLen matches its size.
+        byte[] shortLocoInfo = [0x0A, .. LocoInfoAddress3[1..10]];
+        byte[] combined = [.. bcStopped, .. shortLocoInfo, .. SystemStatePacket];
+
+        harness.Udp.RaiseReceived(combined);
+        await harness.Z21.DisposeAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // The traffic monitor lists the newest packet first.
+            Assert.That(monitor.GetPackets().Select(packet => packet.Data), Is.EqualTo(new[]
+            {
+                SystemStatePacket,
+                shortLocoInfo,
+                bcStopped
+            }));
+            Assert.That(harness.Events.Select(@event => @event.GetType()), Is.EqualTo(new[]
+            {
+                typeof(Z21ConnectionEstablishedEvent),
+                typeof(XBusStatusChangedEvent),
+                typeof(SystemStateChangedEvent)
+            }));
+        }
+    }
+
+    [Test]
     public async Task TruncatedRBusPacket_IsLoggedToTrafficMonitorWithoutDecodingInPorts()
     {
         var monitor = new Z21Monitor(NullLogger<Z21Monitor>.Instance);
