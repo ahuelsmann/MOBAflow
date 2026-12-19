@@ -1370,6 +1370,13 @@
       "project": "Domain",
       "targetFramework": "net10.0",
       "ruleId": "CA1002",
+      "path": "Domain/FeedbackSourceDefinition.cs",
+      "count": 1
+    },
+    {
+      "project": "Domain",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1002",
       "path": "Domain/Interlocking/InterlockingDefinition.cs",
       "count": 13
     },
@@ -1420,7 +1427,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1002",
       "path": "Domain/Project.cs",
-      "count": 11
+      "count": 13
     },
     {
       "project": "Domain",
@@ -1538,6 +1545,13 @@
       "project": "Domain",
       "targetFramework": "net10.0",
       "ruleId": "CA2227",
+      "path": "Domain/FeedbackSourceDefinition.cs",
+      "count": 1
+    },
+    {
+      "project": "Domain",
+      "targetFramework": "net10.0",
+      "ruleId": "CA2227",
       "path": "Domain/Interlocking/InterlockingDefinition.cs",
       "count": 13
     },
@@ -1588,7 +1602,7 @@
       "targetFramework": "net10.0",
       "ruleId": "CA2227",
       "path": "Domain/Project.cs",
-      "count": 11
+      "count": 13
     },
     {
       "project": "Domain",
@@ -1666,6 +1680,13 @@
       "ruleId": "IDE2002",
       "path": "Domain/City.cs",
       "count": 1
+    },
+    {
+      "project": "Feedback.Base",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1003",
+      "path": "Feedback.Base/IFeedbackSource.cs",
+      "count": 3
     },
     {
       "project": "MOBAdisplay",
@@ -4325,6 +4346,13 @@
       "targetFramework": "net10.0",
       "ruleId": "CA1812",
       "path": "Test/Domain/WorkflowTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
+      "path": "Test/Feedback/FeedbackContractsTests.cs",
       "count": 1
     },
     {

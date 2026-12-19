@@ -375,10 +375,10 @@ internal static class AutomationWorkSchedulerTests
             ]
         };
 
-        Feedback? receivedHandler = null;
+        FeedbackReceivedHandler? receivedHandler = null;
         var z21 = new Mock<IZ21>();
-        z21.SetupAdd(x => x.Received += It.IsAny<Feedback>()).Callback<Feedback>(handler => receivedHandler += handler);
-        z21.SetupRemove(x => x.Received -= It.IsAny<Feedback>()).Callback<Feedback>(handler => receivedHandler -= handler);
+        z21.SetupAdd(x => x.Received += It.IsAny<FeedbackReceivedHandler>()).Callback<FeedbackReceivedHandler>(handler => receivedHandler += handler);
+        z21.SetupRemove(x => x.Received -= It.IsAny<FeedbackReceivedHandler>()).Callback<FeedbackReceivedHandler>(handler => receivedHandler -= handler);
         using var counters = new InPortCounterService(
             z21.Object,
             new AppSettings { Counter = { CountOfFeedbackPoints = 5, UseTimerFilter = false } },

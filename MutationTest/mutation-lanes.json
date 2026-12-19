@@ -17,7 +17,7 @@
       "name": "backend",
       "status": "active",
       "stryker-config": "MutationTest/stryker-backend-config.json",
-      "test-directories": ["Test/Backend"],
+      "test-directories": ["Test/Backend", "Test/Feedback"],
       "test-files": [
         "Test/Integration/WorkflowExecutionEndToEndTests.cs"
       ],
@@ -85,6 +85,12 @@
       "status": "planned",
       "test-directories": ["Test/Sound"],
       "production-projects": ["Sound/Sound.csproj"]
+    },
+    {
+      "name": "feedback-base",
+      "status": "planned",
+      "test-directories": [],
+      "production-projects": ["Feedback.Base/Feedback.Base.csproj"]
     },
     {
       "name": "display",

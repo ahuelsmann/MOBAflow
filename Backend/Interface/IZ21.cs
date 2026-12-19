@@ -14,7 +14,7 @@ using System.Net;
 /// Delegate for Z21 feedback events carrying a parsed <see cref="FeedbackResult"/>.
 /// </summary>
 /// <param name="feedbackContent">Parsed feedback data including InPort and raw packet.</param>
-public delegate void Feedback(FeedbackResult feedbackContent);
+public delegate void FeedbackReceivedHandler(FeedbackResult feedbackContent);
 
 /// <summary>
 /// Delegate for Z21 system state change events.
@@ -39,7 +39,7 @@ public delegate void VersionInfoChanged(Z21VersionInfo versionInfo);
 /// </summary>
 public interface IZ21Connection : IDisposable
 {
-    event Feedback? Received;
+    event FeedbackReceivedHandler? Received;
 
     event SystemStateChanged? OnSystemStateChanged;
 

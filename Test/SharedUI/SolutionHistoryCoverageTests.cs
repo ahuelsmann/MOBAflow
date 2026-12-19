@@ -310,6 +310,23 @@ internal static class SolutionHistoryCoverageTests
         ["OperationalBinding.OperationalId"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
         ["OperationalBinding.TrackSegmentIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
         ["OperationalBinding.SignalBoxElementIds"] = "No interlocking editor exists in MOBAflow yet (InterlockingControlViewModel is read-only).",
+        ["Project.FeedbackSources"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["Project.FeedbackVehicleBindings"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.Id"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.SourceInstanceId"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.Name"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.SourceType"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.ProviderKey"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.IsEnabled"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.CoalescingWindowMilliseconds"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackSourceDefinition.PortMappings"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackPortMapping.TechnicalChannel"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackPortMapping.InPort"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackPortMapping.AllowSharedInPort"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackVehicleBinding.Id"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackVehicleBinding.RawIdentifier"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackVehicleBinding.LocomotiveId"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
+        ["FeedbackVehicleBinding.SourceType"] = "Modular feedback configuration (#142); no editor binds it yet, so there is no user edit to record. Cover it when the editor slice lands.",
     };
 
     [Test]

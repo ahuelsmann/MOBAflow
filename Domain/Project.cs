@@ -24,6 +24,8 @@ public class Project
         TimetableServices = [];
         LocomotiveWhistleRules = [];
         AutomationScenarios = [];
+        FeedbackSources = [];
+        FeedbackVehicleBindings = [];
         Interlocking = new InterlockingDefinition();
     }
 
@@ -101,6 +103,25 @@ public class Project
     /// Empty by default so projects created before the feature remain compatible.
     /// </summary>
     public List<AutomationScenario> AutomationScenarios { get; set; }
+
+    /// <summary>
+    /// Optional modular feedback source definitions configured for this project.
+    /// When empty, the runtime synthesizes the default 1:1 Z21 R-BUS occupancy source.
+    /// </summary>
+    public List<FeedbackSourceDefinition> FeedbackSources
+    {
+        get;
+        set => field = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    /// <summary>
+    /// Optional bindings from technical tag/camera identifiers to project locomotives.
+    /// </summary>
+    public List<FeedbackVehicleBinding> FeedbackVehicleBindings
+    {
+        get;
+        set => field = value ?? throw new ArgumentNullException(nameof(value));
+    }
 
     /// <summary>
     /// Gets or sets the shared operational definitions for turnout and signal control and block observations.

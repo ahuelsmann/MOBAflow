@@ -23,7 +23,7 @@ internal sealed class SyntheticFeedbackSource(IEventBus eventBus, VirtualAutomat
     private readonly IEventBus _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
     private readonly VirtualAutomationClock _clock = clock ?? throw new ArgumentNullException(nameof(clock));
 
-    public event Feedback? Received;
+    public event FeedbackReceivedHandler? Received;
 
     event SystemStateChanged? IZ21Connection.OnSystemStateChanged { add { } remove { } }
 

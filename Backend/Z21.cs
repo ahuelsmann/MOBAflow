@@ -39,7 +39,7 @@ public partial class Z21 : IZ21, IAsyncDisposable
     /// <summary>
     /// Raised when a feedback packet has been parsed into a <see cref="FeedbackResult"/>.
     /// </summary>
-    public event Feedback? Received;
+    public event FeedbackReceivedHandler? Received;
 
     /// <summary>
     /// Raised when the Z21 reports a new system state snapshot.

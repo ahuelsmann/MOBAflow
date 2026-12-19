@@ -43,6 +43,7 @@ files for the actual direct references, including conditional entries.
 | Project | Root namespace | References |
 | --- | --- | --- |
 | `Domain` | `Moba.Domain` | none |
+| `Feedback.Base` | `Moba.Feedback.Base` | `Domain` |
 | `TrackLibrary.Base` | `Moba.TrackLibrary.Base` | none |
 | `Contracts` | `Moba.Contracts` | `Domain` |
 | `Common` | `Moba.Common` | `Contracts`, `Domain` |
@@ -51,7 +52,7 @@ files for the actual direct references, including conditional entries.
 | `Speech.Azure` | `Moba.Speech.Azure` | `Speech.Base` |
 | `Speech.Piper` | `Moba.Speech.Piper` | `Speech.Base` |
 | `Speech.SystemSpeech` | `Moba.Speech.SystemSpeech` | `Speech.Base` |
-| `Backend` | `Moba.Backend` | `Common`, `Domain`, `Sound`, `Speech.Base` |
+| `Backend` | `Moba.Backend` | `Common`, `Domain`, `Feedback.Base`, `Sound`, `Speech.Base` |
 | `TrackPlan.Renderer` | `Moba.TrackPlan.Renderer` | `TrackLibrary.Base` |
 | `TrackLibrary.PikoA` | `Moba.TrackLibrary.PikoA` | `TrackLibrary.Base` |
 | `TrackPlan.Editor` | `Moba.TrackPlan.Editor` | `Domain`, `TrackLibrary.Base`, `TrackPlan.Renderer` |
@@ -176,6 +177,15 @@ EventBus feedback, timers and railroad state belongs to `Backend/Service/TrackPl
 
 Shared projects hold platform-neutral contracts, null objects and coordination logic; platform-specific
 implementations belong in the host that uses the role.
+
+### Feedback dependency rule
+
+`Feedback.Base` holds the platform-neutral feedback source contracts (`IFeedbackSource`,
+`IFeedbackSourceProvider`, `FeedbackSourceConfig`, `FeedbackSourceHealth`, `FeedbackRawObservation`,
+`FeedbackCountedObservation`, `FeedbackVehicleIdentity` and `NullFeedbackSource`) and references **`Domain`
+only**: no `Common`, no Z21 sockets and no UI framework. Concrete sources and their composition belong in
+`Backend`. Until the later #142 slices land, nothing at runtime uses these contracts, and
+`Project.FeedbackSources` and `Project.FeedbackVehicleBindings` are stored but not read.
 
 - **Sound:** `Sound` contains `ISoundPlayer` and `NullSoundPlayer` and has no Windows API or package. MOBAflow
   plays WAV files through its internal `WindowsSoundPlayer`; MOBAsmart registers `NullSoundPlayer`. Every host
