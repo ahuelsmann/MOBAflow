@@ -930,7 +930,7 @@
       "targetFramework": "net10.0",
       "ruleId": "IDE0007",
       "path": "Backend/Protocol/Z21MessageParser.cs",
-      "count": 19
+      "count": 14
     },
     {
       "project": "Backend",
