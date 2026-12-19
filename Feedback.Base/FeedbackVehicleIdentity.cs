@@ -14,13 +14,25 @@ public enum FeedbackVehicleIdentityKind
 
 /// <summary>
 /// Discriminated vehicle identity carried on normalized feedback observations.
+/// Create instances only through <see cref="None"/>, <see cref="Known"/>, <see cref="Unknown"/> and
+/// <see cref="Ambiguous"/>, so that a <c>Known</c> identity always carries a locomotive ID.
 /// </summary>
-public sealed record FeedbackVehicleIdentity(
-    FeedbackVehicleIdentityKind Kind,
-    Guid? LocomotiveId = null,
-    string? RawIdentifier = null)
+public sealed record FeedbackVehicleIdentity
 {
-    public static FeedbackVehicleIdentity None { get; } = new(FeedbackVehicleIdentityKind.None);
+    private FeedbackVehicleIdentity(FeedbackVehicleIdentityKind kind, Guid? locomotiveId, string? rawIdentifier)
+    {
+        Kind = kind;
+        LocomotiveId = locomotiveId;
+        RawIdentifier = rawIdentifier;
+    }
+
+    public static FeedbackVehicleIdentity None { get; } = new(FeedbackVehicleIdentityKind.None, null, null);
+
+    public FeedbackVehicleIdentityKind Kind { get; }
+
+    public Guid? LocomotiveId { get; }
+
+    public string? RawIdentifier { get; }
 
     public static FeedbackVehicleIdentity Known(Guid locomotiveId, string? rawIdentifier = null)
     {

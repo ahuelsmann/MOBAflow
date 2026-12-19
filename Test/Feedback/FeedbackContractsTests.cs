@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.Test.Feedback;
 
+using System.Text.Json;
+
 using Moba.Domain;
 using Moba.Feedback.Base;
 
@@ -72,36 +74,69 @@ internal sealed class FeedbackContractsTests
     }
 
     [Test]
-    public void FeedbackCountedObservation_CarriesSharedCoreAndMetadata()
+    public void Project_WithoutFeedbackKeys_LoadsEmptyCollections()
     {
-        var now = new DateTimeOffset(2026, 12, 3, 14, 32, 8, TimeSpan.Zero);
-        var correlation = Guid.NewGuid();
-        var identity = FeedbackVehicleIdentity.Known(Guid.NewGuid(), "TAG-4711");
-
-        var counted = new FeedbackCountedObservation(
-            InPort: 2,
-            Count: 1,
-            ObservedAtUtc: now,
-            LastLapTime: TimeSpan.FromSeconds(12),
-            SourceType: FeedbackSourceType.Rfid,
-            SourceInstanceId: "rfid-1",
-            CorrelationId: correlation,
-            VehicleIdentity: identity,
-            Generation: 3,
-            InputRevision: 4);
+        var project = JsonSerializer.Deserialize<Project>("""{ "name": "Lakeside" }""", JsonOptions.Default)!;
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(counted.InPort, Is.EqualTo(2u));
-            Assert.That(counted.Count, Is.EqualTo(1UL));
-            Assert.That(counted.ObservedAtUtc, Is.EqualTo(now));
-            Assert.That(counted.LastLapTime, Is.EqualTo(TimeSpan.FromSeconds(12)));
-            Assert.That(counted.SourceType, Is.EqualTo(FeedbackSourceType.Rfid));
-            Assert.That(counted.SourceInstanceId, Is.EqualTo("rfid-1"));
-            Assert.That(counted.CorrelationId, Is.EqualTo(correlation));
-            Assert.That(counted.VehicleIdentity, Is.EqualTo(identity));
-            Assert.That(counted.Generation, Is.EqualTo(3));
-            Assert.That(counted.InputRevision, Is.EqualTo(4));
+            Assert.That(project.FeedbackSources, Is.Empty);
+            Assert.That(project.FeedbackVehicleBindings, Is.Empty);
         }
+    }
+
+    [Test]
+    public void Project_FeedbackConfiguration_RoundTripsWithCamelCaseKeysAndEnumNames()
+    {
+        var locomotiveId = Guid.NewGuid();
+        var project = new Project
+        {
+            FeedbackSources =
+            [
+                new FeedbackSourceDefinition
+                {
+                    SourceInstanceId = "rfid-1",
+                    SourceType = FeedbackSourceType.Rfid,
+                    ProviderKey = "simulated-rfid",
+                    CoalescingWindowMilliseconds = 250,
+                    PortMappings = [new FeedbackPortMapping { TechnicalChannel = "reader-a", InPort = 4294967295, AllowSharedInPort = true }],
+                },
+            ],
+            FeedbackVehicleBindings =
+            [
+                new FeedbackVehicleBinding { RawIdentifier = "TAG-4711", LocomotiveId = locomotiveId, SourceType = FeedbackSourceType.Camera },
+            ],
+        };
+
+        var json = JsonSerializer.Serialize(project, JsonOptions.Default);
+        var loaded = JsonSerializer.Deserialize<Project>(json, JsonOptions.Default)!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(json, Does.Contain("\"feedbackSources\""));
+            Assert.That(json, Does.Contain("\"feedbackVehicleBindings\""));
+            Assert.That(json, Does.Contain("\"sourceType\": \"Rfid\""));
+            Assert.That(json, Does.Contain("\"sourceType\": \"Camera\""));
+            var source = loaded.FeedbackSources.Single();
+            Assert.That(source.SourceInstanceId, Is.EqualTo("rfid-1"));
+            Assert.That(source.SourceType, Is.EqualTo(FeedbackSourceType.Rfid));
+            Assert.That(source.CoalescingWindowMilliseconds, Is.EqualTo(250));
+            var mapping = source.PortMappings.Single();
+            Assert.That(mapping.TechnicalChannel, Is.EqualTo("reader-a"));
+            Assert.That(mapping.InPort, Is.EqualTo(uint.MaxValue));
+            Assert.That(mapping.AllowSharedInPort, Is.True);
+            var binding = loaded.FeedbackVehicleBindings.Single();
+            Assert.That(binding.RawIdentifier, Is.EqualTo("TAG-4711"));
+            Assert.That(binding.LocomotiveId, Is.EqualTo(locomotiveId));
+            Assert.That(binding.SourceType, Is.EqualTo(FeedbackSourceType.Camera));
+        }
+    }
+
+    [Test]
+    public void Project_ExplicitNullFeedbackSources_IsRejected()
+    {
+        Assert.That(
+            () => JsonSerializer.Deserialize<Project>("""{ "feedbackSources": null }""", JsonOptions.Default),
+            Throws.InstanceOf<ArgumentNullException>());
     }
 }

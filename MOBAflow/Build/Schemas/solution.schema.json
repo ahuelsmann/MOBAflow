@@ -697,13 +697,14 @@
       }
     },
     "feedbackSourceType": {
-      "enum": ["Occupancy", "Rfid", "Camera", 0, 1, 2]
+      "enum": ["Occupancy", "Rfid", "Camera"]
     },
     "feedbackPortMapping": {
       "type": "object",
+      "required": ["inPort"],
       "properties": {
         "technicalChannel": { "type": "string" },
-        "inPort": { "type": "integer", "minimum": 1 },
+        "inPort": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
         "allowSharedInPort": { "type": "boolean" }
       }
     },
@@ -716,7 +717,7 @@
         "sourceType": { "$ref": "#/definitions/feedbackSourceType" },
         "providerKey": { "type": "string" },
         "isEnabled": { "type": "boolean" },
-        "coalescingWindowMilliseconds": { "type": "integer", "minimum": 0 },
+        "coalescingWindowMilliseconds": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
         "portMappings": {
           "type": "array",
           "items": { "$ref": "#/definitions/feedbackPortMapping" }

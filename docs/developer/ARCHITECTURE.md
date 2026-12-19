@@ -178,15 +178,6 @@ EventBus feedback, timers and railroad state belongs to `Backend/Service/TrackPl
 Shared projects hold platform-neutral contracts, null objects and coordination logic; platform-specific
 implementations belong in the host that uses the role.
 
-### Feedback dependency rule
-
-`Feedback.Base` holds the platform-neutral feedback source contracts (`IFeedbackSource`,
-`IFeedbackSourceProvider`, `FeedbackSourceConfig`, `FeedbackSourceHealth`, `FeedbackRawObservation`,
-`FeedbackCountedObservation`, `FeedbackVehicleIdentity` and `NullFeedbackSource`) and references **`Domain`
-only**: no `Common`, no Z21 sockets and no UI framework. Concrete sources and their composition belong in
-`Backend`. Until the later #142 slices land, nothing at runtime uses these contracts, and
-`Project.FeedbackSources` and `Project.FeedbackVehicleBindings` are stored but not read.
-
 - **Sound:** `Sound` contains `ISoundPlayer` and `NullSoundPlayer` and has no Windows API or package. MOBAflow
   plays WAV files through its internal `WindowsSoundPlayer`; MOBAsmart registers `NullSoundPlayer`. Every host
   registers a sound player and an `ISpeechOutput`: the shared `ActionExecutionContext` registration requires both.
@@ -208,6 +199,15 @@ only**: no `Common`, no Z21 sockets and no UI framework. Concrete sources and th
   `NullFilePickerService` and `NullSoundPlayer`). `NullSolutionIoService` (`CanPersist` is false) serves tests
   only. Consumers request only the role they use; there is no aggregate file interface.
   `PhotoAssignmentService` combines picking and storing for the locomotive and wagon pages.
+
+### Feedback dependency rule
+
+`Feedback.Base` holds the platform-neutral feedback source contracts (`IFeedbackSource`,
+`IFeedbackSourceProvider`, `FeedbackSourceConfig`, `FeedbackSourceHealth`, `FeedbackRawObservation`,
+`FeedbackCountedObservation`, `FeedbackVehicleIdentity` and `NullFeedbackSource`) and references **`Domain`
+only**: no `Common`, no Z21 sockets and no UI framework. Concrete sources and their composition belong in
+`Backend`. Until the later #142 slices land, nothing at runtime uses these contracts, and
+`Project.FeedbackSources` and `Project.FeedbackVehicleBindings` are stored but not read.
 
 ### 1. **Domain Layer** (`Domain/`)
 
