@@ -18,7 +18,6 @@ using Microsoft.Extensions.Logging;
 using Network;
 using Service;
 using Service.Interlocking;
-using Service.ProjectRuntimes;
 using Service.Recording;
 using Service.Validation;
 using Sound;
@@ -41,12 +40,12 @@ public static class MobaBackendServiceCollectionExtensions
         services.TryAddSingleton<IMultiplexerProvider, DefaultMultiplexerProvider>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(InPortCounterPersistence.InMemory);
-        // The counter owns its Z21 occupancy adapter; the shared composition disposes it if construction fails.
-        services.TryAddSingleton(sp => ProjectRuntimeComposition.CreateCounterService(
+        // The counter owns its Z21 occupancy adapter; the factory disposes it if construction fails.
+        services.TryAddSingleton(sp => InPortCounterService.CreateForZ21(
             sp.GetRequiredService<IZ21>(),
             sp.GetRequiredService<AppSettings>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<ILoggerFactory>(),
+            sp.GetRequiredService<ILogger<InPortCounterService>>(),
             sp.GetRequiredService<InPortCounterPersistence>()));
         services.TryAddSingleton<IDecoderCvService, DecoderCvService>();
         services.TryAddSingleton<ILocomotiveLibraryService, LocomotiveLibraryService>();

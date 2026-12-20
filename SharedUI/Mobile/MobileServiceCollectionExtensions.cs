@@ -5,7 +5,6 @@ namespace Moba.SharedUI.Mobile;
 using Backend;
 using Backend.Interface;
 using Backend.Service;
-using Backend.Service.Feedback;
 
 using Common.Configuration;
 using Common.Events;
@@ -83,8 +82,9 @@ public static class MobileServiceCollectionExtensions
         // One settings root serves the UI under UiSettings and Backend under its neutral AppSettings sections.
         services.AddSingleton<UiSettings>();
         services.AddSingleton<AppSettings>(sp => sp.GetRequiredService<UiSettings>());
-        services.AddSingleton<InPortCounterService>(sp => new InPortCounterService(
-            new Z21OccupancyFeedbackSource(sp.GetRequiredService<IZ21>()), sp.GetRequiredService<AppSettings>(),
+        // Every dependency resolves before the counter's occupancy adapter subscribes to the Z21.
+        services.AddSingleton(sp => InPortCounterService.CreateForZ21(
+            sp.GetRequiredService<IZ21>(), sp.GetRequiredService<AppSettings>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<InPortCounterService>>(),
             InPortCounterPersistence.PerProject(projectId => new FileInPortCounterStore(
                 Path.Combine(appDataDirectory(), "inport-counters", projectId.ToString("N") + ".json")))));

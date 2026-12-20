@@ -112,6 +112,34 @@ internal sealed class MobileServiceCollectionExtensionsTests
         }
     }
 
+    [Test]
+    public async Task AFailedCounterActivationLeavesNoHandlerOnTheZ21AndARetryAddsNone()
+    {
+        var received = 0;
+        var connected = 0;
+        var z21 = new Mock<IZ21>();
+        z21.SetupAdd(z => z.Received += It.IsAny<FeedbackReceivedHandler>()).Callback(() => received++);
+        z21.SetupRemove(z => z.Received -= It.IsAny<FeedbackReceivedHandler>()).Callback(() => received--);
+        z21.SetupAdd(z => z.OnConnectedChanged += It.IsAny<Action<bool>>()).Callback(() => connected++);
+        z21.SetupRemove(z => z.OnConnectedChanged -= It.IsAny<Action<bool>>()).Callback(() => connected--);
+        using var httpClient = new HttpClient();
+        var services = CreateServices(httpClient);
+        services.AddSingleton(z21.Object);
+        // Settings without a counter section make the counter constructor throw after its adapter subscribed.
+        services.AddSingleton(new UiSettings { Counter = null! });
+        var provider = services.BuildServiceProvider();
+        await using var providerLifetime = provider.ConfigureAwait(false);
+
+        Assert.Throws<NullReferenceException>(() => provider.GetRequiredService<InPortCounterService>());
+        Assert.Throws<NullReferenceException>(() => provider.GetRequiredService<InPortCounterService>());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(received, Is.Zero, "Every Received subscription was removed again.");
+            Assert.That(connected, Is.Zero, "Every OnConnectedChanged subscription was removed again.");
+        }
+    }
+
     [TestCaseSource(nameof(HostPlatformServices))]
     public async Task StartupValidationFailsWhenTheHostForgetsAPlatformService(Type platformService)
     {

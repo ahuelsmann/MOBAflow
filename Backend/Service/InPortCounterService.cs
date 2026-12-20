@@ -3,6 +3,8 @@ namespace Moba.Backend.Service;
 
 using Common.Configuration;
 using Contracts.Runtime;
+using Feedback;
+using Interface;
 using Microsoft.Extensions.Logging;
 using Moba.Feedback.Base;
 
@@ -71,6 +73,36 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 
         _settings.Counter.FeedbackPointsChanged += OnFeedbackPointsChanged;
         _source.ObservationProduced += OnObservationProduced;
+    }
+
+    /// <summary>
+    /// Builds a counter that owns a new occupancy source on <paramref name="z21"/>. Every argument is checked
+    /// before the source subscribes, and the source is released again if the counter cannot be built, so a
+    /// failed activation leaves no handler on the Z21.
+    /// </summary>
+    public static InPortCounterService CreateForZ21(
+        IZ21 z21,
+        AppSettings settings,
+        TimeProvider timeProvider,
+        ILogger<InPortCounterService> logger,
+        InPortCounterPersistence persistence)
+    {
+        ArgumentNullException.ThrowIfNull(z21);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(persistence);
+
+        var source = new Z21OccupancyFeedbackSource(z21);
+        try
+        {
+            return new InPortCounterService(source, settings, timeProvider, logger, persistence);
+        }
+        catch
+        {
+            source.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Raised once for each activation accepted by the configured timer filter.</summary>

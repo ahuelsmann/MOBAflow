@@ -63,6 +63,24 @@ internal sealed class MobaBackendServiceCollectionExtensionsTests
     }
 
     [Test]
+    public void InPortCounter_ResolvesWithTheRegisteredTypedLoggerAndNoLoggerFactory()
+    {
+        var logger = new Mock<ILogger<InPortCounterService>>();
+        var services = new ServiceCollection();
+        services.AddSingleton(logger.Object);
+        services.AddSingleton(new AppSettings());
+        services.AddMobaBackendServices();
+        services.AddSingleton(Mock.Of<IZ21>());
+        using var provider = services.BuildServiceProvider();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(provider.GetService<ILoggerFactory>(), Is.Null);
+            Assert.That(provider.GetRequiredService<InPortCounterService>(), Is.Not.Null);
+        }
+    }
+
+    [Test]
     public void AddMobaBackendServices_NullCollection_Throws()
     {
         IServiceCollection? services = null;
