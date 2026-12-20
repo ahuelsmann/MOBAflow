@@ -4359,6 +4359,13 @@
       "project": "Test",
       "targetFramework": "net10.0",
       "ruleId": "CA1812",
+      "path": "Test/Feedback/Z21OccupancyFeedbackSourceTests.cs",
+      "count": 1
+    },
+    {
+      "project": "Test",
+      "targetFramework": "net10.0",
+      "ruleId": "CA1812",
       "path": "Test/Integration/MobApiProcessTests.cs",
       "count": 1
     },

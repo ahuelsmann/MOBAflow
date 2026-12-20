@@ -6,6 +6,7 @@ using AutomationScheduling;
 
 using Common.Configuration;
 using Common.Events;
+using Feedback;
 
 using Interface;
 
@@ -37,12 +38,23 @@ internal static class ProjectRuntimeComposition
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(persistence);
 
-        return new InPortCounterService(
-            z21,
-            settings,
-            timeProvider,
-            loggerFactory.CreateLogger<InPortCounterService>(),
-            persistence);
+        // The counter owns the adapter: disposing the counter detaches it from the Z21. If the counter cannot be
+        // built, nothing else holds the adapter, so it is released here.
+        var source = new Z21OccupancyFeedbackSource(z21);
+        try
+        {
+            return new InPortCounterService(
+                source,
+                settings,
+                timeProvider,
+                loggerFactory.CreateLogger<InPortCounterService>(),
+                persistence);
+        }
+        catch
+        {
+            source.Dispose();
+            throw;
+        }
     }
 
     public static WorkflowService CreateWorkflowService(

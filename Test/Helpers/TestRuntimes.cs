@@ -9,6 +9,7 @@ using Moba.Backend.Interface;
 using Moba.Backend.Manager;
 using Moba.Backend.Network;
 using Moba.Backend.Service;
+using Moba.Backend.Service.ProjectRuntimes;
 using Moba.Common.Configuration;
 using Moba.Common.Events;
 
@@ -87,8 +88,8 @@ internal sealed partial class TestRuntimes : IDisposable
             : projectStoreFactory is not null
                 ? InPortCounterPersistence.PerProject(projectStoreFactory)
                 : InPortCounterPersistence.InMemory;
-        return new InPortCounterService(
-            z21, settings, clock ?? TimeProvider.System, NullLogger<InPortCounterService>.Instance, persistence);
+        return ProjectRuntimeComposition.CreateCounterService(
+            z21, settings, clock ?? TimeProvider.System, NullLoggerFactory.Instance, persistence);
     }
 
     /// <summary>A Z21 over <paramref name="udp"/> with its own traffic monitor unless the test passes one.</summary>

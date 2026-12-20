@@ -5,7 +5,6 @@ namespace Moba.Test.Backend;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Moba.Backend.Interface;
-using Moba.Backend.Service;
 using Moba.Backend.Service.AutomationTestbench;
 using Moba.Backend.Service.Recording;
 using Moba.Common.Configuration;
@@ -13,6 +12,7 @@ using Moba.Common.Events;
 using Moba.Common.Recording;
 using Moba.Domain;
 using Moba.Domain.Enum;
+using Moba.Test.Helpers;
 
 using Moq;
 
@@ -92,9 +92,7 @@ internal static class AutomationScenarioIsolationTests
         liveCounterStore.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<uint, ulong>());
         liveCounterStore.Setup(s => s.SaveAsync(It.IsAny<IReadOnlyDictionary<uint, ulong>>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var liveSettings = new AppSettings { Counter = { CountOfFeedbackPoints = 4, UseTimerFilter = false } };
-        var liveCounters = new InPortCounterService(
-            liveZ21.Object, liveSettings, TimeProvider.System, NullLogger<InPortCounterService>.Instance,
-            InPortCounterPersistence.InStore(liveCounterStore.Object));
+        var liveCounters = TestRuntimes.Counters(liveZ21.Object, liveSettings, store: liveCounterStore.Object);
         var liveRecorder = new RecordingSessionService(TimeProvider.System);
         try
         {

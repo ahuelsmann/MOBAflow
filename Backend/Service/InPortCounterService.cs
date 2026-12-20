@@ -3,8 +3,8 @@ namespace Moba.Backend.Service;
 
 using Common.Configuration;
 using Contracts.Runtime;
-using Interface;
 using Microsoft.Extensions.Logging;
+using Moba.Feedback.Base;
 
 /// <summary>One accepted activation and its immutable global counter value.</summary>
 public sealed class InPortCountedEventArgs(InPortCounterSnapshot snapshot, Guid correlationId, long generation = 0, long inputRevision = 0) : EventArgs
@@ -29,7 +29,7 @@ public sealed class InPortCountedEventArgs(InPortCounterSnapshot snapshot, Guid 
 public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
 {
     private readonly Lock _sync = new();
-    private readonly IZ21 _z21;
+    private readonly IFeedbackSource _source;
     private readonly AppSettings _settings;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<InPortCounterService> _logger;
@@ -41,20 +41,23 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
     private bool _publishingCounts;
     private bool _disposed;
 
-    /// <summary>Subscribes once to source activations for this application lifetime.</summary>
+    /// <summary>
+    /// Subscribes once to the activations of <paramref name="source"/>, which this service owns: disposing the
+    /// service detaches and disposes the source.
+    /// </summary>
     public InPortCounterService(
-        IZ21 z21,
+        IFeedbackSource source,
         AppSettings settings,
         TimeProvider timeProvider,
         ILogger<InPortCounterService> logger,
         InPortCounterPersistence persistence)
     {
-        ArgumentNullException.ThrowIfNull(z21);
+        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(persistence);
-        _z21 = z21;
+        _source = source;
         _settings = settings;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -67,7 +70,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
 
         _settings.Counter.FeedbackPointsChanged += OnFeedbackPointsChanged;
-        _z21.Received += OnFeedbackReceived;
+        _source.ObservationProduced += OnObservationProduced;
     }
 
     /// <summary>Raised once for each activation accepted by the configured timer filter.</summary>
@@ -185,12 +188,13 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         PublishSnapshotChanged();
     }
 
-    private void OnFeedbackReceived(FeedbackResult feedback)
+    private void OnObservationProduced(FeedbackRawObservation observation)
     {
         bool startPublishing;
         lock (_sync)
         {
-            if (_disposed || feedback.InPort <= 0 || _switchingProject
+            // _disposed also drops a callback that was captured before Dispose detached the source.
+            if (_disposed || observation.InPort == 0 || _switchingProject
                 || (_projectStoreFactory is not null && _counterProjectId is null))
             {
                 return;
@@ -200,17 +204,17 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             {
                 // After a failed load, activations cannot be counted against unknown saved values.
                 // The captured revision lets removing the input during loading invalidate the activation.
-                var inPort = checked((uint)feedback.InPort);
+                var inPort = observation.InPort;
                 if (!_loadFailed && _counters.ContainsKey(inPort))
                 {
-                    _feedbackBeforeLoad.Enqueue((feedback, _timeProvider.GetLocalNow(),
+                    _feedbackBeforeLoad.Enqueue((observation, _timeProvider.GetLocalNow(),
                         _inputRevisions.GetValueOrDefault(inPort)));
                 }
 
                 return;
             }
 
-            AcceptFeedbackLocked(feedback, _timeProvider.GetLocalNow());
+            AcceptFeedbackLocked(observation, _timeProvider.GetLocalNow());
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing) _publishingCounts = true;
         }
@@ -221,9 +225,9 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         }
     }
 
-    private void AcceptFeedbackLocked(FeedbackResult feedback, DateTimeOffset now)
+    private void AcceptFeedbackLocked(FeedbackRawObservation observation, DateTimeOffset now)
     {
-        var inPort = checked((uint)feedback.InPort);
+        var inPort = observation.InPort;
         if (!_counters.TryGetValue(inPort, out var previous)) return;
         var elapsed = previous.LastFeedbackTime is DateTimeOffset lastFeedbackTime
             ? now - lastFeedbackTime
@@ -244,7 +248,7 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
         var snapshot = new InPortCounterSnapshot(inPort, previous.Count + 1, now, elapsed);
         _counters[inPort] = snapshot;
         QueueSaveLocked();
-        _pendingCounts.Enqueue(new InPortCountedEventArgs(snapshot, feedback.CorrelationId, _generation,
+        _pendingCounts.Enqueue(new InPortCountedEventArgs(snapshot, observation.CorrelationId, _generation,
             _inputRevisions.GetValueOrDefault(inPort)));
     }
 
@@ -326,8 +330,15 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
             _journeyFeedbackHandler = null;
         }
 
-        _z21.Received -= OnFeedbackReceived;
-        _settings.Counter.FeedbackPointsChanged -= OnFeedbackPointsChanged;
+        try
+        {
+            _source.ObservationProduced -= OnObservationProduced;
+            _source.Dispose();
+        }
+        finally
+        {
+            _settings.Counter.FeedbackPointsChanged -= OnFeedbackPointsChanged;
+        }
         GC.SuppressFinalize(this);
     }
 }

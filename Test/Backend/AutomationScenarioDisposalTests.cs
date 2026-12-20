@@ -10,6 +10,7 @@ using Moba.Backend.Service.AutomationTestbench;
 using Moba.Common.Configuration;
 using Moba.Domain;
 using Moba.Domain.Enum;
+using Moba.Test.Helpers;
 
 using Moq;
 
@@ -164,12 +165,10 @@ internal static class AutomationScenarioDisposalTests
         var scheduler = new DeterministicAutomationWorkScheduler(clock);
         var bus = new AutomationPrivateEventBus(_ => { });
         using var feedback = new SyntheticFeedbackSource(bus, clock);
-        using var counters = new InPortCounterService(
+        using var counters = TestRuntimes.Counters(
             feedback,
             new AppSettings { Counter = { CountOfFeedbackPoints = 2, UseTimerFilter = false } },
-            clock,
-            NullLogger<InPortCounterService>.Instance,
-            InPortCounterPersistence.InMemory);
+            clock);
         using var whistle = new LocomotiveWhistleAutomationService(
             bus,
             new RecordingLocomotiveFunctionCommandGateway(new AutomationTraceRecorder(clock), new Project(), clock),
