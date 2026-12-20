@@ -336,6 +336,48 @@ internal sealed partial class InPortCounterViewModelTests : IDisposable
         }
     }
 
+    [Test]
+    public void SharedSettingsFeedbackPointsAndTargetLapCount_StayInSyncWithCounterStatistics()
+    {
+        var viewModel = CreateViewModel();
+        var changedProperties = new List<string?>();
+        _settingsPage.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        _settingsPage.CountOfFeedbackPoints = 4;
+        viewModel.GlobalTargetLapCount = 15;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_settings.Counter.CountOfFeedbackPoints, Is.EqualTo(4));
+            Assert.That(_settings.Counter.TargetLapCount, Is.EqualTo(15));
+            Assert.That(changedProperties, Does.Contain(nameof(SettingsPageViewModel.CountOfFeedbackPoints)));
+            Assert.That(viewModel.Statistics, Has.Count.EqualTo(4));
+            Assert.That(viewModel.Statistics.Select(stat => stat.TargetLapCount), Is.All.EqualTo(15));
+        }
+    }
+
+    [TestCase(double.NaN, TestName = "{m}(NaN)")]
+    [TestCase(-1d, TestName = "{m}(negative)")]
+    [TestCase(12.5d, TestName = "{m}(fractional)")]
+    [TestCase(SettingsPageViewModel.MaxFeedbackPoints + 1d, TestName = "{m}(above maximum)")]
+    [TestCase(double.MaxValue, TestName = "{m}(max double)")]
+    public void InvalidFeedbackPointCounts_PreserveSavedCount(double invalidCount)
+    {
+        var viewModel = CreateViewModel();
+
+        _settingsPage.CountOfFeedbackPoints = invalidCount;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_settings.Counter.CountOfFeedbackPoints, Is.EqualTo(7));
+            Assert.That(_settingsPage.CountOfFeedbackPoints, Is.EqualTo(7));
+            Assert.That(viewModel.Statistics, Has.Count.EqualTo(7));
+        }
+
+        _settingsPage.CountOfFeedbackPoints = 5;
+        Assert.That(_settings.Counter.CountOfFeedbackPoints, Is.EqualTo(5));
+    }
+
     private static Mock<ILogger<InPortCounterViewModel>> CreateWarningLogger(TaskCompletionSource<Exception?> logged)
     {
         var logger = new Mock<ILogger<InPortCounterViewModel>>();

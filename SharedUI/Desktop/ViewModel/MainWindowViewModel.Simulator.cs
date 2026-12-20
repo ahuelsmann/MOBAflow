@@ -69,9 +69,19 @@ public partial class MainWindowViewModel
     public partial string Z21SimulatorAnnouncement { get; private set; } = string.Empty;
 
     /// <summary>Gets the name screen readers announce for the Z21 status; the simulated Z21 is named first.</summary>
-    public string Z21StatusAccessibleName => NamesTheZ21Simulated
-        ? $"Simulated Z21, no hardware: {StatusText}"
-        : $"Z21: {StatusText}";
+    public string Z21StatusAccessibleName
+    {
+        get
+        {
+            var status = EffectiveZ21StatusText;
+            var baseName = NamesTheZ21Simulated
+                ? $"Simulated Z21, no hardware: {status}"
+                : $"Z21: {status}";
+            return HasTrackPowerCommandError && !status.StartsWith("Track power error:", StringComparison.OrdinalIgnoreCase)
+                ? $"{baseName}, {TrackPowerCommandErrorDetail}"
+                : baseName;
+        }
+    }
 
     /// <summary>The runtime reports "-" until the Z21 has answered the serial number request.</summary>
     private const string SerialNumberNotYetKnown = "-";

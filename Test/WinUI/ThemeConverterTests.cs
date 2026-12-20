@@ -52,6 +52,26 @@ internal sealed class ThemeConverterTests
         Assert.That(OperatingStateToBrushConverter.ResolveResourceKey(role, state), Is.EqualTo(expectedKey));
     }
 
+    [TestCase("Background", TrackPowerStateKind.Unknown, "SystemFillColorNeutralBackgroundBrush", TestName = "{m}(Background, Unknown)")]
+    [TestCase("Border", TrackPowerStateKind.Unknown, "ControlStrokeColorDefaultBrush", TestName = "{m}(Border, Unknown)")]
+    [TestCase("Foreground", TrackPowerStateKind.Unknown, "TextFillColorSecondaryBrush", TestName = "{m}(Foreground, Unknown)")]
+    [TestCase("Background", TrackPowerStateKind.Off, "SystemFillColorNeutralBackgroundBrush", TestName = "{m}(Background, Off)")]
+    [TestCase("Border", TrackPowerStateKind.Off, "ControlStrokeColorDefaultBrush", TestName = "{m}(Border, Off)")]
+    [TestCase("Foreground", TrackPowerStateKind.Off, "TextFillColorSecondaryBrush", TestName = "{m}(Foreground, Off)")]
+    [TestCase("Background", TrackPowerStateKind.On, "SystemFillColorSuccessBackgroundBrush", TestName = "{m}(Background, On)")]
+    [TestCase("Border", TrackPowerStateKind.On, "ControlStrokeColorDefaultBrush", TestName = "{m}(Border, On)")]
+    [TestCase("Foreground", TrackPowerStateKind.On, "SystemFillColorSuccessBrush", TestName = "{m}(Foreground, On)")]
+    [TestCase("Background", TrackPowerStateKind.ShortCircuit, "SystemFillColorCriticalBackgroundBrush", TestName = "{m}(Background, ShortCircuit)")]
+    [TestCase("Border", TrackPowerStateKind.ShortCircuit, "SystemFillColorCriticalBrush", TestName = "{m}(Border, ShortCircuit)")]
+    [TestCase("Foreground", TrackPowerStateKind.ShortCircuit, "SystemFillColorCriticalBrush", TestName = "{m}(Foreground, ShortCircuit)")]
+    public void TrackPowerToBrushConverter_ResolveResourceKey_MapsRoleAndState(
+        string role,
+        TrackPowerStateKind state,
+        string expectedKey)
+    {
+        Assert.That(TrackPowerToBrushConverter.ResolveResourceKey(role, state), Is.EqualTo(expectedKey));
+    }
+
     [TestCase(OperatingStateKind.FailSafe, InfoBarSeverity.Error)]
     [TestCase(OperatingStateKind.Degraded, InfoBarSeverity.Warning)]
     [TestCase(OperatingStateKind.Normal, InfoBarSeverity.Success)]

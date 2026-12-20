@@ -4,6 +4,7 @@ namespace Moba.Test.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.Speech.Base;
 using Moq;
@@ -16,7 +17,7 @@ internal static class TestSettingsPages
         persistence.Setup(service => service.GetSettings()).Returns(settings);
         persistence.Setup(service => service.SaveSettingsAsync(settings)).Returns(Task.CompletedTask);
         return new SettingsPageViewModel(settings, persistence.Object, TestLayouts.Create(persistence.Object), dispatcher,
-            NullLogger<SettingsPageViewModel>.Instance, NoFeatureToggles(), new NullSpeechOutput());
+            NullLogger<SettingsPageViewModel>.Instance, NoFeatureToggles(), new NullSpeechOutput(), new NullDialogService());
     }
 
     /// <summary>A host without toggleable pages.</summary>

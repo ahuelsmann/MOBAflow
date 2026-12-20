@@ -325,45 +325,61 @@
 
         <!--  StatusBar (classic segmented layout)  -->
         <Grid
+            x:Name="StatusBarGrid"
             Grid.Row="3"
             MinHeight="32"
             Padding="10,0"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-            BorderThickness="0,1,0,0">
+            BorderThickness="0,1,0,0"
+            SizeChanged="StatusBarGrid_SizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="110" />
+                <ColumnDefinition Width="*" MinWidth="0" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <!--  Solution path  -->
-            <StackPanel
+            <Grid
                 Grid.Column="0"
                 Margin="0,0,8,0"
                 VerticalAlignment="Center"
-                Orientation="Horizontal"
-                Spacing="6">
+                ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
                 <TextBlock
+                    Grid.Column="0"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="Solution:" />
                 <TextBlock
+                    Grid.Column="1"
                     MaxWidth="520"
+                    HorizontalAlignment="Left"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="{x:Bind ViewModel.CurrentSolutionPath, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis"
                     ToolTipService.ToolTip="{x:Bind ViewModel.CurrentSolutionPath, Mode=OneWay}" />
-            </StackPanel>
+            </Grid>
 
             <!--  Operating state badge + Z21 status + Track Power  -->
             <StackPanel
+                x:Name="Z21StatusClusterPanel"
                 Grid.Column="1"
                 Margin="8,0,0,0"
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
+                SizeChanged="StatusBarContent_SizeChanged"
                 Spacing="6">
                 <Border
                     Width="1"
@@ -372,12 +388,9 @@
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <Border
                     x:Name="OperatingStateBadge"
-                    Padding="8,2"
-                    VerticalAlignment="Center"
                     Background="{x:Bind ResolveOperatingStateBadgeBackground(ViewModel.OperatingState), Mode=OneWay}"
                     BorderBrush="{x:Bind ResolveOperatingStateBadgeBorder(ViewModel.OperatingState), Mode=OneWay}"
-                    BorderThickness="1"
-                    CornerRadius="10"
+                    Style="{StaticResource StatusBarPillStyle}"
                     ToolTipService.ToolTip="{x:Bind ViewModel.OperatingStateTooltipText, Mode=OneWay}">
                     <StackPanel
                         VerticalAlignment="Center"
@@ -387,6 +400,7 @@
                             x:Name="OperatingStateBadgeIcon"
                             VerticalAlignment="Center"
                             AutomationProperties.AccessibilityView="Raw"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
                             FontSize="12"
                             Foreground="{x:Bind ResolveOperatingStateBadgeForeground(ViewModel.OperatingState), Mode=OneWay}"
                             Glyph="{x:Bind ViewModel.OperatingStateIconGlyph, Mode=OneWay}" />
@@ -402,70 +416,131 @@
                             Text="{x:Bind ViewModel.OperatingStateText, Mode=OneWay}" />
                     </StackPanel>
                 </Border>
-                <Image
-                    x:Name="Z21StatusIcon"
-                    Width="18"
-                    Height="18"
+                <local:CompactStatusHost
+                    x:Name="Z21CompactStatusHost"
                     VerticalAlignment="Center"
-                    Opacity="0.4"
-                    Source="ms-appx:///Assets/FunctionSymbols/dark/32/track_power.png" />
+                    AutomationProperties.AccessibilityView="Raw"
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="{x:Bind ViewModel.Z21StatusAccessibleName, Mode=OneWay}"
+                    IsTabStop="False"
+                    ToolTipService.ToolTip="{x:Bind ViewModel.Z21StatusTooltipText, Mode=OneWay}"
+                    UseSystemFocusVisuals="True">
+                    <FontIcon
+                        x:Name="Z21StatusIcon"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw"
+                        FontFamily="{StaticResource SymbolThemeFontFamily}"
+                        FontSize="14"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="&#xE968;"
+                        Opacity="0.4" />
+                </local:CompactStatusHost>
                 <TextBlock
+                    x:Name="Z21StatusText"
                     MaxWidth="150"
                     VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite"
                     AutomationProperties.Name="{x:Bind ViewModel.Z21StatusAccessibleName, Mode=OneWay}"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                    Text="{x:Bind ViewModel.Z21StatusDisplayText, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis"
-                    ToolTipService.ToolTip="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
+                    ToolTipService.ToolTip="{x:Bind ViewModel.Z21StatusTooltipText, Mode=OneWay}" />
                 <!--  #476: the simulated Z21 is never mistaken for hardware; the text carries the meaning, not the color.  -->
-                <!--  The status text's accessible name already says "Simulated Z21", so the tag text is Raw.  -->
+                <!--  The status text's accessible name already says "Simulated Z21", so the tag text is Raw while Z21StatusText is visible.  -->
                 <Border
+                    x:Name="SimulatedTag"
                     Style="{StaticResource SimulatedTagStyle}"
                     ToolTipService.ToolTip="The selected project uses the simulated Z21. No hardware is used."
                     Visibility="{x:Bind ViewModel.ShowSimulatedZ21Tag, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                         <FontIcon Style="{StaticResource SimulatedTagIconStyle}" />
                         <TextBlock
+                            x:Name="SimulatedTagText"
                             AutomationProperties.AccessibilityView="Raw"
+                            AutomationProperties.Name="Simulated Z21, no hardware"
                             Style="{StaticResource SimulatedTagTextStyle}"
                             Text="Simulated" />
                     </StackPanel>
                 </Border>
                 <Border
+                    x:Name="SimulatorOnlyTag"
                     Style="{StaticResource SimulatedTagStyle}"
                     ToolTipService.ToolTip="MOBAflow was started with --z21-simulator-only. Only the simulated Z21 can be used."
                     Visibility="{x:Bind ViewModel.IsSimulatorOnlyMode}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                         <FontIcon Style="{StaticResource SimulatedTagIconStyle}" />
-                        <TextBlock Style="{StaticResource SimulatedTagTextStyle}" Text="Simulator-only mode &#x2013; real Z21 blocked" />
+                        <TextBlock
+                            x:Name="SimulatorOnlyTagText"
+                            AutomationProperties.Name="Simulator-only mode &#x2013; real Z21 blocked"
+                            Style="{StaticResource SimulatedTagTextStyle}"
+                            Text="Simulator-only mode &#x2013; real Z21 blocked"
+                            TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </Border>
-                <TextBlock
-                    Margin="6,0,0,0"
-                    VerticalAlignment="Center"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="Track Power" />
+            </StackPanel>
+
+            <!--  Track power status + switch  -->
+            <StackPanel
+                x:Name="TrackPowerClusterPanel"
+                Grid.Column="2"
+                Margin="6,0,0,0"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                SizeChanged="StatusBarContent_SizeChanged"
+                Spacing="6">
+                <Border
+                    x:Name="TrackPowerBadge"
+                    Background="{x:Bind ResolveTrackPowerBadgeBackground(ViewModel.TrackPowerState), Mode=OneWay}"
+                    BorderBrush="{x:Bind ResolveTrackPowerBadgeBorder(ViewModel.TrackPowerState), Mode=OneWay}"
+                    Style="{StaticResource StatusBarPillStyle}"
+                    ToolTipService.ToolTip="{x:Bind ViewModel.TrackPowerTooltipText, Mode=OneWay}">
+                    <StackPanel
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="6">
+                        <FontIcon
+                            x:Name="TrackPowerBadgeIcon"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="12"
+                            Foreground="{x:Bind ResolveTrackPowerBadgeForeground(ViewModel.TrackPowerState), Mode=OneWay}"
+                            Glyph="{x:Bind ViewModel.TrackPowerIconGlyph, Mode=OneWay}" />
+                        <TextBlock
+                            x:Name="TrackPowerBadgeText"
+                            VerticalAlignment="Center"
+                            AutomationProperties.HelpText="{x:Bind ViewModel.TrackPowerTooltipText, Mode=OneWay}"
+                            AutomationProperties.LiveSetting="Polite"
+                            AutomationProperties.Name="{x:Bind ViewModel.TrackPowerAccessibleName, Mode=OneWay}"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="{x:Bind ResolveTrackPowerBadgeForeground(ViewModel.TrackPowerState), Mode=OneWay}"
+                            Text="{x:Bind ViewModel.TrackPowerStatusText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
                 <ToggleSwitch
+                    x:Name="TrackPowerToggleSwitch"
                     MinWidth="0"
                     Margin="0"
                     VerticalAlignment="Center"
                     AutomationProperties.AcceleratorKey="Ctrl+P"
                     AutomationProperties.HelpText="Switches track power on or off. Shortcut: Ctrl+P or F10"
                     AutomationProperties.Name="Track Power"
-                    IsEnabled="{x:Bind ViewModel.IsOperationalControlEnabled, Mode=OneWay}"
-                    IsOn="{x:Bind ViewModel.IsTrackPowerOn, Mode=OneWay}"
+                    IsEnabled="{x:Bind ViewModel.IsTrackPowerControlEnabled, Mode=OneWay}"
                     OffContent="{x:Null}"
                     OnContent="{x:Null}"
                     Toggled="TrackPower_Toggled"
-                    ToolTipService.ToolTip="Track power (Ctrl+P or F10)" />
+                    ToolTipService.ToolTip="{x:Bind ViewModel.TrackPowerTooltipText, Mode=OneWay}" />
             </StackPanel>
 
             <!--  REST API status  -->
             <StackPanel
-                Grid.Column="2"
+                x:Name="RestApiStatusPanel"
+                Grid.Column="3"
                 Margin="8,0,0,0"
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
+                SizeChanged="StatusBarContent_SizeChanged"
                 Spacing="6">
                 <Border
                     Width="1"
@@ -487,12 +562,15 @@
 
             <!--  Speech selection + health status  -->
             <StackPanel
-                Grid.Column="3"
+                x:Name="SpeechStatusPanel"
+                Grid.Column="4"
                 Margin="8,0,0,0"
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
+                SizeChanged="StatusBarContent_SizeChanged"
                 Spacing="6">
                 <Border
+                    x:Name="SpeechStatusDivider"
                     Width="1"
                     Height="16"
                     Margin="0,0,4,0"
@@ -502,6 +580,7 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="Speech:" />
                 <DropDownButton
+                    x:Name="SpeechProviderDropDownButton"
                     MaxWidth="112"
                     Padding="8,4"
                     VerticalAlignment="Center"
@@ -532,14 +611,25 @@
                         </MenuFlyout>
                     </DropDownButton.Flyout>
                 </DropDownButton>
-                <FontIcon
-                    x:Name="SpeechHealthFontIcon"
+                <local:CompactStatusHost
+                    x:Name="SpeechCompactHealthHost"
                     VerticalAlignment="Center"
                     AutomationProperties.AccessibilityView="Raw"
-                    FontSize="14"
-                    Foreground="{x:Bind ResolveSpeechHealthBrush(ViewModel.SystemStatus.SpeechHealthColor), Mode=OneWay}"
-                    Glyph="{x:Bind ViewModel.SystemStatus.SpeechHealthIcon, Mode=OneWay}" />
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="{x:Bind ViewModel.SystemStatus.SpeechStatusDisplayText, Mode=OneWay}"
+                    IsTabStop="False"
+                    ToolTipService.ToolTip="{x:Bind ViewModel.SystemStatus.SpeechStatusDisplayText, Mode=OneWay}"
+                    UseSystemFocusVisuals="True">
+                    <FontIcon
+                        x:Name="SpeechHealthFontIcon"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw"
+                        FontSize="14"
+                        Foreground="{x:Bind ResolveSpeechHealthBrush(ViewModel.SystemStatus.SpeechHealthColor), Mode=OneWay}"
+                        Glyph="{x:Bind ViewModel.SystemStatus.SpeechHealthIcon, Mode=OneWay}" />
+                </local:CompactStatusHost>
                 <TextBlock
+                    x:Name="SpeechStatusDisplayTextBlock"
                     MaxWidth="190"
                     VerticalAlignment="Center"
                     AutomationProperties.LiveSetting="Polite"

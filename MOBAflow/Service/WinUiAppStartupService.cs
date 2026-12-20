@@ -75,7 +75,7 @@ internal sealed class WinUiAppStartupService
             mainWindow,
             services.GetRequiredService<SharedUI.TrainControl.TrainControlViewModel>().EmergencyStopCommand,
             mainWindow.ViewModel.SetTrackPowerCommand,
-            () => mainWindow.ViewModel.IsTrackPowerOn);
+            () => mainWindow.ViewModel.PendingOrReportedTrackPowerOn);
 
         var shutdownCoordinator = new WinUiShutdownCoordinator(
             mainWindow.PrepareForShutdownAsync,

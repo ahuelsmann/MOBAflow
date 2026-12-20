@@ -6,6 +6,7 @@ using Moba.Backend.Simulation;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
 using Moba.Speech.Base;
 using Moba.Test.Helpers;
 using Moq;
@@ -168,7 +169,7 @@ internal static class SettingsPageViewModelDeveloperTests
         persistence.Setup(service => service.SaveSettingsAsync(settings)).Returns(Task.CompletedTask);
         var viewModel = new SettingsPageViewModel(settings, persistence.Object, TestLayouts.Create(persistence.Object),
             ImmediateUiDispatcher.Instance, NullLogger<SettingsPageViewModel>.Instance, TestSettingsPages.NoFeatureToggles(),
-            new NullSpeechOutput())
+            new NullSpeechOutput(), new NullDialogService())
         {
             ActiveZ21TransportPolicy = policy
         };

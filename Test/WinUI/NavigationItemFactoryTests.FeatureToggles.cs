@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.Speech.Base;
 using Moba.Test.Helpers;
@@ -59,7 +60,8 @@ internal sealed partial class NavigationItemFactoryTests
             dispatcher.Object,
             NullLogger<SettingsPageViewModel>.Instance,
             provider,
-            new NullSpeechOutput());
+            new NullSpeechOutput(),
+            new NullDialogService());
 
         NavigationMenuVisibility? latestVisibility = MainWindowNavigationBootstrapper.ComputeMenuVisibility(pages, settings.FeatureToggles);
         var notificationCount = 0;

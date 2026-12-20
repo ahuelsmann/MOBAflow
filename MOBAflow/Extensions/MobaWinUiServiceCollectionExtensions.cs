@@ -450,6 +450,7 @@ public static class MobaWinUiServiceCollectionExtensions
             sp.GetRequiredService<ILogger<SettingsPageViewModel>>(),
             sp.GetRequiredService<IFeatureTogglePageProvider>(),
             sp.GetRequiredService<ISpeechOutput>(),
+            sp.GetRequiredService<IDialogService>(),
             sp.GetServices<ISpeechProvider>(),
             sp.GetRequiredService<ISpeechCredentialStore>())
         {

@@ -429,14 +429,53 @@
                 </Expander.HeaderTemplate>
                 <StackPanel Padding="56,16,0,16" Spacing="16">
 
-                    <!--  Target Lap Count  -->
+                    <!--  Feedback Points & Target Lap Count  -->
                     <NumberBox
-                        Width="200"
+                        x:Name="FeedbackPointsNumberBox"
+                        MinWidth="200"
+                        MaxWidth="320"
                         HorizontalAlignment="Left"
+                        AutomationProperties.HelpText="Supported range: whole number from 0 to 2048."
+                        AutomationProperties.Name="Global Number of Feedback Points"
+                        Header="Number of Feedback Points"
+                        SpinButtonPlacementMode="Inline"
+                        ToolTipService.ToolTip="Global feedback-point limit for new and active projects (InPorts 1–N)"
+                        ValidationMode="Disabled"
+                        ValueChanged="FeedbackPointsNumberBox_ValueChanged"
+                        Value="{x:Bind ViewModel.SettingsPage.CountOfFeedbackPoints, Mode=OneWay}">
+                        <NumberBox.Description>
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="Global feedback-point limit (InPorts 1–N). Lowering deletes higher InPorts and saved counters in active projects and when closed projects reopen."
+                                TextWrapping="Wrap" />
+                        </NumberBox.Description>
+                    </NumberBox>
+                    <TextBlock
+                        x:Name="FeedbackPointsErrorText"
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+
+                    <NumberBox
+                        x:Name="TargetLapCountNumberBox"
+                        MinWidth="200"
+                        MaxWidth="320"
+                        HorizontalAlignment="Left"
+                        AutomationProperties.Name="Target Lap Count"
                         Header="Target Lap Count"
                         Minimum="1"
                         SpinButtonPlacementMode="Inline"
-                        Value="{x:Bind Counters.GlobalTargetLapCount, Mode=TwoWay}" />
+                        ToolTipService.ToolTip="Target number of laps per feedback point"
+                        Value="{x:Bind Counters.GlobalTargetLapCount, Mode=TwoWay}">
+                        <NumberBox.Description>
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="Target laps per feedback point"
+                                TextWrapping="Wrap" />
+                        </NumberBox.Description>
+                    </NumberBox>
 
                     <!--  Timer Filter Settings  -->
                     <StackPanel Spacing="12">

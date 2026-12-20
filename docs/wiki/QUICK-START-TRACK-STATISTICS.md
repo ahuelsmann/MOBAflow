@@ -10,10 +10,17 @@ MOBAsmart, use **Lap Counter Setup** on the Counter tab.
 
 Set:
 
-- the number of feedback points to display;
+- the number of feedback points (`0–2048` on Desktop);
 - the target lap count;
 - whether duplicate-event timer filtering is enabled; and
 - the filter interval.
+
+> [!NOTE]
+> On MOBAflow Desktop, **Number of Feedback Points** edits the same shared
+> global limit (`0–2048`) from both **Overview → Counter Settings** and
+> **Settings**. Lowering that limit asks for confirmation because active
+> projects immediately delete higher InPorts and saved lap counters, and closed
+> projects prune those InPorts if reopened while the limit stays lowered.
 
 Changes are persisted automatically; there is no separate Save button.
 

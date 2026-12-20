@@ -24,6 +24,17 @@ public enum OperatingStateKind
 }
 
 /// <summary>
+/// High-level track-power states for the desktop shell status bar pill.
+/// </summary>
+public enum TrackPowerStateKind
+{
+    Unknown,
+    Off,
+    On,
+    ShortCircuit
+}
+
+/// <summary>
 /// MainWindowViewModel - shell-wide operating state and fail-safe UI logic.
 /// Aggregates subsystem status into a single operator-facing state for the status bar and InfoBar.
 /// </summary>
@@ -119,6 +130,47 @@ public partial class MainWindowViewModel
     private bool _isOperationalControlEnabled;
 
     /// <summary>
+    /// True when the user can toggle track power from the status bar switch or shortcuts.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsTrackPowerControlEnabled { get; private set; }
+
+    /// <summary>
+    /// Visual switch position for the status bar toggle: reflects connected track-power telemetry.
+    /// </summary>
+    public bool IsTrackPowerSwitchOn => IsConnected && IsTrackPowerOn;
+
+    /// <summary>
+    /// Current semantic state of the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial TrackPowerStateKind TrackPowerState { get; private set; } = TrackPowerStateKind.Unknown;
+
+    /// <summary>
+    /// Short operator-facing label shown in the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerStatusText { get; private set; } = "Power: N/A";
+
+    /// <summary>
+    /// Fluent glyph shown in the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerIconGlyph { get; private set; } = "\uE945";
+
+    /// <summary>
+    /// Screen-reader accessible name for the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerAccessibleName { get; private set; } = "Track power: Unknown (Z21 disconnected)";
+
+    /// <summary>
+    /// Tooltip text for the status bar Track Power pill and switch.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerTooltipText { get; private set; } = "Track power state is unknown while the Z21 is disconnected";
+
+    /// <summary>
     /// Clears the latched fail-safe state after the connection has recovered.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanAcknowledgeOperatingState))]
@@ -211,7 +263,7 @@ public partial class MainWindowViewModel
         SafeNotifyCanExecuteChanged(() => AcknowledgeOperatingStateCommand.NotifyCanExecuteChanged());
     }
 
-    partial void OnIsOperationalControlEnabledChanged(bool value)
+    partial void OnIsTrackPowerControlEnabledChanged(bool value)
     {
         _ = value;
 
@@ -263,6 +315,25 @@ public partial class MainWindowViewModel
         OperatingStateInfoBarMessage = presentation.InfoBarMessage;
         IsFailSafeActive = presentation.IsFailSafeActive;
         IsOperationalControlEnabled = presentation.IsOperationalControlEnabled;
+        IsTrackPowerControlEnabled = presentation.IsOperationalControlEnabled;
         OperatingStateTooltipText = presentation.TooltipText;
+
+        var trackPowerPresentation = OperatingStateEvaluator.EvaluateTrackPower(
+            IsConnected,
+            IsTrackPowerOn,
+            _isShortCircuitActive);
+        TrackPowerState = trackPowerPresentation.State;
+        TrackPowerIconGlyph = trackPowerPresentation.IconGlyph;
+        TrackPowerTooltipText = trackPowerPresentation.TooltipText;
+        TrackPowerStatusText = trackPowerPresentation.StatusText;
+        // Raise TrackPowerAccessibleName after StatusText/TooltipText so live-region announcements read current values.
+        TrackPowerAccessibleName = trackPowerPresentation.AccessibleName;
     }
+
+    /// <summary>
+    /// Updates <see cref="SettingsPageViewModel.CountOfFeedbackPoints"/>, asking for confirmation before
+    /// lowering the global limit because active project counter stores immediately prune and save removed InPorts.
+    /// </summary>
+    public Task<bool> TryUpdateFeedbackPointCountAsync(int newCount) =>
+        SettingsPage.TryUpdateFeedbackPointCountAsync(newCount, _dialogService);
 }

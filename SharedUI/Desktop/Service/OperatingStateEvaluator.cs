@@ -151,6 +151,65 @@ public static class OperatingStateEvaluator
             TooltipText = tooltipText
         };
     }
+
+    /// <summary>
+    /// Evaluates the status-bar Track Power pill presentation from connection,
+    /// track-power, and short-circuit flags.
+    /// </summary>
+    public static TrackPowerPresentation EvaluateTrackPower(
+        bool isConnected,
+        bool isTrackPowerOn,
+        bool isShortCircuitActive)
+    {
+        if (!isConnected)
+        {
+            return new TrackPowerPresentation
+            {
+                State = TrackPowerStateKind.Unknown,
+                StatusText = "Power: N/A",
+                IconGlyph = "\uE945",
+                AccessibleName = "Track power: Unknown (Z21 disconnected)",
+                TooltipText = "Track power state is unknown while the Z21 is disconnected"
+            };
+        }
+
+        if (isShortCircuitActive)
+        {
+            return new TrackPowerPresentation
+            {
+                State = TrackPowerStateKind.ShortCircuit,
+                StatusText = "Short Circuit",
+                IconGlyph = "\uEA39",
+                AccessibleName = isTrackPowerOn
+                    ? "Track power: Short circuit detected (track power on)"
+                    : "Track power: Short circuit detected (track power off)",
+                TooltipText = isTrackPowerOn
+                    ? "Short circuit detected while track power is still reported on (Ctrl+P or F10)"
+                    : "Short circuit detected; track power is off (Ctrl+P or F10)"
+            };
+        }
+
+        if (isTrackPowerOn)
+        {
+            return new TrackPowerPresentation
+            {
+                State = TrackPowerStateKind.On,
+                StatusText = "Power: On",
+                IconGlyph = "\uE945",
+                AccessibleName = "Track power: On",
+                TooltipText = "Track power is on (Ctrl+P or F10)"
+            };
+        }
+
+        return new TrackPowerPresentation
+        {
+            State = TrackPowerStateKind.Off,
+            StatusText = "Power: Off",
+            IconGlyph = "\uE945",
+            AccessibleName = "Track power: Off",
+            TooltipText = "Track power is off (Ctrl+P or F10)"
+        };
+    }
 }
 
 /// <summary>
@@ -191,5 +250,17 @@ public sealed class OperatingStatePresentation
     public string InfoBarMessage { get; init; } = string.Empty;
     public bool IsFailSafeActive { get; init; }
     public bool IsOperationalControlEnabled { get; init; }
+    public string TooltipText { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// Operator-facing Track Power pill presentation for the desktop shell status bar.
+/// </summary>
+public sealed class TrackPowerPresentation
+{
+    public TrackPowerStateKind State { get; init; }
+    public string StatusText { get; init; } = string.Empty;
+    public string IconGlyph { get; init; } = string.Empty;
+    public string AccessibleName { get; init; } = string.Empty;
     public string TooltipText { get; init; } = string.Empty;
 }

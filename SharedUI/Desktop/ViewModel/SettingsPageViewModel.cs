@@ -9,7 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Interface;
 using Moba.SharedUI.Desktop.Service;
 using CommunityToolkit.Mvvm.Input;
-
+using Moba.SharedUI.Service;
 using Microsoft.Extensions.Logging;
 
 using Speech.Base;
@@ -36,6 +36,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     private readonly ISpeechOutput _speechOutput;
     private readonly List<ISpeechProvider> _speechProviders;
     private readonly ISpeechCredentialStore _credentialStore;
+    private readonly IDialogService _dialogService;
     private int _capabilityRequestVersion;
 
     /// <summary>Creates shared settings presentation state with host-provided persistence and speech integration.</summary>
@@ -45,6 +46,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     /// <param name="logger">Logger for persistence and speech test failures.</param>
     /// <param name="featureTogglePageProvider">Pages that can be switched on and off in Settings.</param>
     /// <param name="speechOutput">Speaks the speech test message with the current provider and options.</param>
+    /// <param name="dialogService">Confirms destructive feedback-point reductions; pass <see cref="NullDialogService"/> in non-interactive hosts.</param>
     /// <param name="speechProviders">Registered synthesis providers; null lists the built-in provider IDs without capability checks.</param>
     /// <param name="credentialStore">Operating-system store for the Azure subscription key; null disables key storage.</param>
     public SettingsPageViewModel(
@@ -55,6 +57,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         ILogger<SettingsPageViewModel> logger,
         IFeatureTogglePageProvider featureTogglePageProvider,
         ISpeechOutput speechOutput,
+        IDialogService dialogService,
         IEnumerable<ISpeechProvider>? speechProviders = null,
         ISpeechCredentialStore? credentialStore = null)
     {
@@ -65,6 +68,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(featureTogglePageProvider);
         ArgumentNullException.ThrowIfNull(speechOutput);
+        ArgumentNullException.ThrowIfNull(dialogService);
         _settings = settings;
         _settingsService = settingsService;
         _z21SimulatorEnabledAtStart = settings.Z21.Simulator.Enabled;
@@ -75,6 +79,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         _speechOutput = speechOutput;
         _speechProviders = speechProviders?.ToList() ?? [];
         _credentialStore = credentialStore ?? new NullSpeechCredentialStore();
+        _dialogService = dialogService;
         InitializeSpeechProviders(speechProviders is not null);
         InitializeFeatureToggleItems();
         RefreshAzureApiKeyState();
@@ -106,6 +111,17 @@ public sealed partial class SettingsPageViewModel : ObservableObject
 
     /// <summary>Raised only after the configured feedback point count actually changes.</summary>
     public event EventHandler? FeedbackPointCountChanged;
+
+    /// <summary>Raised when a settings reset begins so UI editors immediately cancel queued pre-reset edits.</summary>
+    public event EventHandler? SettingsResetting;
+
+    /// <summary>Raised when settings are reset to defaults so UI editors clear stale drafts and validation errors.</summary>
+    public event EventHandler? SettingsResetToDefaults;
+
+    /// <summary>True while <see cref="ResetToDefaultsCommand"/> is resetting persisted settings.</summary>
+    public bool IsResettingToDefaults { get; private set; }
+
+    private int _settingsResetGeneration;
 
     /// <summary>Raised when one or more toggleable pages change availability.</summary>
     public event EventHandler? FeatureTogglesChanged;
@@ -856,6 +872,11 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Practical upper bound for configured feedback points to prevent excessive synchronous counter allocation.
+    /// </summary>
+    public const int MaxFeedbackPoints = 2048;
+
+    /// <summary>
     /// Gets or sets the configured number of feedback points used for lap counting statistics.
     /// </summary>
     public double CountOfFeedbackPoints
@@ -863,8 +884,9 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         get => _settings.Counter.CountOfFeedbackPoints;
         set
         {
-            // A cleared NumberBox reports NaN, which would convert to zero and remove every saved counter.
-            if (!double.IsFinite(value) || value < 0)
+            // A cleared NumberBox reports NaN, which would convert to zero and remove every saved counter;
+            // overly large values would allocate millions of InPort counter entries synchronously.
+            if (!double.IsFinite(value) || value < 0 || value > MaxFeedbackPoints || value != Math.Truncate(value))
             {
                 OnPropertyChanged();
                 return;
@@ -879,6 +901,49 @@ public sealed partial class SettingsPageViewModel : ObservableObject
                 FeedbackPointCountChanged?.Invoke(this, EventArgs.Empty);
             }
         }
+    }
+
+    /// <summary>
+    /// Updates <see cref="CountOfFeedbackPoints"/> from UI editors, asking for confirmation before
+    /// lowering the global limit because active project counter stores immediately prune and save removed InPorts.
+    /// </summary>
+    public async Task<bool> TryUpdateFeedbackPointCountAsync(int newCount, IDialogService? dialogServiceOverride = null)
+    {
+        if (IsResettingToDefaults || newCount is < 0 or > MaxFeedbackPoints)
+        {
+            return false;
+        }
+
+        var resetGeneration = _settingsResetGeneration;
+        var currentCount = (int)CountOfFeedbackPoints;
+        if (newCount == currentCount)
+        {
+            return true;
+        }
+
+        if (newCount < currentCount)
+        {
+            var dialogService = dialogServiceOverride ?? _dialogService;
+            var removedRange = currentCount == newCount + 1
+                ? $"InPort {currentCount}"
+                : $"InPorts {newCount + 1}–{currentCount}";
+            var confirmed = await dialogService.ShowConfirmationAsync(
+                "Reduce Feedback Points?",
+                $"Lowering feedback points from {currentCount} to {newCount} updates the global InPort limit: active projects immediately delete saved lap counts and timing history for {removedRange}, and closed projects will prune those InPorts if reopened while the limit remains lowered. Continue?",
+                confirmButtonText: "Delete & Update",
+                cancelButtonText: "Cancel",
+                isCancelDefault: true).ConfigureAwait(true);
+            if (!confirmed
+                || IsResettingToDefaults
+                || resetGeneration != _settingsResetGeneration
+                || (int)CountOfFeedbackPoints != currentCount)
+            {
+                return false;
+            }
+        }
+
+        CountOfFeedbackPoints = newCount;
+        return true;
     }
 
     #endregion
@@ -1394,11 +1459,16 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     [RelayCommand]
     private async Task ResetToDefaultsAsync()
     {
+        _settingsResetGeneration++;
+        IsResettingToDefaults = true;
+        SettingsResetting?.Invoke(this, EventArgs.Empty);
         try
         {
             ShowErrorMessage = false;
             var availabilityBeforeReset = CaptureToggleablePageAvailabilities();
+            var feedbackPointCountBeforeReset = _settings.Counter.CountOfFeedbackPoints;
             await _settingsService.ResetToDefaultsAsync().ConfigureAwait(true);
+            IsResettingToDefaults = false;
 
             // Notify all settings properties changed
             OnPropertyChanged(nameof(DisplayIpAddress));
@@ -1431,7 +1501,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject
             OnPropertyChanged(nameof(RestApiPort));
             OnPropertyChanged(nameof(HealthCheckEnabled));
             OnPropertyChanged(nameof(HealthCheckIntervalSeconds));
+            SettingsResetToDefaults?.Invoke(this, EventArgs.Empty);
             OnPropertyChanged(nameof(CountOfFeedbackPoints));
+            if (_settings.Counter.CountOfFeedbackPoints != feedbackPointCountBeforeReset)
+            {
+                FeedbackPointCountChanged?.Invoke(this, EventArgs.Empty);
+            }
 
             FeatureToggleRegistry.Normalize(_settings.FeatureToggles);
             RefreshFeatureToggleItems();
@@ -1448,6 +1523,10 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         {
             ErrorMessage = ex.Message;
             ShowErrorMessage = true;
+        }
+        finally
+        {
+            IsResettingToDefaults = false;
         }
     }
 

@@ -4,6 +4,7 @@ namespace Moba.Test.SharedUI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moba.SharedUI.Configuration;
 using Moba.SharedUI.Interface;
+using Moba.SharedUI.Service;
 using Moba.SharedUI.Desktop.Service;
 using Moba.SharedUI.Desktop.ViewModel;
 using Moba.Speech.Base;
@@ -102,6 +103,7 @@ internal sealed class SettingsPageViewModelTests
         viewModel.FeedbackPointCountChanged += (_, _) => changes++;
         viewModel.CountOfFeedbackPoints = double.NaN;
         viewModel.CountOfFeedbackPoints = -1;
+        viewModel.CountOfFeedbackPoints = SettingsPageViewModel.MaxFeedbackPoints + 1;
         viewModel.CountOfFeedbackPoints = 7;
         viewModel.CountOfFeedbackPoints = 3;
 
@@ -109,6 +111,104 @@ internal sealed class SettingsPageViewModelTests
         {
             Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(3));
             Assert.That(changes, Is.EqualTo(1));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(settings), Times.Once);
+    }
+
+    [Test]
+    public async Task TryUpdateFeedbackPointCountAsync_UsesConfirmationDialogForReductionsAcrossEditors()
+    {
+        var dialogService = new Mock<IDialogService>();
+        dialogService
+            .Setup(service => service.ShowConfirmationAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<bool>()))
+            .ReturnsAsync(false);
+
+        var (viewModel, settings, persistence, _) = Create(dialogService: dialogService.Object);
+        settings.Counter.CountOfFeedbackPoints = 5;
+
+        var declined = await viewModel.TryUpdateFeedbackPointCountAsync(2).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(declined, Is.False);
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(5));
+        }
+
+        var increased = await viewModel.TryUpdateFeedbackPointCountAsync(8).ConfigureAwait(false);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(increased, Is.True);
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(8));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(settings), Times.Once);
+    }
+
+    [Test]
+    public async Task TryUpdateFeedbackPointCountAsync_AbortsPreResetConfirmationWhenResetRuns()
+    {
+        var dialogTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogService = new Mock<IDialogService>();
+        dialogService
+            .Setup(service => service.ShowConfirmationAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<bool>()))
+            .Returns(dialogTcs.Task);
+
+        var (viewModel, settings, persistence, _) = Create(dialogService: dialogService.Object);
+        settings.Counter.CountOfFeedbackPoints = 5;
+        persistence.Setup(service => service.ResetToDefaultsAsync())
+            .Callback(() => settings.Counter.CountOfFeedbackPoints = new UiSettings().Counter.CountOfFeedbackPoints)
+            .Returns(Task.CompletedTask);
+        var resettingCount = 0;
+        viewModel.SettingsResetting += (_, _) => resettingCount++;
+
+        var pendingEdit = viewModel.TryUpdateFeedbackPointCountAsync(2);
+        await viewModel.ResetToDefaultsCommand.ExecuteAsync(null).ConfigureAwait(false);
+        dialogTcs.SetResult(true);
+        var applied = await pendingEdit.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(resettingCount, Is.EqualTo(1));
+            Assert.That(applied, Is.False);
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(new UiSettings().Counter.CountOfFeedbackPoints));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(It.IsAny<UiSettings>()), Times.Never);
+    }
+
+    [Test]
+    public async Task TryUpdateFeedbackPointCountAsync_AbortsStaleConfirmationWhenCountChangesWhilePending()
+    {
+        var dialogTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogService = new Mock<IDialogService>();
+        dialogService
+            .Setup(service => service.ShowConfirmationAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<bool>()))
+            .Returns(dialogTcs.Task);
+
+        var (viewModel, settings, persistence, _) = Create(dialogService: dialogService.Object);
+        settings.Counter.CountOfFeedbackPoints = 7;
+
+        var pendingEdit = viewModel.TryUpdateFeedbackPointCountAsync(5);
+        viewModel.CountOfFeedbackPoints = 9;
+        dialogTcs.SetResult(true);
+        var applied = await pendingEdit.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(applied, Is.False);
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(9));
         }
         persistence.Verify(service => service.SaveSettingsAsync(settings), Times.Once);
     }
@@ -176,7 +276,8 @@ internal sealed class SettingsPageViewModelTests
             dispatcher.Object,
             NullLogger<SettingsPageViewModel>.Instance,
             provider.Object,
-            new NullSpeechOutput());
+            new NullSpeechOutput(),
+            new NullDialogService());
         var toggleEvents = 0;
         viewModel.FeatureTogglesChanged += (_, _) => toggleEvents++;
 
@@ -380,6 +481,28 @@ internal sealed class SettingsPageViewModelTests
     }
 
     [Test]
+    public async Task ResetDefaults_RaisesFeedbackPointCountChangedWithoutExtraSaveWhenCountChanges()
+    {
+        var (viewModel, settings, persistence, _) = Create();
+        viewModel.CountOfFeedbackPoints = 4;
+        persistence.Invocations.Clear();
+        var countChangedEvents = 0;
+        viewModel.FeedbackPointCountChanged += (_, _) => countChangedEvents++;
+        persistence.Setup(service => service.ResetToDefaultsAsync())
+            .Callback(() => settings.Counter.CountOfFeedbackPoints = new UiSettings().Counter.CountOfFeedbackPoints)
+            .Returns(Task.CompletedTask);
+
+        await viewModel.ResetToDefaultsCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(new UiSettings().Counter.CountOfFeedbackPoints));
+            Assert.That(countChangedEvents, Is.EqualTo(1));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(It.IsAny<UiSettings>()), Times.Never);
+    }
+
+    [Test]
     public async Task ResetDefaultsDoesNotRaiseFeatureTogglesChangedWhenAlreadyAtDefaults()
     {
         var provider = new Mock<IFeatureTogglePageProvider>();
@@ -388,11 +511,17 @@ internal sealed class SettingsPageViewModelTests
         var (viewModel, _, persistence, _) = Create(provider: provider.Object);
         var toggleEvents = 0;
         viewModel.FeatureTogglesChanged += (_, _) => toggleEvents++;
+        var resetEvents = 0;
+        viewModel.SettingsResetToDefaults += (_, _) => resetEvents++;
         persistence.Setup(service => service.ResetToDefaultsAsync()).Returns(Task.CompletedTask);
 
         await viewModel.ResetToDefaultsCommand.ExecuteAsync(null).ConfigureAwait(false);
 
-        Assert.That(toggleEvents, Is.Zero);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(toggleEvents, Is.Zero);
+            Assert.That(resetEvents, Is.EqualTo(1));
+        }
     }
 
     [Test]
@@ -873,10 +1002,10 @@ internal sealed class SettingsPageViewModelTests
     private static (SettingsPageViewModel ViewModel, UiSettings Settings, Mock<ISettingsService> Persistence, Mock<IUiDispatcher> Dispatcher)
         Create(ISpeechOutput? speech = null, IFeatureTogglePageProvider? provider = null,
             IEnumerable<ISpeechProvider>? speechProviders = null, ISpeechCredentialStore? credentialStore = null,
-            Action<UiSettings>? configure = null)
+            Action<UiSettings>? configure = null, IDialogService? dialogService = null)
     {
         var (viewModel, settings, persistence, dispatcher, _) =
-            CreateWithLayout(speech, provider, speechProviders, credentialStore, configure);
+            CreateWithLayout(speech, provider, speechProviders, credentialStore, configure, dialogService);
         return (viewModel, settings, persistence, dispatcher);
     }
 
@@ -888,7 +1017,7 @@ internal sealed class SettingsPageViewModelTests
         LayoutPersistenceService Layout)
         CreateWithLayout(ISpeechOutput? speech = null, IFeatureTogglePageProvider? provider = null,
             IEnumerable<ISpeechProvider>? speechProviders = null, ISpeechCredentialStore? credentialStore = null,
-            Action<UiSettings>? configure = null)
+            Action<UiSettings>? configure = null, IDialogService? dialogService = null)
     {
         var settings = new UiSettings();
         configure?.Invoke(settings);
@@ -900,7 +1029,7 @@ internal sealed class SettingsPageViewModelTests
         var layout = TestLayouts.Create(persistence.Object);
         var viewModel = new SettingsPageViewModel(settings, persistence.Object, layout, dispatcher.Object,
             NullLogger<SettingsPageViewModel>.Instance, provider ?? TestSettingsPages.NoFeatureToggles(),
-            speech ?? new NullSpeechOutput(), speechProviders, credentialStore);
+            speech ?? new NullSpeechOutput(), dialogService ?? new NullDialogService(), speechProviders, credentialStore);
         return (viewModel, settings, persistence, dispatcher, layout);
     }
 }

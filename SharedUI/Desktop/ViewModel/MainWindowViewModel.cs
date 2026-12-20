@@ -175,6 +175,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _isTrackPowerOn;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Z21StatusDisplayText))]
+    [NotifyPropertyChangedFor(nameof(Z21StatusTooltipText))]
     private string _statusText = "Disconnected";
 
     [ObservableProperty]
@@ -301,6 +303,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _isShuttingDown = true;
+        CancelInFlightTrackPowerCommands();
         if (_runGuard is not null)
         {
             _runGuard.DrainFailed -= OnTestbenchDrainFailed;

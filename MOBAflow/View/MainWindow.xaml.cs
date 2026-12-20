@@ -35,11 +35,23 @@ public sealed partial class MainWindow
     private readonly ILogger<MainWindow> _logger;
     private bool _isClosing;
     private bool _deferredUiStartupStarted;
+    private bool _isSyncingTrackPowerSwitch;
 
     // NEU: Window Activation Service für InputActivationListener
     private readonly WindowActivationService _windowActivationService;
     // ThemeSettings replaces AccessibilitySettings.HighContrastChanged, which throws 0x80070490 in WinUI 3 desktop windows.
     private ThemeSettings? _themeSettings;
+
+    private double _restApiStatusWidth = 110;
+    private double _speechStatusTextWidth = 190;
+    private double _speechRow0ChromeWidth = 19;
+    private double _z21StatusTextWidth = 136;
+    private double _simulatorOnlyFullWidth;
+    private double _simulatorOnlyLabelDelta;
+    private string _lastCompactSpeechAnnouncement = string.Empty;
+    private string _lastZ21ErrorAnnouncement = string.Empty;
+
+    private const string SimulatorOnlyCompactTagText = "Simulator-only (no real Z21)";
 
     private const double Z21TrackPowerIconOpacityConnected = 1.0;
     private const double Z21TrackPowerIconOpacityDisconnected = 0.4;
@@ -107,6 +119,7 @@ public sealed partial class MainWindow
             ApplyTheme(ViewModel.SettingsPage.IsDarkMode);
             ApplyOperatingStateBadgeThemeBrushes();
             ApplyZ21TrackPowerIconConnectedState();
+            SyncTrackPowerToggleSwitch();
             SubscribeWindowEvents();
             InitializeHistoryShortcuts();
             _logger.LogInformation("[Startup] MainWindow constructor completed in {ElapsedMs}ms", timer.ElapsedMilliseconds);
@@ -192,7 +205,8 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Updates track-power status icon opacity: full when Z21 is connected, dimmed when not.
+    /// Updates the compact Z21 status icon: highlights track-power command errors even when
+    /// <see cref="Z21StatusText"/> is collapsed, otherwise reflects connected/disconnected opacity.
     /// </summary>
     private void ApplyZ21TrackPowerIconConnectedState()
     {
@@ -201,7 +215,13 @@ public sealed partial class MainWindow
             return;
         }
 
-        Z21StatusIcon.Opacity = ViewModel.IsConnected
+        var hasTrackPowerError = ViewModel.HasTrackPowerCommandError;
+        Z21StatusIcon.Glyph = hasTrackPowerError ? "\uEA39" : "\uE968";
+        Z21StatusIcon.Foreground = ThemeResourceResolver.ResolveBrush(
+            RootGrid,
+            hasTrackPowerError ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush",
+            hasTrackPowerError ? Microsoft.UI.Colors.Red : Microsoft.UI.Colors.Gray);
+        Z21StatusIcon.Opacity = hasTrackPowerError || ViewModel.IsConnected
             ? Z21TrackPowerIconOpacityConnected
             : Z21TrackPowerIconOpacityDisconnected;
     }
@@ -209,6 +229,8 @@ public sealed partial class MainWindow
     private void SubscribeWindowEvents()
     {
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        ViewModel.TrackPowerSwitchSyncRequested += ViewModel_TrackPowerSwitchSyncRequested;
+        ViewModel.SystemStatus.PropertyChanged += SystemStatus_PropertyChanged;
         ViewModel.SettingsPage.PropertyChanged += SettingsPage_PropertyChanged;
         ViewModel.SettingsPage.FeatureTogglesChanged += SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated += OnNavigationServiceNavigated;
@@ -267,18 +289,95 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (e.PropertyName == nameof(MainWindowViewModel.IsConnected))
+        if (e.PropertyName is nameof(MainWindowViewModel.IsConnected)
+            or nameof(MainWindowViewModel.HasTrackPowerCommandError)
+            or nameof(MainWindowViewModel.TrackPowerCommandErrorDetail))
         {
             ApplyZ21TrackPowerIconConnectedState();
+            if (e.PropertyName == nameof(MainWindowViewModel.IsConnected))
+            {
+                ViewModel_TrackPowerSwitchSyncRequested(sender, EventArgs.Empty);
+            }
+            else
+            {
+                if (ViewModel.HasTrackPowerCommandError)
+                {
+                    AnnounceZ21StatusIfChanged();
+                }
+                else
+                {
+                    _lastZ21ErrorAnnouncement = string.Empty;
+                }
+
+                ScheduleStatusBarContentFitRefresh();
+            }
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.PendingOrReportedTrackPowerOn))
+        {
+            ViewModel_TrackPowerSwitchSyncRequested(sender, EventArgs.Empty);
         }
         else if (e.PropertyName == nameof(MainWindowViewModel.OperatingStateText))
         {
             FrameworkElementAutomationPeer.FromElement(OperatingStateBadgeText)
                 ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
+        else if (e.PropertyName == nameof(MainWindowViewModel.TrackPowerAccessibleName))
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                TrackPowerBadgeText,
+                ViewModel.TrackPowerAccessibleName);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(
+                TrackPowerBadgeText,
+                ViewModel.TrackPowerTooltipText);
+            TryGetAutomationPeer(TrackPowerBadgeText)
+                ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+        else if (e.PropertyName is nameof(MainWindowViewModel.StatusText)
+            or nameof(MainWindowViewModel.Z21StatusAccessibleName))
+        {
+            if (Z21StatusText.Visibility != Visibility.Visible)
+            {
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                    Z21CompactStatusHost,
+                    ViewModel.Z21StatusAccessibleName);
+                if (e.PropertyName == nameof(MainWindowViewModel.StatusText))
+                {
+                    TryGetAutomationPeer(Z21CompactStatusHost)
+                        ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+                }
+            }
+
+            if (e.PropertyName == nameof(MainWindowViewModel.StatusText))
+            {
+                ScheduleStatusBarContentFitRefresh();
+            }
+        }
         else if (e.PropertyName == nameof(MainWindowViewModel.Z21SimulatorAnnouncement))
         {
             AnnounceZ21Simulator(ViewModel.Z21SimulatorAnnouncement);
+        }
+    }
+
+    private void AnnounceZ21StatusIfChanged()
+    {
+        var accessibleName = ViewModel.Z21StatusAccessibleName;
+        if (string.Equals(_lastZ21ErrorAnnouncement, accessibleName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastZ21ErrorAnnouncement = accessibleName;
+        if (Z21StatusText.Visibility == Visibility.Visible)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Z21StatusText, accessibleName);
+            TryGetAutomationPeer(Z21StatusText)
+                ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+        else
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Z21CompactStatusHost, accessibleName);
+            TryGetAutomationPeer(Z21CompactStatusHost)
+                ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
     }
 
@@ -335,14 +434,68 @@ public sealed partial class MainWindow
         var foreground = ResolveOperatingStateBadgeForeground(state);
         OperatingStateBadgeIcon.Foreground = foreground;
         OperatingStateBadgeText.Foreground = foreground;
+
+        var trackPowerState = ViewModel.TrackPowerState;
+        TrackPowerBadge.Background = ResolveTrackPowerBadgeBackground(trackPowerState);
+        TrackPowerBadge.BorderBrush = ResolveTrackPowerBadgeBorder(trackPowerState);
+        var trackPowerForeground = ResolveTrackPowerBadgeForeground(trackPowerState);
+        TrackPowerBadgeIcon.Foreground = trackPowerForeground;
+        TrackPowerBadgeText.Foreground = trackPowerForeground;
+
         SpeechHealthFontIcon.Foreground = ResolveSpeechHealthBrush(ViewModel.SystemStatus.SpeechHealthColor);
+        ApplyZ21TrackPowerIconConnectedState();
+    }
+
+    private void SystemStatus_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _ = sender;
+        if (_isClosing)
+        {
+            return;
+        }
+
+        if (e.PropertyName is nameof(SystemStatusViewModel.RestApiStatusText)
+            or nameof(SystemStatusViewModel.SpeechStatusDisplayText))
+        {
+            if (e.PropertyName == nameof(SystemStatusViewModel.SpeechStatusDisplayText))
+            {
+                var speechDisplayText = ViewModel.SystemStatus.SpeechStatusDisplayText;
+                if (SpeechStatusDisplayTextBlock.Visibility != Visibility.Visible)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                        SpeechCompactHealthHost,
+                        speechDisplayText);
+                    if (!string.Equals(_lastCompactSpeechAnnouncement, speechDisplayText, StringComparison.Ordinal))
+                    {
+                        _lastCompactSpeechAnnouncement = speechDisplayText;
+                        TryGetAutomationPeer(SpeechCompactHealthHost)
+                            ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+                    }
+                }
+                else
+                {
+                    _lastCompactSpeechAnnouncement = speechDisplayText;
+                }
+            }
+
+            ScheduleStatusBarContentFitRefresh();
+        }
     }
 
     private void SettingsPage_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!_isClosing && e.PropertyName == nameof(SharedUI.Desktop.ViewModel.SettingsPageViewModel.IsDarkMode))
+        if (_isClosing)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(SharedUI.Desktop.ViewModel.SettingsPageViewModel.IsDarkMode))
         {
             ApplyTheme(ViewModel.SettingsPage.IsDarkMode);
+        }
+        else if (e.PropertyName == nameof(SharedUI.Desktop.ViewModel.SettingsPageViewModel.SelectedSpeechProviderName))
+        {
+            ScheduleStatusBarContentFitRefresh();
         }
     }
 
@@ -419,6 +572,8 @@ public sealed partial class MainWindow
     private void UnsubscribeWindowEvents()
     {
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+        ViewModel.TrackPowerSwitchSyncRequested -= ViewModel_TrackPowerSwitchSyncRequested;
+        ViewModel.SystemStatus.PropertyChanged -= SystemStatus_PropertyChanged;
         ViewModel.SettingsPage.PropertyChanged -= SettingsPage_PropertyChanged;
         ViewModel.SettingsPage.FeatureTogglesChanged -= SettingsPage_FeatureTogglesChanged;
         _navigationService.Navigated -= OnNavigationServiceNavigated;
@@ -466,6 +621,15 @@ public sealed partial class MainWindow
     private Brush ResolveOperatingStateBadgeForeground(OperatingStateKind state) =>
         OperatingStateToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
 
+    private Brush ResolveTrackPowerBadgeBackground(TrackPowerStateKind state) =>
+        TrackPowerToBrushConverter.ResolveBrush("Background", state, RootGrid);
+
+    private Brush ResolveTrackPowerBadgeBorder(TrackPowerStateKind state) =>
+        TrackPowerToBrushConverter.ResolveBrush("Border", state, RootGrid);
+
+    private Brush ResolveTrackPowerBadgeForeground(TrackPowerStateKind state) =>
+        TrackPowerToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
+
     private Brush ResolveSpeechHealthBrush(string? resourceKey) =>
         ThemeResourceResolver.ResolveBrush(
             RootGrid,
@@ -499,6 +663,11 @@ public sealed partial class MainWindow
     private void TrackPower_Toggled(object sender, RoutedEventArgs e)
     {
         _ = e; // Suppress unused parameter warning
+        if (_isClosing || _isSyncingTrackPowerSwitch)
+        {
+            return;
+        }
+
         // The shell decides whether the position is an operator request or only the runtime synchronization.
         if (sender is ToggleSwitch toggleSwitch)
         {
@@ -588,6 +757,309 @@ public sealed partial class MainWindow
                 AutomationNotificationProcessing.ImportantMostRecent,
                 e.Text,
                 "SolutionHistory");
+        }
+    }
+
+    private void ViewModel_TrackPowerSwitchSyncRequested(object? sender, EventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (_isClosing)
+        {
+            return;
+        }
+
+        if (DispatcherQueue is { } dispatcherQueue && !dispatcherQueue.HasThreadAccess)
+        {
+            dispatcherQueue.TryEnqueue(SyncTrackPowerToggleSwitch);
+            return;
+        }
+
+        SyncTrackPowerToggleSwitch();
+    }
+
+    private void SyncTrackPowerToggleSwitch()
+    {
+        var targetPosition = ViewModel.IsConnected && ViewModel.PendingOrReportedTrackPowerOn;
+        if (_isClosing || TrackPowerToggleSwitch.IsOn == targetPosition)
+        {
+            return;
+        }
+
+        _isSyncingTrackPowerSwitch = true;
+        try
+        {
+            TrackPowerToggleSwitch.IsOn = targetPosition;
+        }
+        finally
+        {
+            _isSyncingTrackPowerSwitch = false;
+        }
+    }
+
+    private void ScheduleStatusBarContentFitRefresh()
+    {
+        if (_isClosing)
+        {
+            return;
+        }
+
+        if (DispatcherQueue is { } dispatcherQueue)
+        {
+            dispatcherQueue.TryEnqueue(RefreshHiddenStatusBarMeasurementsAndLayout);
+            return;
+        }
+
+        RefreshHiddenStatusBarMeasurementsAndLayout();
+    }
+
+    private void RefreshHiddenStatusBarMeasurementsAndLayout()
+    {
+        if (_isClosing || StatusBarGrid.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        var unconstrained = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+
+        if (Z21StatusText.Visibility != Visibility.Visible)
+        {
+            var previousZ21Visibility = Z21StatusText.Visibility;
+            Z21StatusText.Visibility = Visibility.Visible;
+            Z21StatusText.Measure(unconstrained);
+            if (Z21StatusText.DesiredSize.Width > 0)
+            {
+                _z21StatusTextWidth = Z21StatusText.DesiredSize.Width + Z21StatusClusterPanel.Spacing;
+            }
+            Z21StatusText.Visibility = previousZ21Visibility;
+        }
+
+        if (RestApiStatusPanel.Visibility != Visibility.Visible)
+        {
+            var previousRestVisibility = RestApiStatusPanel.Visibility;
+            RestApiStatusPanel.Visibility = Visibility.Visible;
+            RestApiStatusPanel.Measure(unconstrained);
+            if (RestApiStatusPanel.DesiredSize.Width > 0)
+            {
+                _restApiStatusWidth = RestApiStatusPanel.DesiredSize.Width;
+            }
+            RestApiStatusPanel.Visibility = previousRestVisibility;
+        }
+
+        if (SpeechStatusDisplayTextBlock.Visibility != Visibility.Visible)
+        {
+            var previousSpeechTextVisibility = SpeechStatusDisplayTextBlock.Visibility;
+            SpeechStatusDisplayTextBlock.Visibility = Visibility.Visible;
+            SpeechStatusDisplayTextBlock.Measure(unconstrained);
+            if (SpeechStatusDisplayTextBlock.DesiredSize.Width > 0)
+            {
+                _speechStatusTextWidth = SpeechStatusDisplayTextBlock.DesiredSize.Width + SpeechStatusPanel.Spacing;
+            }
+            SpeechStatusDisplayTextBlock.Visibility = previousSpeechTextVisibility;
+        }
+
+        UpdateStatusBarResponsiveLayout(StatusBarGrid.ActualWidth);
+    }
+
+    private void StatusBarGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _ = sender;
+        UpdateStatusBarResponsiveLayout(e.NewSize.Width);
+    }
+
+    private void StatusBarContent_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        UpdateStatusBarResponsiveLayout(StatusBarGrid.ActualWidth);
+    }
+
+    private void UpdateStatusBarResponsiveLayout(double availableWidth)
+    {
+        var innerWidth = Math.Max(0, availableWidth - StatusBarGrid.Padding.Left - StatusBarGrid.Padding.Right);
+        if (_isClosing || innerWidth <= 0)
+        {
+            return;
+        }
+
+        if (RestApiStatusPanel.Visibility == Visibility.Visible && RestApiStatusPanel.DesiredSize.Width > 0)
+        {
+            _restApiStatusWidth = RestApiStatusPanel.DesiredSize.Width;
+        }
+
+        var z21Spacing = Z21StatusClusterPanel.Spacing;
+        var visibleZ21TextContribution = Z21StatusText.Visibility == Visibility.Visible
+            ? Z21StatusText.DesiredSize.Width + z21Spacing
+            : 0;
+        if (visibleZ21TextContribution > z21Spacing)
+        {
+            _z21StatusTextWidth = visibleZ21TextContribution;
+        }
+
+        var speechSpacing = SpeechStatusPanel.Spacing;
+        var visibleSpeechTextContribution = SpeechStatusDisplayTextBlock.Visibility == Visibility.Visible
+            ? SpeechStatusDisplayTextBlock.DesiredSize.Width + speechSpacing
+            : 0;
+        if (visibleSpeechTextContribution > speechSpacing)
+        {
+            _speechStatusTextWidth = visibleSpeechTextContribution;
+        }
+
+        if (Grid.GetRow(SpeechStatusPanel) == 0 && SpeechStatusDivider.DesiredSize.Width > 0)
+        {
+            _speechRow0ChromeWidth = SpeechStatusPanel.Margin.Left + SpeechStatusDivider.DesiredSize.Width + speechSpacing;
+        }
+
+        const double minSolutionReserve = 80;
+        const double visibilityHysteresis = 4;
+        var coreZ21Width = Math.Max(0, Z21StatusClusterPanel.DesiredSize.Width - visibleZ21TextContribution);
+        var trackPowerWidth = Grid.GetRow(TrackPowerClusterPanel) == 0
+            ? TrackPowerClusterPanel.DesiredSize.Width
+            : TrackPowerClusterPanel.DesiredSize.Width + 6;
+        // Keep TrackPowerClusterPanel and SpeechStatusPanel (provider selector + health indicator) always reachable:
+        // collapse optional REST and detail labels first, then wrap overflowing clusters onto secondary rows.
+        var coreSpeechWidth = Math.Max(0, SpeechStatusPanel.DesiredSize.Width - visibleSpeechTextContribution);
+        var row0CoreSpeechWidth = Grid.GetRow(SpeechStatusPanel) == 0
+            ? coreSpeechWidth
+            : coreSpeechWidth + _speechRow0ChromeWidth;
+        var singleRowCoreWidth = coreZ21Width + trackPowerWidth + row0CoreSpeechWidth;
+
+        var wrapTrackPowerThreshold = innerWidth - (Grid.GetRow(TrackPowerClusterPanel) == 0 ? 0 : visibilityHysteresis);
+        var wrapTrackPower = coreZ21Width + trackPowerWidth + minSolutionReserve > wrapTrackPowerThreshold;
+
+        var wrapSpeechThreshold = innerWidth - (Grid.GetRow(SpeechStatusPanel) == 0 ? 0 : visibilityHysteresis);
+        var wrapSpeech = wrapTrackPower || singleRowCoreWidth + minSolutionReserve > wrapSpeechThreshold;
+
+        ApplyStatusBarRowPlacement(wrapTrackPower, wrapSpeech);
+
+        var row0CoreWidth = wrapTrackPower
+            ? coreZ21Width + minSolutionReserve
+            : wrapSpeech
+                ? coreZ21Width + trackPowerWidth + minSolutionReserve
+                : singleRowCoreWidth + minSolutionReserve;
+
+        var restThreshold = innerWidth - (RestApiStatusPanel.Visibility == Visibility.Visible ? 0 : visibilityHysteresis);
+        var showRestApi = !wrapSpeech && row0CoreWidth + _restApiStatusWidth <= restThreshold;
+        var restVisibility = showRestApi ? Visibility.Visible : Visibility.Collapsed;
+        if (RestApiStatusPanel.Visibility != restVisibility)
+        {
+            RestApiStatusPanel.Visibility = restVisibility;
+        }
+
+        var isShowingFullSimulatorOnly = string.Equals(
+            SimulatorOnlyTagText.Text,
+            MainWindowViewModel.SimulatorOnlyTagText,
+            StringComparison.Ordinal);
+        if (SimulatorOnlyTag.Visibility == Visibility.Visible && SimulatorOnlyTagText.DesiredSize.Width > 0)
+        {
+            if (isShowingFullSimulatorOnly)
+            {
+                _simulatorOnlyFullWidth = SimulatorOnlyTagText.DesiredSize.Width;
+            }
+            else if (_simulatorOnlyFullWidth > SimulatorOnlyTagText.DesiredSize.Width)
+            {
+                _simulatorOnlyLabelDelta = _simulatorOnlyFullWidth - SimulatorOnlyTagText.DesiredSize.Width;
+            }
+        }
+
+        var widthWithRest = row0CoreWidth + (showRestApi ? _restApiStatusWidth : 0);
+        var simulatorOnlyExpansion = SimulatorOnlyTag.Visibility == Visibility.Visible && !isShowingFullSimulatorOnly
+            ? _simulatorOnlyLabelDelta
+            : 0;
+        var secondaryThreshold = innerWidth - (Z21StatusText.Visibility == Visibility.Visible ? 0 : visibilityHysteresis);
+        var showSecondaryZ21 = widthWithRest + simulatorOnlyExpansion + _z21StatusTextWidth <= secondaryThreshold;
+        var secondaryVisibility = showSecondaryZ21 ? Visibility.Visible : Visibility.Collapsed;
+        if (Z21StatusText.Visibility != secondaryVisibility)
+        {
+            Z21StatusText.Visibility = secondaryVisibility;
+        }
+
+        var simulatorOnlyText = showSecondaryZ21
+            ? MainWindowViewModel.SimulatorOnlyTagText
+            : SimulatorOnlyCompactTagText;
+        if (!string.Equals(SimulatorOnlyTagText.Text, simulatorOnlyText, StringComparison.Ordinal))
+        {
+            SimulatorOnlyTagText.Text = simulatorOnlyText;
+        }
+
+        // Preserve keyboard-accessible Z21 StatusText (including "Simulated Z21, no hardware") in compact mode;
+        // SimulatedTagText stays AccessibilityView=Raw so screen readers do not encounter it twice.
+        var compactHostAccessibilityView = showSecondaryZ21
+            ? AccessibilityView.Raw
+            : AccessibilityView.Content;
+        if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(Z21CompactStatusHost) != compactHostAccessibilityView)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(Z21CompactStatusHost, compactHostAccessibilityView);
+        }
+
+        if (Z21CompactStatusHost.IsTabStop != !showSecondaryZ21)
+        {
+            Z21CompactStatusHost.IsTabStop = !showSecondaryZ21;
+        }
+
+        var speechRowBaseWidth = wrapSpeech
+            ? coreSpeechWidth
+            : widthWithRest + (showSecondaryZ21 ? _z21StatusTextWidth : 0);
+        var speechThreshold = innerWidth - (SpeechStatusDisplayTextBlock.Visibility == Visibility.Visible ? 0 : visibilityHysteresis);
+        var showSpeechText = speechRowBaseWidth + _speechStatusTextWidth <= speechThreshold;
+        var speechTextVisibility = showSpeechText ? Visibility.Visible : Visibility.Collapsed;
+        if (SpeechStatusDisplayTextBlock.Visibility != speechTextVisibility)
+        {
+            SpeechStatusDisplayTextBlock.Visibility = speechTextVisibility;
+        }
+
+        // Preserve keyboard-accessible speech-health descriptions and announcements when SpeechStatusDisplayTextBlock collapses.
+        var speechIconAccessibilityView = showSpeechText
+            ? AccessibilityView.Raw
+            : AccessibilityView.Content;
+        if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(SpeechCompactHealthHost) != speechIconAccessibilityView)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(SpeechCompactHealthHost, speechIconAccessibilityView);
+        }
+
+        if (SpeechCompactHealthHost.IsTabStop != !showSpeechText)
+        {
+            SpeechCompactHealthHost.IsTabStop = !showSpeechText;
+        }
+    }
+
+    private void ApplyStatusBarRowPlacement(bool wrapTrackPower, bool wrapSpeech)
+    {
+        if (wrapTrackPower)
+        {
+            Grid.SetRow(TrackPowerClusterPanel, 1);
+            Grid.SetColumn(TrackPowerClusterPanel, 0);
+            Grid.SetColumnSpan(TrackPowerClusterPanel, 5);
+            TrackPowerClusterPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            TrackPowerClusterPanel.Margin = new Thickness(0, 4, 0, 0);
+        }
+        else
+        {
+            Grid.SetRow(TrackPowerClusterPanel, 0);
+            Grid.SetColumn(TrackPowerClusterPanel, 2);
+            Grid.SetColumnSpan(TrackPowerClusterPanel, 1);
+            TrackPowerClusterPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            TrackPowerClusterPanel.Margin = new Thickness(6, 0, 0, 0);
+        }
+
+        if (wrapSpeech)
+        {
+            var speechRow = wrapTrackPower ? 2 : 1;
+            Grid.SetRow(SpeechStatusPanel, speechRow);
+            Grid.SetColumn(SpeechStatusPanel, 0);
+            Grid.SetColumnSpan(SpeechStatusPanel, 5);
+            SpeechStatusPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            SpeechStatusPanel.Margin = new Thickness(0, 4, 0, 0);
+            SpeechStatusDivider.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            Grid.SetRow(SpeechStatusPanel, 0);
+            Grid.SetColumn(SpeechStatusPanel, 4);
+            Grid.SetColumnSpan(SpeechStatusPanel, 1);
+            SpeechStatusPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            SpeechStatusPanel.Margin = new Thickness(8, 0, 0, 0);
+            SpeechStatusDivider.Visibility = Visibility.Visible;
         }
     }
 
