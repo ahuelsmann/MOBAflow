@@ -15,9 +15,29 @@ using Protocol;
 /// </summary>
 public sealed partial class MobaRuntimeService
 {
+    /// <summary>
+    /// Connection and track power as one value. <see cref="IsTrackPowerKnown"/> is only true while connected and
+    /// after the Z21 has reported track power in this connection.
+    /// </summary>
+    private sealed record Z21LinkState(bool IsConnected, bool IsTrackPowerOn, bool IsTrackPowerKnown)
+    {
+        public static Z21LinkState Disconnected { get; } = new(false, false, false);
+    }
+
+    private void UpdateLink(Func<Z21LinkState, Z21LinkState> update)
+    {
+        lock (_linkSync)
+        {
+            _link = update(_link);
+        }
+    }
+
     private void OnZ21ConnectedChanged(bool connected)
     {
-        _isConnected = connected;
+        // The Z21 confirms each new connection once, before its first report, so older reports end here.
+        UpdateLink(link => connected
+            ? link with { IsConnected = true, IsTrackPowerKnown = false }
+            : Z21LinkState.Disconnected);
         _isZ21Connecting = false;
         if (connected)
         {
@@ -27,8 +47,6 @@ public sealed partial class MobaRuntimeService
         }
         else
         {
-            _isTrackPowerOn = false;
-            _isTrackPowerKnown = false;
             _isEmergencyStopActive = false;
             _isShortCircuitActive = false;
             _isProgrammingModeActive = false;
@@ -50,9 +68,7 @@ public sealed partial class MobaRuntimeService
     private void OnZ21ConnectionLost()
     {
         _activeProjectContext?.JourneyManager.CancelPendingWork();
-        _isConnected = false;
-        _isTrackPowerOn = false;
-        _isTrackPowerKnown = false;
+        UpdateLink(static _ => Z21LinkState.Disconnected);
         _isEmergencyStopActive = false;
         _isShortCircuitActive = false;
         _isProgrammingModeActive = false;
@@ -63,12 +79,10 @@ public sealed partial class MobaRuntimeService
 
     private void OnZ21SystemStateChanged(SystemState systemState)
     {
-        _isConnected = true;
+        UpdateLink(_ => new Z21LinkState(true, systemState.IsTrackPowerOn, true));
         _isZ21Connecting = false;
         _hasSeenSuccessfulZ21Connection = true;
 
-        _isTrackPowerOn = systemState.IsTrackPowerOn;
-        _isTrackPowerKnown = true;
         _isEmergencyStopActive = systemState.IsEmergencyStop;
         _isShortCircuitActive = systemState.IsShortCircuit;
         _isProgrammingModeActive = systemState.IsProgrammingMode;
@@ -86,8 +100,11 @@ public sealed partial class MobaRuntimeService
 
     private void OnZ21XBusStatusChanged(XBusStatus xBusStatus)
     {
-        _isTrackPowerOn = !xBusStatus.TrackOff;
-        if (_isConnected && xBusStatus.ReportsTrackPower) _isTrackPowerKnown = true;
+        UpdateLink(link => link with
+        {
+            IsTrackPowerOn = !xBusStatus.TrackOff,
+            IsTrackPowerKnown = link.IsConnected && (link.IsTrackPowerKnown || xBusStatus.ReportsTrackPower)
+        });
         _isEmergencyStopActive = xBusStatus.EmergencyStop;
         _isShortCircuitActive = xBusStatus.ShortCircuit;
         _isProgrammingModeActive = xBusStatus.Programming;

@@ -203,7 +203,7 @@ public sealed partial class MobaRuntimeService
         try
         {
             _isZ21Connecting = true;
-            _isTrackPowerKnown = false;
+            UpdateLink(static link => link with { IsTrackPowerKnown = false });
             _isManualDisconnectRequested = false;
             _statusText = "Connecting...";
             PublishSnapshot();
@@ -211,7 +211,7 @@ public sealed partial class MobaRuntimeService
             _z21.SetSystemStatePollingInterval(_settings.Z21.SystemStatePollingIntervalSeconds);
             await _z21.ConnectAsync(address, port, cancellationToken).ConfigureAwait(false);
 
-            if (!_isConnected)
+            if (!_link.IsConnected)
             {
                 _statusText = $"Waiting for Z21 at {address}:{port}...";
             }
@@ -272,9 +272,7 @@ public sealed partial class MobaRuntimeService
                 _lastLocomotiveFunctionCommandAt.Clear();
             }
 
-            _isConnected = false;
-            _isTrackPowerOn = false;
-            _isTrackPowerKnown = false;
+            UpdateLink(static _ => Z21LinkState.Disconnected);
             _statusText = "Disconnected";
             PublishSnapshot();
         }
@@ -353,7 +351,7 @@ public sealed partial class MobaRuntimeService
     public async Task StopAllLocomotivesAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_isConnected)
+        if (!_link.IsConnected)
         {
             return;
         }
@@ -459,7 +457,7 @@ public sealed partial class MobaRuntimeService
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!_isConnected)
+        if (!_link.IsConnected)
         {
             return Task.CompletedTask;
         }

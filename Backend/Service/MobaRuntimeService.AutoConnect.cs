@@ -39,7 +39,7 @@ public sealed partial class MobaRuntimeService
             state =>
             {
                 _ = state;
-                if (!_isConnected && !_isManualDisconnectRequested)
+                if (!_link.IsConnected && !_isManualDisconnectRequested)
                 {
                     AttemptZ21ConnectionAsync().Observe(ex => _logger.LogError(ex, "Automatic Z21 connection attempt failed unexpectedly"));
                 }
@@ -86,7 +86,7 @@ public sealed partial class MobaRuntimeService
 
     private async Task AttemptZ21ConnectionCoreAsync()
     {
-        if (_isConnected || _isManualDisconnectRequested)
+        if (_link.IsConnected || _isManualDisconnectRequested)
         {
             return;
         }
@@ -111,7 +111,7 @@ public sealed partial class MobaRuntimeService
             try
             {
                 _isZ21Connecting = true;
-                _isTrackPowerKnown = false;
+                UpdateLink(static link => link with { IsTrackPowerKnown = false });
                 _statusText = "Connecting to Z21...";
                 PublishSnapshot();
 

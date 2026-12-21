@@ -72,10 +72,9 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
     private static readonly TimeSpan LocomotiveFunctionCommandGracePeriod = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan LocomotiveDriveCommandGracePeriod = TimeSpan.FromSeconds(3);
 
-    private bool _isConnected;
-    private bool _isTrackPowerOn;
-    // Set only by a power report within the current connection.
-    private bool _isTrackPowerKnown;
+    // One immutable value, so a snapshot published from another thread never mixes two connection states.
+    private readonly Lock _linkSync = new();
+    private volatile Z21LinkState _link = Z21LinkState.Disconnected;
     private bool _isZ21Connecting = true;
     private bool _hasSeenSuccessfulZ21Connection;
     private bool _isManualDisconnectRequested;
@@ -216,11 +215,12 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
 
     private MobaRuntimeSnapshot CreateSnapshot()
     {
+        var link = _link;
         var telemetry = new MobaRuntimeTelemetryState
         {
-            IsConnected = _isConnected,
-            IsTrackPowerOn = _isTrackPowerOn,
-            IsTrackPowerKnown = _isTrackPowerKnown,
+            IsConnected = link.IsConnected,
+            IsTrackPowerOn = link.IsTrackPowerOn,
+            IsTrackPowerKnown = link.IsTrackPowerKnown,
             StatusText = _statusText,
             SerialNumber = _serialNumber,
             FirmwareVersion = _firmwareVersion,

@@ -260,15 +260,28 @@ internal sealed partial class MobaRuntimeServiceTrackPowerTests : IDisposable
     }
 
     [Test]
-    public void RepeatedConnectedNotification_KeepsTheKnownTrackPower()
+    public async Task ReportWhileAnAttemptStarts_DoesNotSurviveTheNextConnectionConfirmation()
     {
         var z21 = CreateZ21Mock();
-        using var runtime = CreateRuntime(z21.Object);
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        using var runtime = CreateRuntime(z21.Object, eventBus: eventBus);
+        await runtime.ActivateProjectAsync(Layout).ConfigureAwait(false);
         ConnectWithPowerOn(z21);
+        var reports = 0;
+        eventBus.Subscribe<RuntimeSnapshotChangedEvent>(changed =>
+        {
+            // The old connection still answers while the runtime announces the new attempt.
+            if (changed.Snapshot is { IsZ21Connecting: true, IsTrackPowerKnown: false } && reports++ == 0) RaisePowerOn(z21);
+        });
 
+        await runtime.ConnectAsync().ConfigureAwait(false);
         RaiseConnected(z21, true);
 
-        AssertTrackPower(runtime, isKnown: true, isOn: true);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(reports, Is.GreaterThan(0));
+            Assert.That(runtime.Current.IsTrackPowerKnown, Is.False);
+        }
     }
 
     [Test]
@@ -335,10 +348,11 @@ internal sealed partial class MobaRuntimeServiceTrackPowerTests : IDisposable
     }
 
     // Without an active project the runtime has no Z21 to connect to.
-    private MobaRuntimeService CreateRuntime(IZ21 z21, AppSettings? settings = null) =>
+    private MobaRuntimeService CreateRuntime(IZ21 z21, AppSettings? settings = null, IEventBus? eventBus = null) =>
         _runtimes.Create(z21, new TestRuntimeOptions
         {
             Settings = settings,
+            EventBus = eventBus,
             // As in the hosts, the runtime connects to the Z21 of the project it runs.
             EndpointSource = new ProjectZ21EndpointSource(() => Layout)
         });
