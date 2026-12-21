@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Andreas Huelsmann. Licensed under MIT. See LICENSE and README.md for details.
 namespace Moba.MOBAflow.View;
 
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Moba.SharedUI.Desktop.ViewModel;
 
 /// <summary>
@@ -10,6 +12,8 @@ using Moba.SharedUI.Desktop.ViewModel;
 /// </summary>
 internal sealed partial class OverviewPage
 {
+    private readonly FeedbackPointsNumberBoxSync _feedbackPointsSync;
+
     public MainWindowViewModel ViewModel { get; }
 
     /// <summary>Gets the host-owned feedback-point counter state shared with the Event Manager.</summary>
@@ -24,5 +28,31 @@ internal sealed partial class OverviewPage
         Counters = counters;
         SystemStatus = systemStatus;
         InitializeComponent();
+        _feedbackPointsSync = new FeedbackPointsNumberBoxSync(
+            FeedbackPointsNumberBox,
+            FeedbackPointsErrorText,
+            ViewModel.SettingsPage.FeedbackPointsEditor);
+        Loaded += OverviewPage_Loaded;
+        Unloaded += OverviewPage_Unloaded;
+    }
+
+    private void OverviewPage_Loaded(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        _feedbackPointsSync.Attach();
+    }
+
+    private void OverviewPage_Unloaded(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        _feedbackPointsSync.Detach();
+    }
+
+    private void FeedbackPointsNumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        _ = sender;
+        _feedbackPointsSync.HandleValueChanged(args);
     }
 }

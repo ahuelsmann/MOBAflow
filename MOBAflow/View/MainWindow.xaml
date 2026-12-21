@@ -372,12 +372,9 @@
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <Border
                     x:Name="OperatingStateBadge"
-                    Padding="8,2"
-                    VerticalAlignment="Center"
                     Background="{x:Bind ResolveOperatingStateBadgeBackground(ViewModel.OperatingState), Mode=OneWay}"
                     BorderBrush="{x:Bind ResolveOperatingStateBadgeBorder(ViewModel.OperatingState), Mode=OneWay}"
-                    BorderThickness="1"
-                    CornerRadius="10"
+                    Style="{StaticResource StatusBarPillStyle}"
                     ToolTipService.ToolTip="{x:Bind ViewModel.OperatingStateTooltipText, Mode=OneWay}">
                     <StackPanel
                         VerticalAlignment="Center"
@@ -387,6 +384,7 @@
                             x:Name="OperatingStateBadgeIcon"
                             VerticalAlignment="Center"
                             AutomationProperties.AccessibilityView="Raw"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
                             FontSize="12"
                             Foreground="{x:Bind ResolveOperatingStateBadgeForeground(ViewModel.OperatingState), Mode=OneWay}"
                             Glyph="{x:Bind ViewModel.OperatingStateIconGlyph, Mode=OneWay}" />
@@ -402,13 +400,15 @@
                             Text="{x:Bind ViewModel.OperatingStateText, Mode=OneWay}" />
                     </StackPanel>
                 </Border>
-                <Image
+                <FontIcon
                     x:Name="Z21StatusIcon"
-                    Width="18"
-                    Height="18"
                     VerticalAlignment="Center"
-                    Opacity="0.4"
-                    Source="ms-appx:///Assets/FunctionSymbols/dark/32/track_power.png" />
+                    AutomationProperties.AccessibilityView="Raw"
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    FontSize="14"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Glyph="&#xE968;"
+                    Opacity="0.4" />
                 <TextBlock
                     MaxWidth="150"
                     VerticalAlignment="Center"
@@ -440,12 +440,39 @@
                         <TextBlock Style="{StaticResource SimulatedTagTextStyle}" Text="Simulator-only mode &#x2013; real Z21 blocked" />
                     </StackPanel>
                 </Border>
-                <TextBlock
+                <Border
+                    x:Name="TrackPowerBadge"
                     Margin="6,0,0,0"
-                    VerticalAlignment="Center"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="Track Power" />
+                    Background="{x:Bind ResolveTrackPowerBadgeBackground(ViewModel.TrackPowerState), Mode=OneWay}"
+                    BorderBrush="{x:Bind ResolveTrackPowerBadgeBorder(ViewModel.TrackPowerState), Mode=OneWay}"
+                    Style="{StaticResource StatusBarPillStyle}"
+                    ToolTipService.ToolTip="{x:Bind ViewModel.TrackPowerTooltipText, Mode=OneWay}">
+                    <StackPanel
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="6">
+                        <FontIcon
+                            x:Name="TrackPowerBadgeIcon"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="12"
+                            Foreground="{x:Bind ResolveTrackPowerBadgeForeground(ViewModel.TrackPowerState), Mode=OneWay}"
+                            Glyph="{x:Bind ViewModel.TrackPowerIconGlyph, Mode=OneWay}" />
+                        <TextBlock
+                            x:Name="TrackPowerBadgeText"
+                            VerticalAlignment="Center"
+                            AutomationProperties.HelpText="{x:Bind ViewModel.TrackPowerTooltipText, Mode=OneWay}"
+                            AutomationProperties.LiveSetting="Polite"
+                            AutomationProperties.Name="{x:Bind ViewModel.TrackPowerAccessibleName, Mode=OneWay}"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="{x:Bind ResolveTrackPowerBadgeForeground(ViewModel.TrackPowerState), Mode=OneWay}"
+                            Text="{x:Bind ViewModel.TrackPowerStatusText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
                 <ToggleSwitch
+                    x:Name="TrackPowerToggleSwitch"
                     MinWidth="0"
                     Margin="0"
                     VerticalAlignment="Center"
@@ -457,7 +484,7 @@
                     OffContent="{x:Null}"
                     OnContent="{x:Null}"
                     Toggled="TrackPower_Toggled"
-                    ToolTipService.ToolTip="Track power (Ctrl+P or F10)" />
+                    ToolTipService.ToolTip="{x:Bind ViewModel.TrackPowerTooltipText, Mode=OneWay}" />
             </StackPanel>
 
             <!--  REST API status  -->

@@ -102,6 +102,9 @@ internal sealed class SettingsPageViewModelTests
         viewModel.FeedbackPointCountChanged += (_, _) => changes++;
         viewModel.CountOfFeedbackPoints = double.NaN;
         viewModel.CountOfFeedbackPoints = -1;
+        viewModel.CountOfFeedbackPoints = 12.5;
+        viewModel.CountOfFeedbackPoints = FeedbackPointsEditorViewModel.MaxFeedbackPoints + 1;
+        viewModel.CountOfFeedbackPoints = int.MaxValue;
         viewModel.CountOfFeedbackPoints = 7;
         viewModel.CountOfFeedbackPoints = 3;
 
@@ -377,6 +380,57 @@ internal sealed class SettingsPageViewModelTests
             Assert.That(notifications, Does.Contain(nameof(SettingsPageViewModel.DisplayPort)));
         }
         persistence.Verify(service => service.SaveSettingsAsync(It.IsAny<UiSettings>()), Times.Never);
+    }
+
+    [Test]
+    public async Task ResetDefaults_RaisesFeedbackPointCountChangedWithoutExtraSaveWhenCountChanges()
+    {
+        var (viewModel, settings, persistence, _) = Create();
+        viewModel.CountOfFeedbackPoints = 4;
+        persistence.Invocations.Clear();
+        var countChangedEvents = 0;
+        viewModel.FeedbackPointCountChanged += (_, _) => countChangedEvents++;
+        persistence.Setup(service => service.ResetToDefaultsAsync())
+            .Callback(() => settings.Counter.CountOfFeedbackPoints = new UiSettings().Counter.CountOfFeedbackPoints)
+            .Returns(Task.CompletedTask);
+
+        await viewModel.ResetToDefaultsCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.EqualTo(new UiSettings().Counter.CountOfFeedbackPoints));
+            Assert.That(countChangedEvents, Is.EqualTo(1));
+        }
+        persistence.Verify(service => service.SaveSettingsAsync(It.IsAny<UiSettings>()), Times.Never);
+    }
+
+    [Test]
+    public async Task ResetDefaults_RaisesFeedbackPointCountChangedWhenConcurrentEditOccurredDuringDelayedReset()
+    {
+        var (viewModel, settings, persistence, _) = Create();
+        settings.Counter.CountOfFeedbackPoints = 0;
+        var countChangedEvents = 0;
+        viewModel.FeedbackPointCountChanged += (_, _) => countChangedEvents++;
+        var resetGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        persistence.Setup(service => service.ResetToDefaultsAsync())
+            .Returns(async () =>
+            {
+                await resetGate.Task.ConfigureAwait(false);
+                settings.Counter.CountOfFeedbackPoints = new UiSettings().Counter.CountOfFeedbackPoints;
+            });
+
+        var resetTask = viewModel.ResetToDefaultsCommand.ExecuteAsync(null);
+        viewModel.CountOfFeedbackPoints = 4;
+        Assert.That(countChangedEvents, Is.EqualTo(1));
+
+        resetGate.SetResult();
+        await resetTask.ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.CountOfFeedbackPoints, Is.Zero);
+            Assert.That(countChangedEvents, Is.EqualTo(2));
+        }
     }
 
     [Test]

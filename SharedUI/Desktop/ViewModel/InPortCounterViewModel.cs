@@ -76,6 +76,7 @@ public sealed partial class InPortCounterViewModel : ObservableObject, IDisposab
 
         _snapshotSubscription = _eventBus.Subscribe<RuntimeSnapshotChangedEvent>(OnRuntimeSnapshotChanged);
         _settingsPage.FeedbackPointCountChanged += OnFeedbackPointCountChanged;
+        _settingsPage.SettingsResetToDefaults += OnSettingsResetToDefaults;
         _session.PropertyChanged += OnSessionPropertyChanged;
     }
 
@@ -200,6 +201,25 @@ public sealed partial class InPortCounterViewModel : ObservableObject, IDisposab
 
     private void OnFeedbackPointCountChanged(object? sender, EventArgs e) => InitializeStatisticsFromFeedbackPoints();
 
+    private void OnSettingsResetToDefaults(object? sender, EventArgs e)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (SetProperty(ref _globalTargetLapCount, _settings.Counter.TargetLapCount, nameof(GlobalTargetLapCount)))
+        {
+            foreach (var statistic in Statistics)
+            {
+                statistic.TargetLapCount = _globalTargetLapCount;
+            }
+        }
+
+        SetProperty(ref _useTimerFilter, _settings.Counter.UseTimerFilter, nameof(UseTimerFilter));
+        SetProperty(ref _timerIntervalSeconds, _settings.Counter.TimerIntervalSeconds, nameof(TimerIntervalSeconds));
+    }
+
     private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ISolutionSession.SelectedProject))
@@ -250,6 +270,7 @@ public sealed partial class InPortCounterViewModel : ObservableObject, IDisposab
         _isDisposed = true;
         _eventBus.Unsubscribe(_snapshotSubscription);
         _settingsPage.FeedbackPointCountChanged -= OnFeedbackPointCountChanged;
+        _settingsPage.SettingsResetToDefaults -= OnSettingsResetToDefaults;
         _session.PropertyChanged -= OnSessionPropertyChanged;
     }
 

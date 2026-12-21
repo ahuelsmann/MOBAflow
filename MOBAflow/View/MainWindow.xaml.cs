@@ -276,6 +276,18 @@ public sealed partial class MainWindow
             FrameworkElementAutomationPeer.FromElement(OperatingStateBadgeText)
                 ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
+        else if (e.PropertyName == nameof(MainWindowViewModel.TrackPowerAccessibleName))
+        {
+            // Enqueue so x:Bind updates AutomationProperties.Name before Narrator reads the live region.
+            if (DispatcherQueue is { } dispatcherQueue)
+            {
+                dispatcherQueue.TryEnqueue(RaiseTrackPowerLiveRegionChanged);
+            }
+            else
+            {
+                RaiseTrackPowerLiveRegionChanged();
+            }
+        }
         else if (e.PropertyName == nameof(MainWindowViewModel.Z21SimulatorAnnouncement))
         {
             AnnounceZ21Simulator(ViewModel.Z21SimulatorAnnouncement);
@@ -283,6 +295,17 @@ public sealed partial class MainWindow
     }
 
     // #476: one polite notification when the simulated Z21 connects; no hidden element stays in the scan order.
+    private void RaiseTrackPowerLiveRegionChanged()
+    {
+        if (_isClosing)
+        {
+            return;
+        }
+
+        TryGetAutomationPeer(TrackPowerBadgeText)
+            ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
     private void AnnounceZ21Simulator(string text)
     {
         if (string.IsNullOrWhiteSpace(text) || TryGetAutomationPeer(MainNavigation) is not { } peer)
@@ -335,6 +358,14 @@ public sealed partial class MainWindow
         var foreground = ResolveOperatingStateBadgeForeground(state);
         OperatingStateBadgeIcon.Foreground = foreground;
         OperatingStateBadgeText.Foreground = foreground;
+
+        var trackPowerState = ViewModel.TrackPowerState;
+        TrackPowerBadge.Background = ResolveTrackPowerBadgeBackground(trackPowerState);
+        TrackPowerBadge.BorderBrush = ResolveTrackPowerBadgeBorder(trackPowerState);
+        var trackPowerForeground = ResolveTrackPowerBadgeForeground(trackPowerState);
+        TrackPowerBadgeIcon.Foreground = trackPowerForeground;
+        TrackPowerBadgeText.Foreground = trackPowerForeground;
+
         SpeechHealthFontIcon.Foreground = ResolveSpeechHealthBrush(ViewModel.SystemStatus.SpeechHealthColor);
     }
 
@@ -465,6 +496,15 @@ public sealed partial class MainWindow
 
     private Brush ResolveOperatingStateBadgeForeground(OperatingStateKind state) =>
         OperatingStateToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
+
+    private Brush ResolveTrackPowerBadgeBackground(TrackPowerStateKind state) =>
+        TrackPowerToBrushConverter.ResolveBrush("Background", state, RootGrid);
+
+    private Brush ResolveTrackPowerBadgeBorder(TrackPowerStateKind state) =>
+        TrackPowerToBrushConverter.ResolveBrush("Border", state, RootGrid);
+
+    private Brush ResolveTrackPowerBadgeForeground(TrackPowerStateKind state) =>
+        TrackPowerToBrushConverter.ResolveBrush("Foreground", state, RootGrid);
 
     private Brush ResolveSpeechHealthBrush(string? resourceKey) =>
         ThemeResourceResolver.ResolveBrush(

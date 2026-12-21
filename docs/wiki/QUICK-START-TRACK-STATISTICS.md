@@ -10,7 +10,7 @@ MOBAsmart, use **Lap Counter Setup** on the Counter tab.
 
 Set:
 
-- the number of feedback points to display;
+- the number of feedback points to display (`0–2048` on Desktop, live-synchronized between **Overview → Counter Settings** and **Settings**);
 - the target lap count;
 - whether duplicate-event timer filtering is enabled; and
 - the filter interval.

@@ -673,13 +673,18 @@
                         </DataTemplate>
                     </Expander.HeaderTemplate>
 
-                    <StackPanel Padding="56,16,0,16" Spacing="16">
+                    <StackPanel Padding="56,16,0,16" Spacing="8">
                         <NumberBox
+                            x:Name="FeedbackPointsNumberBox"
                             HorizontalAlignment="Left"
+                            AutomationProperties.HelpText="{x:Bind vm:FeedbackPointsEditorViewModel.AccessibleHelpText}"
+                            AutomationProperties.Name="Number of Feedback Points"
                             Header="Number of Feedback Points"
                             Minimum="0"
                             SpinButtonPlacementMode="Inline"
-                            Value="{x:Bind ViewModel.CountOfFeedbackPoints, Mode=TwoWay}">
+                            ValidationMode="Disabled"
+                            ValueChanged="FeedbackPointsNumberBox_ValueChanged"
+                            Value="{x:Bind ViewModel.FeedbackPointsEditor.Value, Mode=OneWay}">
                             <NumberBox.Description>
                                 <TextBlock TextWrapping="Wrap">
                                     <Run Text="How many feedback points (InPorts) are in your track layout?" />
@@ -688,6 +693,14 @@
                                 </TextBlock>
                             </NumberBox.Description>
                         </NumberBox>
+                        <TextBlock
+                            x:Name="FeedbackPointsErrorText"
+                            AutomationProperties.LiveSetting="Polite"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.FeedbackPointsEditor.ErrorMessage, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.FeedbackPointsEditor.HasError, Mode=OneWay}" />
                     </StackPanel>
                 </Expander>
 

@@ -24,6 +24,17 @@ public enum OperatingStateKind
 }
 
 /// <summary>
+/// High-level track-power states for the desktop shell status bar pill.
+/// </summary>
+public enum TrackPowerStateKind
+{
+    Unknown,
+    Off,
+    On,
+    ShortCircuit
+}
+
+/// <summary>
 /// MainWindowViewModel - shell-wide operating state and fail-safe UI logic.
 /// Aggregates subsystem status into a single operator-facing state for the status bar and InfoBar.
 /// </summary>
@@ -117,6 +128,36 @@ public partial class MainWindowViewModel
     /// </summary>
     [ObservableProperty]
     private bool _isOperationalControlEnabled;
+
+    /// <summary>
+    /// Current semantic state of the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial TrackPowerStateKind TrackPowerState { get; private set; } = TrackPowerStateKind.Unknown;
+
+    /// <summary>
+    /// Short operator-facing label shown in the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerStatusText { get; private set; } = "Power: N/A";
+
+    /// <summary>
+    /// Fluent glyph shown in the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerIconGlyph { get; private set; } = "\uE945";
+
+    /// <summary>
+    /// Screen-reader accessible name for the status bar Track Power pill.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerAccessibleName { get; private set; } = "Track power: Unknown (Z21 disconnected)";
+
+    /// <summary>
+    /// Tooltip text for the status bar Track Power pill and switch.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrackPowerTooltipText { get; private set; } = "Track power state is unknown while the Z21 is disconnected";
 
     /// <summary>
     /// Clears the latched fail-safe state after the connection has recovered.
@@ -264,5 +305,16 @@ public partial class MainWindowViewModel
         IsFailSafeActive = presentation.IsFailSafeActive;
         IsOperationalControlEnabled = presentation.IsOperationalControlEnabled;
         OperatingStateTooltipText = presentation.TooltipText;
+
+        var trackPowerPresentation = OperatingStateEvaluator.EvaluateTrackPower(
+            IsConnected,
+            IsTrackPowerOn,
+            _isShortCircuitActive);
+        TrackPowerState = trackPowerPresentation.State;
+        TrackPowerIconGlyph = trackPowerPresentation.IconGlyph;
+        TrackPowerTooltipText = trackPowerPresentation.TooltipText;
+        TrackPowerStatusText = trackPowerPresentation.StatusText;
+        // Raise TrackPowerAccessibleName after StatusText/TooltipText so live-region announcements read current values.
+        TrackPowerAccessibleName = trackPowerPresentation.AccessibleName;
     }
 }

@@ -37,6 +37,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     private readonly List<ISpeechProvider> _speechProviders;
     private readonly ISpeechCredentialStore _credentialStore;
     private int _capabilityRequestVersion;
+    private int _feedbackPointChangeRevision;
 
     /// <summary>Creates shared settings presentation state with host-provided persistence and speech integration.</summary>
     /// <param name="settings">The shared application settings this page edits.</param>
@@ -75,6 +76,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         _speechOutput = speechOutput;
         _speechProviders = speechProviders?.ToList() ?? [];
         _credentialStore = credentialStore ?? new NullSpeechCredentialStore();
+        FeedbackPointsEditor = new FeedbackPointsEditorViewModel(this);
         InitializeSpeechProviders(speechProviders is not null);
         InitializeFeatureToggleItems();
         RefreshAzureApiKeyState();
@@ -106,6 +108,9 @@ public sealed partial class SettingsPageViewModel : ObservableObject
 
     /// <summary>Raised only after the configured feedback point count actually changes.</summary>
     public event EventHandler? FeedbackPointCountChanged;
+
+    /// <summary>Raised after persisted settings are reset to defaults.</summary>
+    public event EventHandler? SettingsResetToDefaults;
 
     /// <summary>Raised when one or more toggleable pages change availability.</summary>
     public event EventHandler? FeatureTogglesChanged;
@@ -856,6 +861,11 @@ public sealed partial class SettingsPageViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Shared editor state (validation, error display, and synchronization) for feedback-point count inputs.
+    /// </summary>
+    public FeedbackPointsEditorViewModel FeedbackPointsEditor { get; }
+
+    /// <summary>
     /// Gets or sets the configured number of feedback points used for lap counting statistics.
     /// </summary>
     public double CountOfFeedbackPoints
@@ -863,8 +873,9 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         get => _settings.Counter.CountOfFeedbackPoints;
         set
         {
-            // A cleared NumberBox reports NaN, which would convert to zero and remove every saved counter.
-            if (!double.IsFinite(value) || value < 0)
+            // A cleared NumberBox reports NaN, which would convert to zero and remove every saved counter;
+            // fractional or overflowing values are likewise rejected before casting to int.
+            if (!FeedbackPointsEditorViewModel.IsValidCount(value))
             {
                 OnPropertyChanged();
                 return;
@@ -873,6 +884,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject
             if (_settings.Counter.CountOfFeedbackPoints != (int)value)
             {
                 _settings.Counter.CountOfFeedbackPoints = (int)value;
+                _feedbackPointChangeRevision++;
                 OnPropertyChanged();
                 PersistSettings();
 
@@ -1398,40 +1410,56 @@ public sealed partial class SettingsPageViewModel : ObservableObject
         {
             ShowErrorMessage = false;
             var availabilityBeforeReset = CaptureToggleablePageAvailabilities();
-            await _settingsService.ResetToDefaultsAsync().ConfigureAwait(true);
+            var feedbackPointCountBeforeReset = _settings.Counter.CountOfFeedbackPoints;
+            var feedbackPointRevisionBeforeReset = _feedbackPointChangeRevision;
+            try
+            {
+                FeedbackPointsEditor.BeginReset();
+                await _settingsService.ResetToDefaultsAsync().ConfigureAwait(true);
 
-            // Notify all settings properties changed
-            OnPropertyChanged(nameof(DisplayIpAddress));
-            OnPropertyChanged(nameof(DisplayPort));
-            OnPropertyChanged(nameof(Z21AutoConnectRetryInterval));
-            OnPropertyChanged(nameof(Z21SystemStatePollingInterval));
-            NotifyZ21SimulatorSettingChanged();
-            OnPropertyChanged(nameof(PiperExecutablePath));
-            OnPropertyChanged(nameof(PiperModelPath));
-            OnPropertyChanged(nameof(PiperConfigPath));
-            OnPropertyChanged(nameof(SpeechRate));
-            OnPropertyChanged(nameof(SpeechVolume));
-            OnPropertyChanged(nameof(VoiceName));
-            RefreshPiperVoiceOptions();
-            OnPropertyChanged(nameof(SelectedPiperLanguage));
-            OnPropertyChanged(nameof(SelectedPiperVoiceName));
-            OnPropertyChanged(nameof(SelectedSpeechProviderId));
-            OnPropertyChanged(nameof(SelectedSpeechProviderName));
-            OnPropertyChanged(nameof(IsSystemSpeechProviderSelected));
-            OnPropertyChanged(nameof(SystemSpeechDefaultVoiceName));
-            OnPropertyChanged(nameof(IsPiperSpeechProviderSelected));
-            OnPropertyChanged(nameof(IsAzureSpeechProviderSelected));
-            OnPropertyChanged(nameof(SelectedFallbackProviderId));
-            OnPropertyChanged(nameof(AzureRegion));
-            OnPropertyChanged(nameof(AzureDefaultVoiceName));
-            OnPropertyChanged(nameof(SpeechCacheSizeLimitMegabytes));
-            RefreshProviderCapabilitiesInBackground();
-            OnPropertyChanged(nameof(AutoLoadLastSolution));
-            OnPropertyChanged(nameof(AutoStartWebApp));
-            OnPropertyChanged(nameof(RestApiPort));
-            OnPropertyChanged(nameof(HealthCheckEnabled));
-            OnPropertyChanged(nameof(HealthCheckIntervalSeconds));
-            OnPropertyChanged(nameof(CountOfFeedbackPoints));
+                // Notify all settings properties changed
+                OnPropertyChanged(nameof(DisplayIpAddress));
+                OnPropertyChanged(nameof(DisplayPort));
+                OnPropertyChanged(nameof(Z21AutoConnectRetryInterval));
+                OnPropertyChanged(nameof(Z21SystemStatePollingInterval));
+                NotifyZ21SimulatorSettingChanged();
+                OnPropertyChanged(nameof(PiperExecutablePath));
+                OnPropertyChanged(nameof(PiperModelPath));
+                OnPropertyChanged(nameof(PiperConfigPath));
+                OnPropertyChanged(nameof(SpeechRate));
+                OnPropertyChanged(nameof(SpeechVolume));
+                OnPropertyChanged(nameof(VoiceName));
+                RefreshPiperVoiceOptions();
+                OnPropertyChanged(nameof(SelectedPiperLanguage));
+                OnPropertyChanged(nameof(SelectedPiperVoiceName));
+                OnPropertyChanged(nameof(SelectedSpeechProviderId));
+                OnPropertyChanged(nameof(SelectedSpeechProviderName));
+                OnPropertyChanged(nameof(IsSystemSpeechProviderSelected));
+                OnPropertyChanged(nameof(SystemSpeechDefaultVoiceName));
+                OnPropertyChanged(nameof(IsPiperSpeechProviderSelected));
+                OnPropertyChanged(nameof(IsAzureSpeechProviderSelected));
+                OnPropertyChanged(nameof(SelectedFallbackProviderId));
+                OnPropertyChanged(nameof(AzureRegion));
+                OnPropertyChanged(nameof(AzureDefaultVoiceName));
+                OnPropertyChanged(nameof(SpeechCacheSizeLimitMegabytes));
+                RefreshProviderCapabilitiesInBackground();
+                OnPropertyChanged(nameof(AutoLoadLastSolution));
+                OnPropertyChanged(nameof(AutoStartWebApp));
+                OnPropertyChanged(nameof(RestApiPort));
+                OnPropertyChanged(nameof(HealthCheckEnabled));
+                OnPropertyChanged(nameof(HealthCheckIntervalSeconds));
+                SettingsResetToDefaults?.Invoke(this, EventArgs.Empty);
+                OnPropertyChanged(nameof(CountOfFeedbackPoints));
+                if (_settings.Counter.CountOfFeedbackPoints != feedbackPointCountBeforeReset
+                    || _feedbackPointChangeRevision != feedbackPointRevisionBeforeReset)
+                {
+                    FeedbackPointCountChanged?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            finally
+            {
+                FeedbackPointsEditor.EndReset();
+            }
 
             FeatureToggleRegistry.Normalize(_settings.FeatureToggles);
             RefreshFeatureToggleItems();

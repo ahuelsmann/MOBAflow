@@ -12,6 +12,7 @@ using Moba.SharedUI.Interface;
 using Moba.SharedUI.Desktop.Service;
 using Moba.SharedUI.ViewModel;
 using Moba.SharedUI.Desktop.ViewModel;
+using Moba.Speech.Base;
 using Moba.Test.Helpers;
 using Moq;
 
@@ -332,6 +333,115 @@ internal sealed partial class InPortCounterViewModelTests : IDisposable
         using (Assert.EnterMultipleScope())
         {
             Assert.That(viewModel.Statistics.Single(item => item.InPort == 1).Count, Is.EqualTo(5));
+            Assert.That(viewModel.Statistics, Has.Count.EqualTo(7));
+        }
+    }
+
+    [Test]
+    public void SharedSettingsFeedbackPointsAndTargetLapCount_StayInSyncWithCounterStatistics()
+    {
+        var viewModel = CreateViewModel();
+        var changedProperties = new List<string?>();
+        _settingsPage.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        _settingsPage.CountOfFeedbackPoints = 4;
+        viewModel.GlobalTargetLapCount = 15;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_settings.Counter.CountOfFeedbackPoints, Is.EqualTo(4));
+            Assert.That(_settings.Counter.TargetLapCount, Is.EqualTo(15));
+            Assert.That(changedProperties, Does.Contain(nameof(SettingsPageViewModel.CountOfFeedbackPoints)));
+            Assert.That(viewModel.Statistics, Has.Count.EqualTo(4));
+            Assert.That(viewModel.Statistics.Select(stat => stat.TargetLapCount), Is.All.EqualTo(15));
+        }
+    }
+
+    [TestCase(double.NaN, TestName = "{m}(NaN)")]
+    [TestCase(-1d, TestName = "{m}(negative)")]
+    [TestCase(12.5d, TestName = "{m}(fractional)")]
+    [TestCase(FeedbackPointsEditorViewModel.MaxFeedbackPoints + 1d, TestName = "{m}(above max feedback points)")]
+    [TestCase((double)int.MaxValue, TestName = "{m}(int max)")]
+    [TestCase(double.MaxValue, TestName = "{m}(max double)")]
+    public void InvalidFeedbackPointCounts_PreserveSavedCount(double invalidCount)
+    {
+        var viewModel = CreateViewModel();
+
+        _settingsPage.CountOfFeedbackPoints = invalidCount;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_settings.Counter.CountOfFeedbackPoints, Is.EqualTo(7));
+            Assert.That(_settingsPage.CountOfFeedbackPoints, Is.EqualTo(7));
+            Assert.That(viewModel.Statistics, Has.Count.EqualTo(7));
+        }
+
+        _settingsPage.CountOfFeedbackPoints = 5;
+        Assert.That(_settings.Counter.CountOfFeedbackPoints, Is.EqualTo(5));
+    }
+
+    [Test]
+    public async Task ResetSettingsToDefaults_RefreshesTargetLapCountTimerSettingsAndStatisticsWithoutExtraSave()
+    {
+        var settingsPage = new SettingsPageViewModel(
+            _settings,
+            _persistence.Object,
+            TestLayouts.Create(_persistence.Object),
+            _dispatcher.Object,
+            NullLogger<SettingsPageViewModel>.Instance,
+            TestSettingsPages.NoFeatureToggles(),
+            new NullSpeechOutput());
+        var viewModel = new InPortCounterViewModel(_session, _runtime.Object, _eventBus, _gateway.Object, settingsPage,
+            _persistence.Object, NullLogger<InPortCounterViewModel>.Instance);
+        _viewModels.Add(viewModel);
+
+        viewModel.GlobalTargetLapCount = 15;
+        viewModel.UseTimerFilter = false;
+        viewModel.TimerIntervalSeconds = 25;
+        _persistence.Invocations.Clear();
+        _persistence.Setup(service => service.ResetToDefaultsAsync())
+            .Callback(() =>
+            {
+                var defaults = new UiSettings().Counter;
+                _settings.Counter.CountOfFeedbackPoints = defaults.CountOfFeedbackPoints;
+                _settings.Counter.TargetLapCount = defaults.TargetLapCount;
+                _settings.Counter.UseTimerFilter = defaults.UseTimerFilter;
+                _settings.Counter.TimerIntervalSeconds = defaults.TimerIntervalSeconds;
+            })
+            .Returns(Task.CompletedTask);
+
+        await settingsPage.ResetToDefaultsCommand.ExecuteAsync(null).ConfigureAwait(false);
+
+        var defaultsAfterReset = new UiSettings().Counter;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.GlobalTargetLapCount, Is.EqualTo(defaultsAfterReset.TargetLapCount));
+            Assert.That(viewModel.UseTimerFilter, Is.EqualTo(defaultsAfterReset.UseTimerFilter));
+            Assert.That(viewModel.TimerIntervalSeconds, Is.EqualTo(defaultsAfterReset.TimerIntervalSeconds));
+            Assert.That(viewModel.Statistics, Has.Count.EqualTo(defaultsAfterReset.CountOfFeedbackPoints));
+        }
+        _persistence.Verify(service => service.SaveSettingsAsync(It.IsAny<UiSettings>()), Times.Never);
+
+        // Newly created statistics after reset must also inherit the reset TargetLapCount (10, not stale 15).
+        settingsPage.CountOfFeedbackPoints = 2;
+        Assert.That(viewModel.Statistics.Select(stat => stat.TargetLapCount), Is.All.EqualTo(defaultsAfterReset.TargetLapCount));
+    }
+
+    [Test]
+    public void CommittingUnchangedSettledCount_PreservesExistingLapCountsAndSkipsReconciliation()
+    {
+        using var counterService = TestRuntimes.Counters(new Mock<IZ21>().Object, _settings);
+        counterService.Set(7, 12);
+        var viewModel = CreateViewModel();
+        var countChangedEvents = 0;
+        _settingsPage.FeedbackPointCountChanged += (_, _) => countChangedEvents++;
+
+        Assert.That(_settingsPage.FeedbackPointsEditor.TryCommitValue(7), Is.True);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(countChangedEvents, Is.Zero);
+            Assert.That(counterService.GetSnapshot().Single(counter => counter.InPort == 7).Count, Is.EqualTo(12UL));
             Assert.That(viewModel.Statistics, Has.Count.EqualTo(7));
         }
     }

@@ -23,6 +23,8 @@ internal sealed partial class SettingsPage
     public SettingsPageViewModel ViewModel { get; }
     private readonly LayoutPersistenceService _layout;
     private readonly ILogger<SettingsPage> _logger;
+    private readonly FeedbackPointsNumberBoxSync _feedbackPointsSync;
+
     public SettingsPage(
         SettingsPageViewModel viewModel,
         LayoutPersistenceService layout,
@@ -32,7 +34,12 @@ internal sealed partial class SettingsPage
         _layout = layout;
         _logger = logger;
         InitializeComponent();
+        _feedbackPointsSync = new FeedbackPointsNumberBoxSync(
+            FeedbackPointsNumberBox,
+            FeedbackPointsErrorText,
+            ViewModel.FeedbackPointsEditor);
         Loaded += SettingsPage_Loaded;
+        Unloaded += SettingsPage_Unloaded;
     }
 
     private void SettingsPage_Loaded(object sender, RoutedEventArgs e)
@@ -40,6 +47,20 @@ internal sealed partial class SettingsPage
         _ = sender;
         _ = e;
         ViewModel.RefreshSpeechCacheSizeCommand.Execute(null);
+        _feedbackPointsSync.Attach();
+    }
+
+    private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        _feedbackPointsSync.Detach();
+    }
+
+    private void FeedbackPointsNumberBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        _ = sender;
+        _feedbackPointsSync.HandleValueChanged(args);
     }
 
     private void SaveAzureApiKey_Click(object sender, RoutedEventArgs e)

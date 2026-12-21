@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:common="using:Moba.Common.Events"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:desktopVm="using:Moba.SharedUI.Desktop.ViewModel"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:Moba.SharedUI.ViewModel"
     mc:Ignorable="d">
@@ -429,14 +430,57 @@
                 </Expander.HeaderTemplate>
                 <StackPanel Padding="56,16,0,16" Spacing="16">
 
-                    <!--  Target Lap Count  -->
+                    <!--  Feedback Points & Target Lap Count  -->
+                    <StackPanel Spacing="8">
+                        <NumberBox
+                            x:Name="FeedbackPointsNumberBox"
+                            MinWidth="200"
+                            MaxWidth="320"
+                            HorizontalAlignment="Left"
+                            AutomationProperties.HelpText="{x:Bind desktopVm:FeedbackPointsEditorViewModel.AccessibleHelpText}"
+                            AutomationProperties.Name="Global Number of Feedback Points"
+                            Header="Number of Feedback Points"
+                            Minimum="0"
+                            SpinButtonPlacementMode="Inline"
+                            ToolTipService.ToolTip="Global feedback-point count for track statistics (InPorts 1–N)"
+                            ValidationMode="Disabled"
+                            ValueChanged="FeedbackPointsNumberBox_ValueChanged"
+                            Value="{x:Bind ViewModel.SettingsPage.FeedbackPointsEditor.Value, Mode=OneWay}">
+                            <NumberBox.Description>
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="Number of feedback points (InPorts 1–N), synchronized with Settings."
+                                    TextWrapping="Wrap" />
+                            </NumberBox.Description>
+                        </NumberBox>
+                        <TextBlock
+                            x:Name="FeedbackPointsErrorText"
+                            AutomationProperties.LiveSetting="Polite"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.SettingsPage.FeedbackPointsEditor.ErrorMessage, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.SettingsPage.FeedbackPointsEditor.HasError, Mode=OneWay}" />
+                    </StackPanel>
+
                     <NumberBox
-                        Width="200"
+                        x:Name="TargetLapCountNumberBox"
+                        MinWidth="200"
+                        MaxWidth="320"
                         HorizontalAlignment="Left"
+                        AutomationProperties.Name="Target Lap Count"
                         Header="Target Lap Count"
                         Minimum="1"
                         SpinButtonPlacementMode="Inline"
-                        Value="{x:Bind Counters.GlobalTargetLapCount, Mode=TwoWay}" />
+                        ToolTipService.ToolTip="Target number of laps per feedback point"
+                        Value="{x:Bind Counters.GlobalTargetLapCount, Mode=TwoWay}">
+                        <NumberBox.Description>
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="Target laps per feedback point"
+                                TextWrapping="Wrap" />
+                        </NumberBox.Description>
+                    </NumberBox>
 
                     <!--  Timer Filter Settings  -->
                     <StackPanel Spacing="12">

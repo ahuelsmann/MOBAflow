@@ -125,7 +125,14 @@ internal static class ThemeResourceResolver
         string key,
         out T value) where T : class
     {
-        if (dictionary.ThemeDictionaries.TryGetValue(themeKey, out var dictObj)
+        // XamlControlsResources keys its dark theme dictionary as "Default" rather than "Dark".
+        var resolvedThemeKey = !dictionary.ThemeDictionaries.ContainsKey(themeKey)
+            && string.Equals(themeKey, "Dark", StringComparison.Ordinal)
+            && dictionary.ThemeDictionaries.ContainsKey("Default")
+                ? "Default"
+                : themeKey;
+
+        if (dictionary.ThemeDictionaries.TryGetValue(resolvedThemeKey, out var dictObj)
             && dictObj is ResourceDictionary themeDict
             && themeDict.TryGetValue(key, out var themedObj)
             && themedObj is T themedTyped)

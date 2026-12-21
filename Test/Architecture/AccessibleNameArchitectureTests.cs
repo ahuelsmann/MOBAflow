@@ -231,6 +231,150 @@ internal sealed class AccessibleNameArchitectureTests
         }
     }
 
+    [Test]
+    public void MainWindow_UsesFluentStatusBarPillsWithoutBitmapTrackPowerIcon()
+    {
+        var root = FindRepositoryRoot();
+        var mainWindowXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "View", "MainWindow.xaml"));
+        var document = XDocument.Parse(mainWindowXaml, LoadOptions.SetLineInfo);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var operatingBadge = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Border"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "OperatingStateBadge", StringComparison.Ordinal));
+        var trackPowerBadge = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Border"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "TrackPowerBadge", StringComparison.Ordinal));
+        var trackPowerIcon = trackPowerBadge?.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "FontIcon"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "TrackPowerBadgeIcon", StringComparison.Ordinal));
+        var trackPowerText = trackPowerBadge?.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "TextBlock"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "TrackPowerBadgeText", StringComparison.Ordinal));
+        var z21StatusIcon = document.Descendants()
+            .FirstOrDefault(e => string.Equals(e.Attribute(x + "Name")?.Value, "Z21StatusIcon", StringComparison.Ordinal));
+        var trackPowerSwitch = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "ToggleSwitch"
+                && string.Equals(e.Attribute("AutomationProperties.Name")?.Value, "Track Power", StringComparison.Ordinal));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(operatingBadge?.Attribute("Style")?.Value, Is.EqualTo("{StaticResource StatusBarPillStyle}"));
+
+            Assert.That(trackPowerBadge, Is.Not.Null, "MainWindow.xaml must declare TrackPowerBadge Border.");
+            Assert.That(trackPowerBadge?.Attribute("Style")?.Value, Is.EqualTo("{StaticResource StatusBarPillStyle}"));
+            Assert.That(trackPowerBadge?.Attribute("Background")?.Value,
+                Does.Contain("ResolveTrackPowerBadgeBackground(ViewModel.TrackPowerState)"));
+            Assert.That(trackPowerBadge?.Attribute("BorderBrush")?.Value,
+                Does.Contain("ResolveTrackPowerBadgeBorder(ViewModel.TrackPowerState)"));
+            Assert.That(trackPowerBadge?.Attribute("ToolTipService.ToolTip")?.Value,
+                Does.Contain("ViewModel.TrackPowerTooltipText"));
+
+            Assert.That(trackPowerIcon, Is.Not.Null, "TrackPowerBadge must contain TrackPowerBadgeIcon FontIcon.");
+            Assert.That(trackPowerIcon?.Attribute("Glyph")?.Value, Does.Contain("ViewModel.TrackPowerIconGlyph"));
+            Assert.That(trackPowerIcon?.Attribute("Foreground")?.Value,
+                Does.Contain("ResolveTrackPowerBadgeForeground(ViewModel.TrackPowerState)"));
+            Assert.That(trackPowerIcon?.Attribute("AutomationProperties.AccessibilityView")?.Value, Is.EqualTo("Raw"));
+
+            Assert.That(trackPowerText, Is.Not.Null, "TrackPowerBadge must contain TrackPowerBadgeText TextBlock.");
+            Assert.That(trackPowerText?.Attribute("Text")?.Value, Does.Contain("ViewModel.TrackPowerStatusText"));
+            Assert.That(trackPowerText?.Attribute("Foreground")?.Value,
+                Does.Contain("ResolveTrackPowerBadgeForeground(ViewModel.TrackPowerState)"));
+            Assert.That(trackPowerText?.Attribute("AutomationProperties.Name")?.Value,
+                Does.Contain("ViewModel.TrackPowerAccessibleName"));
+            Assert.That(trackPowerText?.Attribute("AutomationProperties.HelpText")?.Value,
+                Does.Contain("ViewModel.TrackPowerTooltipText"));
+            Assert.That(trackPowerText?.Attribute("AutomationProperties.LiveSetting")?.Value, Is.EqualTo("Polite"));
+
+            Assert.That(z21StatusIcon, Is.Not.Null, "MainWindow.xaml must declare Z21StatusIcon.");
+            Assert.That(z21StatusIcon?.Name.LocalName, Is.EqualTo("FontIcon"));
+            Assert.That(mainWindowXaml, Does.Not.Contain("track_power.png"));
+
+            Assert.That(trackPowerSwitch, Is.Not.Null, "MainWindow.xaml must keep the Track Power ToggleSwitch.");
+            Assert.That(trackPowerSwitch?.Attribute("IsEnabled")?.Value,
+                Does.Contain("ViewModel.IsOperationalControlEnabled"));
+            Assert.That(trackPowerSwitch?.Attribute("IsOn")?.Value,
+                Does.Contain("ViewModel.IsTrackPowerOn"));
+            Assert.That(trackPowerSwitch?.Attribute("Toggled")?.Value, Is.EqualTo("TrackPower_Toggled"));
+            Assert.That(trackPowerSwitch?.Attribute("AutomationProperties.AcceleratorKey")?.Value, Is.EqualTo("Ctrl+P"));
+        }
+    }
+
+    [Test]
+    public void OverviewPage_ExposesCounterFeedbackPointsAndTargetLapCountWithAccessibleNames()
+    {
+        var root = FindRepositoryRoot();
+        var overviewXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "View", "OverviewPage.xaml"));
+        var document = XDocument.Parse(overviewXaml, LoadOptions.SetLineInfo);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var feedbackPointsBox = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "NumberBox"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "FeedbackPointsNumberBox", StringComparison.Ordinal));
+        var feedbackPointsError = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "TextBlock"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "FeedbackPointsErrorText", StringComparison.Ordinal));
+        var targetLapBox = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "NumberBox"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "TargetLapCountNumberBox", StringComparison.Ordinal));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(feedbackPointsBox, Is.Not.Null);
+            Assert.That(feedbackPointsBox?.Attribute("Value")?.Value,
+                Does.Contain("ViewModel.SettingsPage.FeedbackPointsEditor.Value").And.Contain("Mode=OneWay"));
+            Assert.That(feedbackPointsBox?.Attribute("ValueChanged")?.Value,
+                Is.EqualTo("FeedbackPointsNumberBox_ValueChanged"));
+            Assert.That(feedbackPointsBox?.Attribute("AutomationProperties.Name")?.Value,
+                Is.EqualTo("Global Number of Feedback Points"));
+
+            Assert.That(feedbackPointsError, Is.Not.Null);
+            Assert.That(feedbackPointsError?.Attribute("Text")?.Value,
+                Does.Contain("ViewModel.SettingsPage.FeedbackPointsEditor.ErrorMessage"));
+            Assert.That(feedbackPointsError?.Attribute("Visibility")?.Value,
+                Does.Contain("ViewModel.SettingsPage.FeedbackPointsEditor.HasError"));
+
+            Assert.That(targetLapBox, Is.Not.Null);
+            Assert.That(targetLapBox?.Attribute("Value")?.Value,
+                Does.Contain("Counters.GlobalTargetLapCount").And.Contain("Mode=TwoWay"));
+            Assert.That(targetLapBox?.Attribute("AutomationProperties.Name")?.Value,
+                Is.EqualTo("Target Lap Count"));
+        }
+    }
+
+    [Test]
+    public void SettingsPage_ExposesCounterFeedbackPointsWithSharedEditorBinding()
+    {
+        var root = FindRepositoryRoot();
+        var settingsXaml = File.ReadAllText(Path.Combine(root, "MOBAflow", "View", "SettingsPage.xaml"));
+        var document = XDocument.Parse(settingsXaml, LoadOptions.SetLineInfo);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var feedbackPointsBox = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "NumberBox"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "FeedbackPointsNumberBox", StringComparison.Ordinal));
+        var feedbackPointsError = document.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "TextBlock"
+                && string.Equals(e.Attribute(x + "Name")?.Value, "FeedbackPointsErrorText", StringComparison.Ordinal));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(feedbackPointsBox, Is.Not.Null);
+            Assert.That(feedbackPointsBox?.Attribute("Value")?.Value,
+                Does.Contain("ViewModel.FeedbackPointsEditor.Value").And.Contain("Mode=OneWay"));
+            Assert.That(feedbackPointsBox?.Attribute("ValueChanged")?.Value,
+                Is.EqualTo("FeedbackPointsNumberBox_ValueChanged"));
+            Assert.That(feedbackPointsBox?.Attribute("AutomationProperties.Name")?.Value,
+                Is.EqualTo("Number of Feedback Points"));
+
+            Assert.That(feedbackPointsError, Is.Not.Null);
+            Assert.That(feedbackPointsError?.Attribute("Text")?.Value,
+                Does.Contain("ViewModel.FeedbackPointsEditor.ErrorMessage"));
+            Assert.That(feedbackPointsError?.Attribute("Visibility")?.Value,
+                Does.Contain("ViewModel.FeedbackPointsEditor.HasError"));
+        }
+    }
+
     [TestCase("""<DropDownButton><DropDownButton.Content><StackPanel><SymbolIcon Symbol="OpenFile" /><TextBlock Text="Export" /></StackPanel></DropDownButton.Content></DropDownButton>""", true)]
     [TestCase("""<DropDownButton AutomationProperties.Name="Export options"><DropDownButton.Content><StackPanel><SymbolIcon Symbol="OpenFile" /><TextBlock Text="Export" /></StackPanel></DropDownButton.Content></DropDownButton>""", false)]
     [TestCase("""<Button AutomationProperties.Name="" Content="+" />""", true)]

@@ -148,6 +148,55 @@ internal sealed partial class MainWindowViewModelTrackPowerSwitchTests : IDispos
         }
     }
 
+    [Test]
+    public void TrackPowerPillPropertiesFollowRuntimeSnapshots()
+    {
+        var runtime = CreateRuntimeMock();
+        var eventBus = new EventBus(NullLogger<EventBus>.Instance);
+        var viewModel = CreateViewModel(runtime, eventBus);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.TrackPowerState, Is.EqualTo(TrackPowerStateKind.Unknown));
+            Assert.That(viewModel.TrackPowerStatusText, Is.EqualTo("Power: N/A"));
+        }
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(CreateSnapshot(isConnected: true, trackPowerOn: false)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.TrackPowerState, Is.EqualTo(TrackPowerStateKind.Off));
+            Assert.That(viewModel.TrackPowerStatusText, Is.EqualTo("Power: Off"));
+            Assert.That(viewModel.TrackPowerIconGlyph, Is.EqualTo("\uE945"));
+            Assert.That(viewModel.TrackPowerAccessibleName, Is.EqualTo("Track power: Off"));
+        }
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(CreateSnapshot(isConnected: true, trackPowerOn: true)));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.TrackPowerState, Is.EqualTo(TrackPowerStateKind.On));
+            Assert.That(viewModel.TrackPowerStatusText, Is.EqualTo("Power: On"));
+            Assert.That(viewModel.TrackPowerIconGlyph, Is.EqualTo("\uE945"));
+            Assert.That(viewModel.TrackPowerAccessibleName, Is.EqualTo("Track power: On"));
+        }
+
+        eventBus.Publish(new RuntimeSnapshotChangedEvent(new MobaRuntimeSnapshot
+        {
+            IsConnected = true,
+            IsTrackPowerOn = false,
+            IsShortCircuitActive = true,
+            IsZ21Connecting = false,
+            HasSeenSuccessfulConnection = true,
+            StatusText = "Short circuit"
+        }));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.TrackPowerState, Is.EqualTo(TrackPowerStateKind.ShortCircuit));
+            Assert.That(viewModel.TrackPowerStatusText, Is.EqualTo("Short Circuit"));
+            Assert.That(viewModel.TrackPowerIconGlyph, Is.EqualTo("\uEA39"));
+            Assert.That(viewModel.TrackPowerAccessibleName, Does.Contain("Short circuit"));
+        }
+    }
+
     private static MobaRuntimeSnapshot CreateSnapshot(bool isConnected, bool trackPowerOn) => new()
     {
         IsConnected = isConnected,
