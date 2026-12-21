@@ -1,7 +1,7 @@
 # GitHub Kanban
 
 MOBAflow uses one private GitHub Project named
-[Kanban](https://github.com/users/ahuelsmann/projects/1); opening it requires a
+Kanban (`https://github.com/users/ahuelsmann/projects/1`); opening it requires a
 signed-in GitHub account with access. It is a view of work
 from this repository, not a second project inside MOBAflow. Issues and pull
 requests remain the work items; the Kanban adds shared fields and useful views.

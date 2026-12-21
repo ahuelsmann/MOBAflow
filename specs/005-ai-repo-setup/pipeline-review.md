@@ -79,7 +79,7 @@ Owners decided on 2026-10-09: CI-02 to CI-04 move to #209, CI-05 and CI-06 to #1
 
 ## Follow-up verification after #197 (2026-10-11, #209)
 
-The [active main ruleset](https://github.com/ahuelsmann/MOBAflow/rules/24007434)
+The active main ruleset (`https://github.com/ahuelsmann/MOBAflow/rules/24007434`)
 still requires these six checks. The API comparison on main
 934c9dcc8839e0789085b45dbc0dd84a206733d5 matched both the exact names and
 GitHub App IDs against the reported check runs:

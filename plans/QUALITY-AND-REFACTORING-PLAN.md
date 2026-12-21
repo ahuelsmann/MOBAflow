@@ -232,8 +232,8 @@ collaborators are described in
 
 Delivered without a child issue. `IFrameSender` exposes only `SendFrameAsync`; the unused photo-storage
 service was removed and desktop photo saves go through `PhotoPathHelper` with root containment and
-traversal tests ([#280](https://github.com/ahuelsmann/MOBAflow/pull/280)); function-button colours use one
-shared hex parser ([#287](https://github.com/ahuelsmann/MOBAflow/pull/287)).
+traversal tests (#280); function-button colours use one
+shared hex parser (#287).
 
 ### RF-16: Accessibility and themes
 
@@ -293,7 +293,7 @@ Sequence:
 2. move the `Moba.TrackPlan.Renderer` types declared in `TrackLibrary.PikoA`
    into a namespace of their project;
 3. move `Common/Speech/PiperPronunciationNormalizer` into `Sound`. The speech
-   providers ([#250](https://github.com/ahuelsmann/MOBAflow/pull/250)) later
+   providers (#250) later
    moved it to `Speech.Piper/PiperPronunciationNormalizer.cs`.
 
 Acceptance anchor: each removed type had no reference; moved types keep their

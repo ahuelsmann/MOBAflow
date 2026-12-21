@@ -35,10 +35,10 @@ virtual clock and recording effects. It never constructs a live connection or re
 A tracked scheduler controls execution order and joins cancellation cleanup; a fake clock alone is insufficient.
 
 Integration baseline: `github/main` at `39312ca93413eef13fa6d7bb8360d5bf5fdda4ae`.
-Prerequisite PRs [#211](https://github.com/ahuelsmann/MOBAflow/pull/211) and
-[#207](https://github.com/ahuelsmann/MOBAflow/pull/207) were verified merged on 2026-10-11 at 15:17:08Z and 16:18:47Z.
+Prerequisite PRs #211 and
+#207 were verified merged on 2026-10-11 at 15:17:08Z and 16:18:47Z.
 Their construction seams are integrated, but the existing factory is not itself a zero-I/O factory.
-Requirements clarified by merged [#233](https://github.com/ahuelsmann/MOBAflow/pull/233) remain authoritative.
+Requirements clarified by merged #233 remain authoritative.
 
 ## Technical Context
 

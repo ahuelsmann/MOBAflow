@@ -1,7 +1,7 @@
 # MOBAflow roadmap
 
-This roadmap describes intended user outcomes. The public
-[Kanban](https://github.com/users/ahuelsmann/projects/1),
+This roadmap describes intended user outcomes. The maintainer's private
+[Kanban](../docs/developer/KANBAN.md), the public
 [issues](https://github.com/ahuelsmann/MOBAflow/issues) and
 [milestones](https://github.com/ahuelsmann/MOBAflow/milestones) remain the source
 of truth for committed scope and progress.
@@ -40,7 +40,7 @@ display-model/configuration support.
 
 ## Follow progress
 
-- [Kanban](https://github.com/users/ahuelsmann/projects/1)
+- [Kanban (private)](../docs/developer/KANBAN.md)
 - [Issues](https://github.com/ahuelsmann/MOBAflow/issues)
 - [Milestones](https://github.com/ahuelsmann/MOBAflow/milestones)
 - [Tags](https://github.com/ahuelsmann/MOBAflow/tags)
