@@ -6,8 +6,8 @@
 
 **Created**: 2026-10-24
 
-**Status**: Implemented in draft [PR #394](https://github.com/ahuelsmann/MOBAflow/pull/394) at `142e6b69`; the remaining
-`MainWindowViewModel.Solution.cs` part depends on [PR #293](https://github.com/ahuelsmann/MOBAflow/pull/293). Issue #390
+**Status**: Implemented in draft PR #394 at `142e6b69`; the remaining
+`MainWindowViewModel.Solution.cs` part depends on PR #293. Issue #390
 stays open until the whole agreed scope is delivered.
 
 **Spec Kit**: Required

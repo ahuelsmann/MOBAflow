@@ -18,10 +18,10 @@ happen only through the central serial merge queue, not from implementation or p
 ## Integrated baseline
 
 Rechecked on 2026-10-11 against `github/main` at `39312ca93413eef13fa6d7bb8360d5bf5fdda4ae`.
-[#211](https://github.com/ahuelsmann/MOBAflow/pull/211) merged at 15:17:08Z;
-[#207](https://github.com/ahuelsmann/MOBAflow/pull/207) merged at 16:18:47Z.
+#211 merged at 15:17:08Z;
+#207 merged at 16:18:47Z.
 The project-runtime factory and persistent per-project counters/disposal changes are integrated.
-Merged [#233](https://github.com/ahuelsmann/MOBAflow/pull/233) supplies the clarified requirements.
+Merged #233 supplies the clarified requirements.
 
 This is the single standalone readiness tracker for #35. The authoritative feature design is
 [specs/010-automation-testbench/plan.md](../specs/010-automation-testbench/plan.md), with

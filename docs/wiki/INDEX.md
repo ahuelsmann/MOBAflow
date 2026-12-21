@@ -49,7 +49,7 @@ lists which.
 - Report bugs and request features through
   [GitHub Issues](https://github.com/ahuelsmann/MOBAflow/issues).
 - Follow planned work on the
-  [public Kanban](https://github.com/users/ahuelsmann/projects/1).
+  [roadmap](../../plans/ROADMAP.md).
 - Check [tags](https://github.com/ahuelsmann/MOBAflow/tags) and the
   [changelog](../../CHANGELOG.md) for version history.
 - For Z21 hardware support, contact the hardware vendor. For safe operation,

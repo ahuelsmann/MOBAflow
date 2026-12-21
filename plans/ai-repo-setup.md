@@ -283,5 +283,5 @@ does not turn an unchecked probe into a passed result.
 - [GitHub Copilot configuration](https://docs.github.com/en/copilot/reference/customization-cheat-sheet)
 - [Spec Kit 1.0.11](https://github.com/github/spec-kit/releases/tag/v1.0.11)
 - [Compared community revision](https://github.com/mattpocock/skills/tree/c55ee46073ed923f86ce59a5eb3b6d895095d1b7)
-- [Existing legacy/scope policy, PR #134](https://github.com/ahuelsmann/MOBAflow/pull/134)
-- [Existing Sonar policy, PR #138](https://github.com/ahuelsmann/MOBAflow/pull/138)
+- Existing legacy/scope policy, PR #134
+- Existing Sonar policy, PR #138

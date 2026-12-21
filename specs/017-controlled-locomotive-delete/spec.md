@@ -6,7 +6,7 @@
 
 **Created**: 2026-10-24
 
-**Status**: Implemented in draft [PR #392](https://github.com/ahuelsmann/MOBAflow/pull/392) at `0136b5d7`; practical
+**Status**: Implemented in draft PR #392 at `0136b5d7`; practical
 acceptance W6 in [#365](https://github.com/ahuelsmann/MOBAflow/issues/365) is open.
 
 **Spec Kit**: Required

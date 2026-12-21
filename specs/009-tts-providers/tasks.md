@@ -8,7 +8,7 @@
 
 Input: [spec.md](spec.md), [plan.md](plan.md).
 
-Implementation starts only after [PR #207](https://github.com/ahuelsmann/MOBAflow/pull/207) (RF-23 runtime per project, tracked by #191) is merged. Verify the current GitHub merge state before T001. Spec, plan and task corrections are independent. Each slice is one draft PR from its own worktree.
+Implementation starts only after PR #207 (RF-23 runtime per project, tracked by #191) is merged. Verify the current GitHub merge state before T001. Spec, plan and task corrections are independent. Each slice is one draft PR from its own worktree.
 
 ## Slice 1 - Characterise current behavior
 
@@ -16,7 +16,7 @@ Implementation starts only after [PR #207](https://github.com/ahuelsmann/MOBAflo
 - [X] T002 Run the portable and Windows test suites for validation; secrets scan and line endings
 - [X] T003 Open the slice PR as draft; Sonar quality gate (SonarCloud) green with zero open issues before review
 
-Validation on merged `main` at `31d2d3a6`: portable Release suite 2,224 passed, 1 skipped; Windows Release suite 2,283 passed, 0 skipped. Both test graphs compile and their analyzer baselines match unchanged. No production speech behavior changes. CI/Sonar evidence is tracked in [PR #244](https://github.com/ahuelsmann/MOBAflow/pull/244); its current commit must pass the Sonar gate with zero OPEN/CONFIRMED findings before review.
+Validation on merged `main` at `31d2d3a6`: portable Release suite 2,224 passed, 1 skipped; Windows Release suite 2,283 passed, 0 skipped. Both test graphs compile and their analyzer baselines match unchanged. No production speech behavior changes. CI/Sonar evidence is tracked in PR #244; its current commit must pass the Sonar gate with zero OPEN/CONFIRMED findings before review.
 
 ### Characterization baseline
 

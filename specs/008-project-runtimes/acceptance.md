@@ -9,12 +9,12 @@
 
 | Slice | Integrated pull requests |
 | --- | --- |
-| Solution session and auto-save | [#192](https://github.com/ahuelsmann/MOBAflow/pull/192), [#193](https://github.com/ahuelsmann/MOBAflow/pull/193) |
-| Definitions refreshed after saved edits | [#194](https://github.com/ahuelsmann/MOBAflow/pull/194) |
-| Project Z21 assignment and independent runtimes | [#196](https://github.com/ahuelsmann/MOBAflow/pull/196), [#207](https://github.com/ahuelsmann/MOBAflow/pull/207) |
-| Safe stop before disposal | [#211](https://github.com/ahuelsmann/MOBAflow/pull/211) |
-| Project-addressed MOBApi and MOBAsmart | [#217](https://github.com/ahuelsmann/MOBAflow/pull/217), [#228](https://github.com/ahuelsmann/MOBAflow/pull/228) |
-| Shell-dependency acceptance aligned | [#236](https://github.com/ahuelsmann/MOBAflow/pull/236) |
+| Solution session and auto-save | #192, #193 |
+| Definitions refreshed after saved edits | #194 |
+| Project Z21 assignment and independent runtimes | #196, #207 |
+| Safe stop before disposal | #211 |
+| Project-addressed MOBApi and MOBAsmart | #217, #228 |
+| Shell-dependency acceptance aligned | #236 |
 
 The `main` tree at `39312ca9` equals the integrated #236 tree at `28f928b6`;
 #207 adds the already-integrated slice history without a remaining file diff.

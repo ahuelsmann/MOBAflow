@@ -214,7 +214,7 @@ client isolation and firewall rules can prevent discovery or communication.
 | Local speech synthesis | [Piper TTS setup](docs/wiki/PIPER-TTS-SETUP.md) |
 | Architecture and implementation details | [Architecture](docs/developer/ARCHITECTURE.md) · [Project reference](docs/developer/PROJECT-REFERENCE.md) |
 | Build, test and CI lanes | [Build performance](docs/developer/BUILD-PERFORMANCE.md) · [Contributing](CONTRIBUTING.md) |
-| Planned work and current status | [Roadmap](plans/ROADMAP.md) · [Public Kanban](https://github.com/users/ahuelsmann/projects/1) · [Issues](https://github.com/ahuelsmann/MOBAflow/issues) |
+| Planned work and current status | [Roadmap](plans/ROADMAP.md) · [Issues](https://github.com/ahuelsmann/MOBAflow/issues) |
 | Version history | [Tags](https://github.com/ahuelsmann/MOBAflow/tags) · [Changelog](CHANGELOG.md) |
 | A quick look at recent development | [MOBAnews](https://mobaflow-fortschritt.ahuelsmann1177.chatgpt.site) |
 | MOBAdemo | [Interactive web demo](https://mobaflow-demo.azurewebsites.net/) · [MOBAdemo guide](MOBAdemo/README.md) · [Specification](specs/020-web-demo/spec.md) · [#430](https://github.com/ahuelsmann/MOBAflow/issues/430) |
