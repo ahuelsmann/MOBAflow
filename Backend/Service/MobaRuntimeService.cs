@@ -74,6 +74,8 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
 
     private bool _isConnected;
     private bool _isTrackPowerOn;
+    // Set only by a power report within the current connection.
+    private bool _isTrackPowerKnown;
     private bool _isZ21Connecting = true;
     private bool _hasSeenSuccessfulZ21Connection;
     private bool _isManualDisconnectRequested;
@@ -218,6 +220,7 @@ public sealed partial class MobaRuntimeService : IMobaRuntime, IDisposable
         {
             IsConnected = _isConnected,
             IsTrackPowerOn = _isTrackPowerOn,
+            IsTrackPowerKnown = _isTrackPowerKnown,
             StatusText = _statusText,
             SerialNumber = _serialNumber,
             FirmwareVersion = _firmwareVersion,

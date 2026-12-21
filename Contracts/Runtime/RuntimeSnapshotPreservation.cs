@@ -86,6 +86,7 @@ public static class RuntimeSnapshotPreservation
             ProjectId = source.ProjectId,
             IsConnected = source.IsConnected,
             IsTrackPowerOn = source.IsTrackPowerOn,
+            IsTrackPowerKnown = source.IsTrackPowerKnown,
             StatusText = source.StatusText,
             SerialNumber = source.SerialNumber,
             FirmwareVersion = source.FirmwareVersion,

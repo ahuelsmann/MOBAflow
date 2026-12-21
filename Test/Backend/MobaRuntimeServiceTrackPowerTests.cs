@@ -8,6 +8,10 @@ using Moba.Backend.Interface;
 using Moba.Backend.Protocol;
 using Moba.Backend.Service;
 using Moba.Common.Configuration;
+using Moba.Common.Events;
+using Moba.Test.Mocks;
+
+using Microsoft.Extensions.Logging.Abstractions;
 
 using Moq;
 
@@ -112,6 +116,208 @@ internal sealed partial class MobaRuntimeServiceTrackPowerTests : IDisposable
 
         connectRelease.SetResult();
     }
+
+    [Test]
+    public void ConnectionWithoutAPowerReport_LeavesTrackPowerUnknown()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+
+        RaiseConnected(z21, true);
+        z21.Raise(z => z.OnVersionInfoChanged += null, new Moba.Backend.Model.Z21VersionInfo { SerialNumber = 123456 });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(runtime.Current.IsConnected, Is.True);
+            Assert.That(runtime.Current.IsTrackPowerKnown, Is.False);
+        }
+    }
+
+    [TestCase((byte)0x00, true, TestName = "{m}(On)")]
+    [TestCase((byte)0x02, false, TestName = "{m}(Off)")]
+    public void SystemState_MakesTrackPowerKnown(byte centralState, bool expectedOn)
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+
+        z21.Raise(z => z.OnSystemStateChanged += null, new SystemState { CentralState = centralState });
+
+        AssertTrackPower(runtime, isKnown: true, isOn: expectedOn);
+    }
+
+    [Test]
+    public void XBusStatus_MakesTrackPowerKnownOnlyWhenItReportsPower([Values] bool isReported)
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        RaiseConnected(z21, true);
+
+        z21.Raise(z => z.OnXBusStatusChanged += null, Status(trackOff: true) with { ReportsTrackPower = isReported });
+
+        AssertTrackPower(runtime, isKnown: isReported, isOn: false);
+    }
+
+    [Test]
+    public void LosingTheConnection_MakesTrackPowerUnknownUntilTheNextReport([Values] bool isConnectionLost)
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        ConnectWithPowerOn(z21);
+
+        if (isConnectionLost) z21.Raise(z => z.OnConnectionLost += null);
+        else RaiseConnected(z21, false);
+        var afterLoss = runtime.Current.IsTrackPowerKnown;
+        RaiseConnected(z21, true);
+        var afterReconnect = runtime.Current.IsTrackPowerKnown;
+        RaisePowerOn(z21);
+
+        Assert.That((afterLoss, afterReconnect), Is.EqualTo((false, false)));
+        AssertTrackPower(runtime, isKnown: true, isOn: true);
+    }
+
+    [Test]
+    public async Task ManualDisconnect_MakesTrackPowerUnknown()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        ConnectWithPowerOn(z21);
+
+        // The mock raises no callback, so only the command itself can clear the status.
+        await runtime.DisconnectAsync().ConfigureAwait(false);
+
+        AssertTrackPower(runtime, isKnown: false, isOn: false);
+    }
+
+    [Test]
+    public void PowerReportWhileDisconnected_DoesNotMakeTrackPowerKnown()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        ConnectWithPowerOn(z21);
+        RaiseConnected(z21, false);
+
+        RaisePowerOn(z21);
+        var whileDisconnected = runtime.Current.IsTrackPowerKnown;
+        RaiseConnected(z21, true);
+
+        Assert.That((whileDisconnected, runtime.Current.IsTrackPowerKnown), Is.EqualTo((false, false)));
+    }
+
+    [Test]
+    public void SystemStateWhileDisconnected_SetsConnectedAndKnownTogether()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        ConnectWithPowerOn(z21);
+        RaiseConnected(z21, false);
+
+        z21.Raise(z => z.OnSystemStateChanged += null, new SystemState { CentralState = 0x00 });
+
+        Assert.That(runtime.Current.IsConnected, Is.True);
+        AssertTrackPower(runtime, isKnown: true, isOn: true);
+    }
+
+    [Test]
+    public async Task NewConnectionAttemptWhileConnected_MakesTrackPowerUnknownUntilAReport()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        await runtime.ActivateProjectAsync(Layout).ConfigureAwait(false);
+        ConnectWithPowerOn(z21);
+
+        await runtime.ConnectAsync().ConfigureAwait(false);
+        RaiseConnected(z21, true);
+        var afterReplyWithoutPower = runtime.Current.IsTrackPowerKnown;
+        RaisePowerOn(z21);
+
+        z21.Verify(z => z.ConnectAsync(It.IsAny<System.Net.IPAddress>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.That(afterReplyWithoutPower, Is.False);
+        AssertTrackPower(runtime, isKnown: true, isOn: true);
+    }
+
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81 }, TestName = "{m}(EmergencyStop)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63 }, TestName = "{m}(ProgrammingMode)")]
+    public async Task PartialFrame_KeepsKnowledgeButDoesNotGiveItToARuntimeThatTakesOver(byte[] partialFrame)
+    {
+        byte[] trackPowerOn = [0x07, 0x00, 0x40, 0x00, 0x61, 0x01, 0x60];
+        using var udp = new FakeUdpClientWrapper();
+        using var z21 = TestRuntimes.CreateZ21(udp, new EventBus(NullLogger<EventBus>.Instance));
+        using (var first = CreateRuntime(z21))
+        {
+            udp.RaiseReceived(trackPowerOn);
+            udp.RaiseReceived(partialFrame);
+            AssertTrackPower(first, isKnown: true, isOn: true);
+        }
+
+        using var second = CreateRuntime(z21);
+        await second.StartAsync().ConfigureAwait(false);
+        udp.RaiseReceived(partialFrame);
+        var afterPartialFrame = second.Current.IsTrackPowerKnown;
+        udp.RaiseReceived(trackPowerOn);
+
+        Assert.That(afterPartialFrame, Is.False);
+        AssertTrackPower(second, isKnown: true, isOn: true);
+    }
+
+    [Test]
+    public void RepeatedConnectedNotification_KeepsTheKnownTrackPower()
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        ConnectWithPowerOn(z21);
+
+        RaiseConnected(z21, true);
+
+        AssertTrackPower(runtime, isKnown: true, isOn: true);
+    }
+
+    [Test]
+    public async Task TakingOverAnOpenConnection_StartsWithUnknownTrackPower()
+    {
+        var z21 = CreateZ21Mock();
+        z21.SetupGet(z => z.IsConnected).Returns(true);
+        using var runtime = CreateRuntime(z21.Object);
+
+        await runtime.StartAsync().ConfigureAwait(false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(runtime.Current.IsConnected, Is.True);
+            Assert.That(runtime.Current.IsTrackPowerKnown, Is.False);
+        }
+    }
+
+    [Test]
+    public async Task PowerCommand_IsSentWhileUnknownAndDoesNotMakeTrackPowerKnown([Values] bool turnOn)
+    {
+        var z21 = CreateZ21Mock();
+        using var runtime = CreateRuntime(z21.Object);
+        RaiseConnected(z21, true);
+
+        await runtime.SetTrackPowerAsync(turnOn).ConfigureAwait(false);
+
+        z21.Verify(z => z.SetTrackPowerOnAsync(It.IsAny<CancellationToken>()), Times.Exactly(turnOn ? 1 : 0));
+        z21.Verify(z => z.SetTrackPowerOffAsync(It.IsAny<CancellationToken>()), Times.Exactly(turnOn ? 0 : 1));
+        Assert.That(runtime.Current.IsTrackPowerKnown, Is.False);
+    }
+
+    private static XBusStatus Status(bool trackOff) =>
+        new(emergencyStop: false, trackOff: trackOff, shortCircuit: false, programming: false);
+
+    private static void ConnectWithPowerOn(Mock<IZ21> z21)
+    {
+        RaiseConnected(z21, true);
+        RaisePowerOn(z21);
+    }
+
+    private static void RaiseConnected(Mock<IZ21> z21, bool isConnected) =>
+        z21.Raise(z => z.OnConnectedChanged += null, isConnected);
+
+    private static void RaisePowerOn(Mock<IZ21> z21) =>
+        z21.Raise(z => z.OnXBusStatusChanged += null, Status(trackOff: false));
+
+    private static void AssertTrackPower(MobaRuntimeService runtime, bool isKnown, bool isOn) =>
+        Assert.That((runtime.Current.IsTrackPowerKnown, runtime.Current.IsTrackPowerOn), Is.EqualTo((isKnown, isOn)));
 
     private static readonly Project Layout = new() { Name = "Layout", Z21 = { IpAddress = "192.168.0.111" } };
 

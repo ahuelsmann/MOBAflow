@@ -111,6 +111,7 @@ public sealed partial class MobaRuntimeService
             try
             {
                 _isZ21Connecting = true;
+                _isTrackPowerKnown = false;
                 _statusText = "Connecting to Z21...";
                 PublishSnapshot();
 

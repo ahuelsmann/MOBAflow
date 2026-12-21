@@ -322,6 +322,7 @@ internal sealed class RuntimeSnapshotPreservationTests
             ProjectId = ProjectId,
             IsConnected = true,
             IsTrackPowerOn = true,
+            IsTrackPowerKnown = true,
             StatusText = "Current telemetry",
             SerialNumber = "Current serial",
             FirmwareVersion = "Current firmware",
@@ -388,6 +389,7 @@ internal sealed class RuntimeSnapshotPreservationTests
             Assert.That(result.ProjectId, Is.EqualTo(incoming.ProjectId));
             Assert.That(result.IsConnected, Is.EqualTo(incoming.IsConnected));
             Assert.That(result.IsTrackPowerOn, Is.EqualTo(incoming.IsTrackPowerOn));
+            Assert.That(result.IsTrackPowerKnown, Is.EqualTo(incoming.IsTrackPowerKnown));
             Assert.That(result.StatusText, Is.EqualTo(incoming.StatusText));
             Assert.That(result.SerialNumber, Is.EqualTo(incoming.SerialNumber));
             Assert.That(result.FirmwareVersion, Is.EqualTo(incoming.FirmwareVersion));

@@ -203,6 +203,7 @@ public sealed partial class MobaRuntimeService
         try
         {
             _isZ21Connecting = true;
+            _isTrackPowerKnown = false;
             _isManualDisconnectRequested = false;
             _statusText = "Connecting...";
             PublishSnapshot();
@@ -273,6 +274,7 @@ public sealed partial class MobaRuntimeService
 
             _isConnected = false;
             _isTrackPowerOn = false;
+            _isTrackPowerKnown = false;
             _statusText = "Disconnected";
             PublishSnapshot();
         }

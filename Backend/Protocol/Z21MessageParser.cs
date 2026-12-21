@@ -31,6 +31,12 @@ public sealed record XBusStatus
     public bool Programming { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the received frame itself states the track power. Emergency stop and
+    /// programming mode broadcasts do not; their <see cref="TrackOff"/> is only carried over or assumed.
+    /// </summary>
+    public bool ReportsTrackPower { get; init; } = true;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="XBusStatus"/> record.
     /// </summary>
     /// <param name="emergencyStop">True if emergency stop is active.</param>
@@ -189,14 +195,17 @@ public static class Z21MessageParser
                 Z21Protocol.BroadcastStatusDb0.TrackPowerOn => new XBusStatus(
                     emergencyStop: false, trackOff: false, shortCircuit: false, programming: false),
                 Z21Protocol.BroadcastStatusDb0.ProgrammingMode => new XBusStatus(
-                    emergencyStop: false, trackOff: false, shortCircuit: false, programming: true),
+                    emergencyStop: false, trackOff: false, shortCircuit: false, programming: true)
+                {
+                    ReportsTrackPower = false
+                },
                 Z21Protocol.BroadcastStatusDb0.TrackShortCircuit => new XBusStatus(
                     emergencyStop: false, trackOff: true, shortCircuit: true, programming: false),
                 _ => null
             },
             // LAN_X_BC_STOPPED (0x81 0x00 0x81): emergency stop broadcast (track power remains on).
             Z21Protocol.XHeader.X_BC_STOPPED => data[5] == 0x00
-                ? new XBusStatus(emergencyStop: true, trackOff: false, shortCircuit: false, programming: false)
+                ? new XBusStatus(emergencyStop: true, trackOff: false, shortCircuit: false, programming: false) { ReportsTrackPower = false }
                 : null,
             // LAN_X_STATUS_CHANGED (0x62 0x22 status XOR): central-state bitmask.
             Z21Protocol.XHeader.X_STATUS_CHANGED => data[5] == 0x22
@@ -230,7 +239,8 @@ public static class Z21MessageParser
     /// Merges a parsed X‑Bus status frame with the previously known status so discrete single-event
     /// broadcasts (<c>0x61 0x02</c>, <c>0x61 0x08</c>, <c>0x81 0x00</c>) do not clobber unrelated flags.
     /// When no prior status is known yet, discrete partial broadcasts preserve <c>TrackOff = true</c>
-    /// until track power on is explicitly confirmed.
+    /// until track power on is explicitly confirmed. <see cref="XBusStatus.ReportsTrackPower"/> always
+    /// describes the received frame, never the previous status.
     /// </summary>
     internal static XBusStatus MergeXBusStatus(byte[] data, XBusStatus parsed, XBusStatus? previous)
     {
@@ -243,13 +253,13 @@ public static class Z21MessageParser
 
         return data[4] switch
         {
-            Z21Protocol.XHeader.X_BC_STOPPED => baseline with { EmergencyStop = true },
+            Z21Protocol.XHeader.X_BC_STOPPED => baseline with { EmergencyStop = true, ReportsTrackPower = false },
             Z21Protocol.XHeader.X_BC_STATUS => data[5] switch
             {
-                Z21Protocol.BroadcastStatusDb0.TrackPowerOff => baseline with { TrackOff = true },
+                Z21Protocol.BroadcastStatusDb0.TrackPowerOff => baseline with { TrackOff = true, ReportsTrackPower = true },
                 Z21Protocol.BroadcastStatusDb0.TrackPowerOn => parsed,
-                Z21Protocol.BroadcastStatusDb0.ProgrammingMode => baseline with { Programming = true },
-                Z21Protocol.BroadcastStatusDb0.TrackShortCircuit => baseline with { ShortCircuit = true, TrackOff = true },
+                Z21Protocol.BroadcastStatusDb0.ProgrammingMode => baseline with { Programming = true, ReportsTrackPower = false },
+                Z21Protocol.BroadcastStatusDb0.TrackShortCircuit => baseline with { ShortCircuit = true, TrackOff = true, ReportsTrackPower = true },
                 _ => parsed
             },
             _ => parsed

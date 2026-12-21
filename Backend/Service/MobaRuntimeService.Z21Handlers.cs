@@ -28,6 +28,7 @@ public sealed partial class MobaRuntimeService
         else
         {
             _isTrackPowerOn = false;
+            _isTrackPowerKnown = false;
             _isEmergencyStopActive = false;
             _isShortCircuitActive = false;
             _isProgrammingModeActive = false;
@@ -51,6 +52,7 @@ public sealed partial class MobaRuntimeService
         _activeProjectContext?.JourneyManager.CancelPendingWork();
         _isConnected = false;
         _isTrackPowerOn = false;
+        _isTrackPowerKnown = false;
         _isEmergencyStopActive = false;
         _isShortCircuitActive = false;
         _isProgrammingModeActive = false;
@@ -66,6 +68,7 @@ public sealed partial class MobaRuntimeService
         _hasSeenSuccessfulZ21Connection = true;
 
         _isTrackPowerOn = systemState.IsTrackPowerOn;
+        _isTrackPowerKnown = true;
         _isEmergencyStopActive = systemState.IsEmergencyStop;
         _isShortCircuitActive = systemState.IsShortCircuit;
         _isProgrammingModeActive = systemState.IsProgrammingMode;
@@ -84,6 +87,7 @@ public sealed partial class MobaRuntimeService
     private void OnZ21XBusStatusChanged(XBusStatus xBusStatus)
     {
         _isTrackPowerOn = !xBusStatus.TrackOff;
+        if (_isConnected && xBusStatus.ReportsTrackPower) _isTrackPowerKnown = true;
         _isEmergencyStopActive = xBusStatus.EmergencyStop;
         _isShortCircuitActive = xBusStatus.ShortCircuit;
         _isProgrammingModeActive = xBusStatus.Programming;

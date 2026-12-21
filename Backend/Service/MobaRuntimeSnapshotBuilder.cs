@@ -80,6 +80,7 @@ internal static class MobaRuntimeSnapshotBuilder
             ProjectId = activeProjectContext?.ActiveProject.Id ?? Guid.Empty,
             IsConnected = telemetry.IsConnected,
             IsTrackPowerOn = telemetry.IsTrackPowerOn,
+            IsTrackPowerKnown = telemetry.IsTrackPowerKnown,
             StatusText = telemetry.StatusText,
             SerialNumber = telemetry.SerialNumber,
             FirmwareVersion = telemetry.FirmwareVersion,
@@ -148,6 +149,7 @@ internal sealed class MobaRuntimeTelemetryState
 {
     public bool IsConnected { get; set; }
     public bool IsTrackPowerOn { get; set; }
+    public bool IsTrackPowerKnown { get; set; }
     public string StatusText { get; set; } = "Disconnected";
     public string SerialNumber { get; set; } = "-";
     public string FirmwareVersion { get; set; } = "-";

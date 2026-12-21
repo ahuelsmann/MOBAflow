@@ -70,6 +70,25 @@ internal sealed class RuntimeSnapshotRemoteFilterTests
     }
 
     [Test]
+    public void ForMobasmartBroadcast_KeepsWhetherTrackPowerIsKnown_AcrossJson([Values] bool isKnown)
+    {
+        var full = new MobaRuntimeSnapshot { IsConnected = true, IsTrackPowerKnown = isKnown };
+
+        var json = RuntimeJsonSerializer.Serialize(RuntimeSnapshotRemoteFilter.ForMobasmartBroadcast(full));
+        var received = RuntimeJsonSerializer.Deserialize(json);
+
+        Assert.That(received!.IsTrackPowerKnown, Is.EqualTo(isKnown));
+    }
+
+    [Test]
+    public void SnapshotWithoutTheTrackPowerKnownField_ReadsAsUnknown()
+    {
+        var received = RuntimeJsonSerializer.Deserialize("{\"isConnected\":true,\"isTrackPowerOn\":false}");
+
+        Assert.That(received!.IsTrackPowerKnown, Is.False);
+    }
+
+    [Test]
     public void ForMobasmartBroadcast_ReducesPayloadSize_ForTypicalFleet()
     {
         var locomotiveStates = new Dictionary<int, LocomotiveRuntimeSnapshot>();

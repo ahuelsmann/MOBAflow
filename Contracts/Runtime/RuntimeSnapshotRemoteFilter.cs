@@ -20,6 +20,7 @@ public static class RuntimeSnapshotRemoteFilter
             ProjectId = snapshot.ProjectId,
             IsConnected = snapshot.IsConnected,
             IsTrackPowerOn = snapshot.IsTrackPowerOn,
+            IsTrackPowerKnown = snapshot.IsTrackPowerKnown,
             StatusText = snapshot.StatusText,
             SerialNumber = snapshot.SerialNumber,
             FirmwareVersion = snapshot.FirmwareVersion,

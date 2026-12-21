@@ -52,7 +52,11 @@ internal class Z21MessageParserTests
             expectedEmergencyStop,
             expectedTrackOff,
             expectedShortCircuit,
-            expectedProgramming)));
+            expectedProgramming)
+        {
+            // Emergency stop (0x81) and programming mode (0x61 0x02) say nothing about track power.
+            ReportsTrackPower = !expectedEmergencyStop && !expectedProgramming
+        }));
     }
 
     [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x12, 0x73 }, TestName = "{m}(61_12_cv_nack_sc)")]
@@ -119,8 +123,8 @@ internal class Z21MessageParserTests
             offStatus);
         var statusWhileOffAndStopped = Z21MessageParser.TryParseXBusStatus(device.Apply(getStatusCmd).Replies[0].ToArray());
 
-        Assert.That(stoppedMerged, Is.EqualTo(new XBusStatus(emergencyStop: true, trackOff: true, shortCircuit: false, programming: false)));
-        Assert.That(statusWhileOffAndStopped, Is.EqualTo(stoppedMerged));
+        Assert.That(stoppedMerged, Is.EqualTo(new XBusStatus(emergencyStop: true, trackOff: true, shortCircuit: false, programming: false) { ReportsTrackPower = false }));
+        Assert.That(statusWhileOffAndStopped, Is.EqualTo(stoppedMerged with { ReportsTrackPower = true }));
 
         // PowerOn -> Stop -> TrackPowerOff: simulator keeps EmergencyStop active when track voltage goes off (0x01 -> 0x03).
         device.Apply(trackPowerOnCmd);
@@ -162,8 +166,44 @@ internal class Z21MessageParserTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(progMerged, Is.EqualTo(new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: false, programming: true)));
-            Assert.That(stoppedMerged, Is.EqualTo(new XBusStatus(emergencyStop: true, trackOff: true, shortCircuit: false, programming: false)));
+            Assert.That(progMerged, Is.EqualTo(new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: false, programming: true) { ReportsTrackPower = false }));
+            Assert.That(stoppedMerged, Is.EqualTo(new XBusStatus(emergencyStop: true, trackOff: true, shortCircuit: false, programming: false) { ReportsTrackPower = false }));
+        }
+    }
+
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x00, 0x61 }, true, TestName = "{m}(TrackPowerOff)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x01, 0x60 }, false, TestName = "{m}(TrackPowerOn)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x08, 0x69 }, true, TestName = "{m}(ShortCircuit)")]
+    [TestCase(new byte[] { 0x08, 0x00, 0x40, 0x00, 0x62, 0x22, 0x00, 0x40 }, false, TestName = "{m}(StatusChanged)")]
+    public void MergeXBusStatus_PowerFrameAfterAPartialFrame_ReportsTrackPower(byte[] frame, bool expectedTrackOff)
+    {
+        byte[] stopped = [0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81];
+        var assumed = Z21MessageParser.MergeXBusStatus(stopped, Z21MessageParser.TryParseXBusStatus(stopped)!, previous: null);
+
+        var merged = Z21MessageParser.MergeXBusStatus(frame, Z21MessageParser.TryParseXBusStatus(frame)!, assumed);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(assumed.ReportsTrackPower, Is.False);
+            Assert.That(merged.ReportsTrackPower, Is.True);
+            Assert.That(merged.TrackOff, Is.EqualTo(expectedTrackOff));
+        }
+    }
+
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x81, 0x00, 0x81 }, TestName = "{m}(EmergencyStop)")]
+    [TestCase(new byte[] { 0x07, 0x00, 0x40, 0x00, 0x61, 0x02, 0x63 }, TestName = "{m}(ProgrammingMode)")]
+    public void PartialFrame_NeverReportsTrackPower_EvenAfterAKnownStatus(byte[] frame)
+    {
+        var known = new XBusStatus(emergencyStop: false, trackOff: false, shortCircuit: false, programming: false);
+
+        var parsed = Z21MessageParser.TryParseXBusStatus(frame)!;
+        var merged = Z21MessageParser.MergeXBusStatus(frame, parsed, known);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(parsed.ReportsTrackPower, Is.False);
+            Assert.That(merged.ReportsTrackPower, Is.False);
+            Assert.That(merged.TrackOff, Is.False, "The earlier value is kept.");
         }
     }
 
@@ -191,7 +231,7 @@ internal class Z21MessageParserTests
         {
             Assert.That(afterShortFromPowerOn, Is.EqualTo(new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: true, programming: false)));
             Assert.That(afterTrackOffFollowingShort, Is.EqualTo(new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: true, programming: false)));
-            Assert.That(afterProgrammingFollowingShort, Is.EqualTo(new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: true, programming: true)));
+            Assert.That(afterProgrammingFollowingShort, Is.EqualTo(new XBusStatus(emergencyStop: false, trackOff: true, shortCircuit: true, programming: true) { ReportsTrackPower = false }));
         }
     }
 
@@ -211,7 +251,7 @@ internal class Z21MessageParserTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(xBusBroadcastStatus, Is.EqualTo(expected));
+            Assert.That(xBusBroadcastStatus, Is.EqualTo(expected with { ReportsTrackPower = !expected.EmergencyStop }));
             Assert.That(queriedStatus, Is.EqualTo(expected));
             Assert.That(systemStateOk, Is.True);
             Assert.That((centralState & Z21Protocol.CentralState.EmergencyStop) != 0, Is.EqualTo(expected.EmergencyStop));

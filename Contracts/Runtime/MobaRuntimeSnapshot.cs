@@ -30,6 +30,12 @@ public sealed class MobaRuntimeSnapshot
     public bool IsTrackPowerOn { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the Z21 has reported track power in the current connection. While false,
+    /// <see cref="IsTrackPowerOn"/> is only a default and must not be shown as "off".
+    /// </summary>
+    public bool IsTrackPowerKnown { get; init; }
+
+    /// <summary>
     /// Gets the operator-facing status text for the runtime.
     /// </summary>
     public string StatusText { get; init; } = "Disconnected";
