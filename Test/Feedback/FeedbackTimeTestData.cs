@@ -5,7 +5,6 @@ using Moba.Backend;
 using Moba.Backend.Interface;
 using Moba.Backend.Protocol;
 using Moba.Common.Configuration;
-using Moba.Test.Helpers;
 using Moq;
 
 /// <summary>Fixed instants, a test clock and exact checks for the feedback time tests of #142.</summary>
