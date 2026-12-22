@@ -21,7 +21,7 @@ assignment includes the flow below through merge unless explicitly limited ("dra
 
 Roles define responsibilities and survive model updates. Every role and slice team draws on four capability
 profiles (`Architect`, `Systems`, `Creative`, `Builder`; roles such as COO or Companion Reviewer below are staffed from them) across **Claude Code**, **ChatGPT Codex** and **Antigravity** under the maxim **quality first** (concrete
-model mappings live in [AI-assisted development](../../docs/developer/AI-DEVELOPMENT.md#capability-profiles-and-models); **`Claude Fable 5.2` is prohibited** — the maximum Claude tier is `Claude Opus 5.5`, with `Claude Sonnet 5.5` for `Builder`):
+model mappings live in [AI-assisted development](../../docs/developer/AI-DEVELOPMENT.md#capability-profiles-and-models); **`Claude Fable 5.2` is prohibited** — the maximum Claude tier is `Claude Opus 5.6`, with `Claude Sonnet 5.6` for `Builder`):
 
 | Profile | Core strength | Typical duties |
 | --- | --- | --- |
@@ -179,10 +179,12 @@ next at the end:
 ## Independent review
 
 - Every final review and re-review (`H`, `M` and `L`) runs read-only on the exact `origin/main..HEAD` range in a fresh `Architect`
-  Claude session (Opus 5.5 maximum tier, verified by actual model output) without implementation history,
+  Claude session (Opus 5.6 maximum tier, verified by actual model output) without implementation history,
   complemented by an independent cross-family `Systems` (Codex) or `Creative` (Antigravity, for UI/editorial work)
-  verification. During a standalone `Claude Code` quota pause, `Codex` (`Systems`) + `Antigravity` (`Creative`) run `2/3 Acting COO` failover and route the fresh independent `Architect` (`Claude Opus 5.5`) review through an isolated Antigravity sub-agent alongside cross-family `Systems`/`Creative` checks. Neither the `Architect` reviewer nor the `Systems`/`Creative` verifier may be the writer's or companion's session.
-  This guarantees both the mandatory `Architect` (`Claude Opus 5.5`) gate and independent verification across at least two model
+  verification. During a standalone `Claude Code` quota pause, `Codex` (`Systems`) + `Antigravity` (`Creative`) run `2/3 Acting COO` failover and route the fresh independent `Architect` (`Claude Opus 5.6`) review through an isolated Antigravity sub-agent alongside cross-family `Systems`/`Creative` checks. Neither the `Architect` reviewer nor the `Systems`/`Creative` verifier may be the writer's or companion's session.
+  As of 2026-12-22 Antigravity offers only Opus 5.5, which is no longer allowed. Until `agy models` lists Opus 5.6,
+  this `Architect` review waits for the `Claude Code` quota reset; no other model replaces it.
+  This guarantees both the mandatory `Architect` (`Claude Opus 5.6`) gate and independent verification across at least two model
   families for every slice. An incomplete or failed review does not pass. Reviews report findings ranked by
   severity with file, line, trigger, consequence and evidence, separating introduced defects from existing debt.
   Review verdicts are posted on `SwarmBus` (and summarized on the closing issue comment). Companion comments follow the

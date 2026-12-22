@@ -12,7 +12,7 @@ a companion reviewer from a different model family than the writer (Codex `Syste
 when writer is Codex; Claude `Architect` or Codex `Systems` when writer is Antigravity) accompanies each class `H` and `M`
 slice from its design note on and posts per-commit findings as PR review comments; at Ready the Chief Operating
 Officer (COO, Claude) dispatches for every slice (`H`, `M` and `L`) a separate fresh independent `Architect` (Claude Opus
-5.5) review of the exact comparison alongside independent cross-family `Systems`/`Creative` verification (neither may be
+5.6) review of the exact comparison alongside independent cross-family `Systems`/`Creative` verification (neither may be
 the writer's or companion's session), posts the review, and arms head-bound auto-merge once no Blocker, High or
 Medium remains and all gates are green. Review-fix rounds retain their slice's risk class, and dependency updates
 take the risk class of the affected area. As companion, comment read-only on each new commit; as final reviewer,
