@@ -239,14 +239,14 @@ public sealed partial class InPortCounterService : IDisposable, IAsyncDisposable
                 var inPort = observation.InPort;
                 if (!_loadFailed && _counters.ContainsKey(inPort))
                 {
-                    _feedbackBeforeLoad.Enqueue((observation, _timeProvider.GetLocalNow(),
+                    _feedbackBeforeLoad.Enqueue((observation, _timeProvider.GetUtcNow(),
                         _inputRevisions.GetValueOrDefault(inPort)));
                 }
 
                 return;
             }
 
-            AcceptFeedbackLocked(observation, _timeProvider.GetLocalNow());
+            AcceptFeedbackLocked(observation, _timeProvider.GetUtcNow());
             startPublishing = !_publishingCounts && _pendingCounts.Count > 0;
             if (startPublishing) _publishingCounts = true;
         }

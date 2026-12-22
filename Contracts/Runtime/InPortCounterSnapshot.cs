@@ -4,7 +4,7 @@ namespace Moba.Contracts.Runtime;
 /// <summary>Immutable application-lifetime statistics for one feedback input.</summary>
 /// <param name="InPort">One-based feedback input.</param>
 /// <param name="Count">Number of accepted activations since the last explicit reset.</param>
-/// <param name="LastFeedbackTime">Time of the last accepted activation.</param>
+/// <param name="LastFeedbackTime">UTC time of the last accepted activation.</param>
 /// <param name="LastLapTime">Time between the two most recent accepted activations.</param>
 public sealed record InPortCounterSnapshot(
     uint InPort,
