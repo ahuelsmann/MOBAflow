@@ -27,4 +27,10 @@ public class StationChangedEventArgs : EventArgs
     /// ViewModels can read this to update UI without querying JourneyManager.
     /// </summary>
     public required JourneySessionState SessionState { get; init; }
+
+    /// <summary>
+    /// The instant of the feedback that triggered this stop, with the local offset valid at that moment.
+    /// It belongs to that feedback alone; <see cref="SessionState"/> may already carry a newer one.
+    /// </summary>
+    public DateTimeOffset? FeedbackOccurredAt { get; init; }
 }

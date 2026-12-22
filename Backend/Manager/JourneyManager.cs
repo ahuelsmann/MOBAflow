@@ -35,6 +35,9 @@ public sealed class JourneyManagerDependencies
     /// <summary>Gets the InPort counter service that reports feedback to the manager.</summary>
     public required InPortCounterService InPortCounterService { get; init; }
 
+    /// <summary>Gets the clock whose local zone applies to displayed feedback times and station event offsets.</summary>
+    public required TimeProvider TimeProvider { get; init; }
+
     internal IAutomationWorkScheduler? WorkScheduler { get; init; }
 }
 
@@ -56,6 +59,7 @@ public partial class JourneyManager : IJourneyManager
     private readonly IEventBus _eventBus;
     private readonly InPortCounterService _inPortCounterService;
     private readonly IAutomationWorkScheduler _workScheduler;
+    private readonly TimeProvider _timeProvider;
     private bool _disposed;
 
     /// <summary>
@@ -106,8 +110,10 @@ public partial class JourneyManager : IJourneyManager
         ArgumentNullException.ThrowIfNull(dependencies.EventBus);
         ArgumentNullException.ThrowIfNull(dependencies.ExecutionCoordinator);
         ArgumentNullException.ThrowIfNull(dependencies.InPortCounterService);
+        ArgumentNullException.ThrowIfNull(dependencies.TimeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _project = project;
+        _timeProvider = dependencies.TimeProvider;
         _logger = logger;
         _stopTransitionService = dependencies.StopTransitionService;
         _runtimeStateStore = dependencies.RuntimeStateStore;
@@ -217,7 +223,7 @@ public partial class JourneyManager : IJourneyManager
                     var events = journey.EventPlan.Events.Where(item => item.Enabled
                         && item.InPort == args.Snapshot.InPort && item.Count == args.Snapshot.Count).ToArray();
                     if (events.Length == 0) continue;
-                    state.LastFeedbackTime = args.Snapshot.LastFeedbackTime?.LocalDateTime;
+                    state.LastFeedbackTime = ToWallClock(args.Snapshot.LastFeedbackTime);
                     matches.Add((journey, state, events, state.Snapshot(), _project));
                 }
             }
@@ -289,7 +295,7 @@ public partial class JourneyManager : IJourneyManager
                     {
                         Project = executionProject,
                         Workflow = workflow,
-                        Context = CreateWorkflowContext(executionProject, journey, state, inPort, resetVersion, journeyEvent.Id, args.CorrelationId),
+                        Context = CreateWorkflowContext(executionProject, journey, state, inPort, resetVersion, journeyEvent.Id, args),
                         Mode = WorkflowRunMode.Live,
                         SourceCorrelationId = args.CorrelationId
                     }
@@ -306,7 +312,7 @@ public partial class JourneyManager : IJourneyManager
         }
     }
 
-    private ActionExecutionContext CreateWorkflowContext(Project executionProject, Journey journey, JourneySessionState state, uint inPort, long resetVersion, Guid eventId, Guid correlationId)
+    private ActionExecutionContext CreateWorkflowContext(Project executionProject, Journey journey, JourneySessionState state, uint inPort, long resetVersion, Guid eventId, InPortCountedEventArgs args)
     {
         lock (_stateSync)
         {
@@ -322,14 +328,25 @@ public partial class JourneyManager : IJourneyManager
                 JourneyTemplateText = journey.Text,
                 CurrentStationIndex = currentStation is null ? 1 : journey.Stations.IndexOf(currentStation) + 1,
                 FeedbackInPort = inPort,
-                SourceEvent = new FeedbackReceivedEvent((int)inPort, correlationId),
+                SourceEvent = new FeedbackReceivedEvent((int)inPort, args.CorrelationId),
                 SourceEventDefinitionId = eventId,
-                ApplyJourneyStopTransition = transition => ApplyStopTransition(journey, state, transition, resetVersion)
+                ApplyJourneyStopTransition = transition => ApplyStopTransition(journey, state, transition, resetVersion, ToLocalTime(args))
             });
         }
     }
 
-    private JourneyStopTransitionResult ApplyStopTransition(Journey journey, JourneySessionState state, JourneyStopTransition transition, long resetVersion)
+    /// <summary>
+    /// The time of day shown to people, in the zone of the injected clock. In the machine's own zone the value is a
+    /// local time that converts back exactly, even in the repeated hour; in another zone it is not a local time.
+    /// </summary>
+    private DateTime? ToWallClock(DateTimeOffset? observedAt) =>
+        observedAt is { } instant ? TimeZoneInfo.ConvertTimeFromUtc(instant.UtcDateTime, _timeProvider.LocalTimeZone) : null;
+
+    /// <summary>The exact instant of this activation, expressed with the local offset valid at that moment.</summary>
+    private DateTimeOffset? ToLocalTime(InPortCountedEventArgs args) =>
+        args.Snapshot.LastFeedbackTime is { } observedAt ? TimeZoneInfo.ConvertTime(observedAt, _timeProvider.LocalTimeZone) : null;
+
+    private JourneyStopTransitionResult ApplyStopTransition(Journey journey, JourneySessionState state, JourneyStopTransition transition, long resetVersion, DateTimeOffset? feedbackOccurredAt)
     {
         JourneyStopTransitionResult result;
         JourneySessionState snapshot;
@@ -348,7 +365,8 @@ public partial class JourneyManager : IJourneyManager
             {
                 JourneyId = journey.Id,
                 Station = result.CurrentStation,
-                SessionState = snapshot
+                SessionState = snapshot,
+                FeedbackOccurredAt = feedbackOccurredAt
             });
         }
         return result;

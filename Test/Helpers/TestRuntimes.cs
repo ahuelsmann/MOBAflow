@@ -28,6 +28,8 @@ internal sealed class TestRuntimeOptions
     public IZ21EndpointSource? EndpointSource { get; init; }
 
     public ILogger<MobaRuntimeService>? Logger { get; init; }
+
+    public TimeProvider? Clock { get; init; }
 }
 
 /// <summary>
@@ -47,7 +49,7 @@ internal sealed partial class TestRuntimes : IDisposable
     public MobaRuntimeService Create(IZ21 z21, TestRuntimeOptions? options = null)
     {
         var settings = options?.Settings ?? new AppSettings();
-        return Create(z21, Own(Counters(z21, settings)), options);
+        return Create(z21, Own(Counters(z21, settings, options?.Clock)), options);
     }
 
     /// <summary>A runtime over <paramref name="z21"/> and the test's own <paramref name="counters"/>.</summary>
@@ -63,7 +65,7 @@ internal sealed partial class TestRuntimes : IDisposable
                 ExecutionContextFactory = new ActionExecutionContextFactory(new ActionExecutionContext { Z21 = z21 }),
                 Settings = settings,
                 EventBus = eventBus,
-                JourneyManagerFactory = JourneyManagers(options.WorkflowService ?? Mock.Of<IWorkflowService>(), eventBus),
+                JourneyManagerFactory = JourneyManagers(options.WorkflowService ?? Mock.Of<IWorkflowService>(), eventBus, options.Clock),
                 InterlockingRuntime = options.InterlockingRuntime ?? Mock.Of<IInterlockingRuntime>(),
                 InPortCounterService = counters,
                 EndpointSource = options.EndpointSource ?? NoZ21
@@ -95,9 +97,10 @@ internal sealed partial class TestRuntimes : IDisposable
     public static Z21 CreateZ21(IUdpClientWrapper udp, IEventBus eventBus, Z21Monitor? trafficMonitor = null) =>
         new(udp, eventBus, NullLogger<Z21>.Instance, trafficMonitor ?? new Z21Monitor(NullLogger<Z21Monitor>.Instance));
     /// <summary>A journey manager factory with production stop transitions and no runtime checkpoints.</summary>
-    public static JourneyManagerFactory JourneyManagers(IWorkflowService workflowService, IEventBus? eventBus = null) =>
+    public static JourneyManagerFactory JourneyManagers(
+        IWorkflowService workflowService, IEventBus? eventBus = null, TimeProvider? clock = null) =>
         new(workflowService, new JourneyStopTransitionService(), new NullJourneyRuntimeStateStore(),
-            eventBus ?? new EventBus(NullLogger<EventBus>.Instance), TimeProvider.System, NullLoggerFactory.Instance);
+            eventBus ?? new EventBus(NullLogger<EventBus>.Instance), clock ?? TimeProvider.System, NullLoggerFactory.Instance);
 
     /// <summary>
     /// Journey manager collaborators around <paramref name="counters"/>; the manager disposes the coordinator,
@@ -108,8 +111,10 @@ internal sealed partial class TestRuntimes : IDisposable
         IWorkflowService? workflowService = null,
         IWorkflowExecutionCoordinator? coordinator = null,
         IJourneyRuntimeStateStore? runtimeStateStore = null,
-        IEventBus? eventBus = null) => new()
+        IEventBus? eventBus = null,
+        TimeProvider? clock = null) => new()
         {
+            TimeProvider = clock ?? TimeProvider.System,
             StopTransitionService = new JourneyStopTransitionService(),
             RuntimeStateStore = runtimeStateStore ?? new NullJourneyRuntimeStateStore(),
             EventBus = eventBus ?? new EventBus(NullLogger<EventBus>.Instance),

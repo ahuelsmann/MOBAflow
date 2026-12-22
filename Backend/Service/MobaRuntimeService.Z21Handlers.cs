@@ -126,12 +126,12 @@ public sealed partial class MobaRuntimeService
         PublishSnapshot();
     }
 
-    private void OnJourneyStationChanged(object? sender, Moba.Backend.Manager.StationChangedEventArgs args)
+    internal void OnJourneyStationChanged(object? sender, Moba.Backend.Manager.StationChangedEventArgs args)
     {
         _ = sender;
         PublishSnapshot();
 
-        if (_activeProjectContext is null || args.SessionState.LastFeedbackTime is not DateTime occurredAt)
+        if (_activeProjectContext is null || args.FeedbackOccurredAt is not { } occurredAt)
         {
             return;
         }
@@ -141,7 +141,7 @@ public sealed partial class MobaRuntimeService
             args.JourneyId,
             args.SessionState.RunId,
             args.Station.Id,
-            new DateTimeOffset(occurredAt)));
+            occurredAt));
     }
 
     private void OnZ21LocomotiveInfoChanged(LocoInfo locoInfo)

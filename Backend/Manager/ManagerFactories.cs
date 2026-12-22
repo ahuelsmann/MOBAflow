@@ -77,7 +77,8 @@ public sealed class JourneyManagerFactory(
                 EventBus = _eventBus,
                 ExecutionCoordinator = new WorkflowExecutionCoordinator(_workflowService, _timeProvider, scheduler),
                 InPortCounterService = counters,
-                WorkScheduler = scheduler
+                WorkScheduler = scheduler,
+                TimeProvider = _timeProvider
             },
             _loggerFactory.CreateLogger<JourneyManager>());
     }

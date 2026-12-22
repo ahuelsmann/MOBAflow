@@ -395,7 +395,8 @@ internal static class AutomationWorkSchedulerTests
                 EventBus = bus,
                 ExecutionCoordinator = coordinator,
                 InPortCounterService = counters,
-                WorkScheduler = scheduler
+                WorkScheduler = scheduler,
+                TimeProvider = clock
             },
             NullLogger<JourneyManager>.Instance);
         using var whistles = new LocomotiveWhistleAutomationService(
