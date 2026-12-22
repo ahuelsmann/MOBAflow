@@ -181,9 +181,8 @@ next at the end:
 - Every final review and re-review (`H`, `M` and `L`) runs read-only on the exact `origin/main..HEAD` range in a fresh `Architect`
   Claude session (Opus 5.6 maximum tier, verified by actual model output) without implementation history,
   complemented by an independent cross-family `Systems` (Codex) or `Creative` (Antigravity, for UI/editorial work)
-  verification. During a standalone `Claude Code` quota pause, `Codex` (`Systems`) + `Antigravity` (`Creative`) run `2/3 Acting COO` failover and route the fresh independent `Architect` (`Claude Opus 5.6`) review through an isolated Antigravity sub-agent alongside cross-family `Systems`/`Creative` checks. Neither the `Architect` reviewer nor the `Systems`/`Creative` verifier may be the writer's or companion's session.
-  As of 2026-12-22 Antigravity offers only Opus 5.5, which is no longer allowed. Until `agy models` lists Opus 5.6,
-  this `Architect` review waits for the `Claude Code` quota reset; no other model replaces it.
+  verification. During a standalone `Claude Code` quota pause, `Codex` (`Systems`) + `Antigravity` (`Creative`) run `2/3 Acting COO` failover and continue cross-family `Systems`/`Creative` checks. They route the fresh independent `Architect` (`Claude Opus 5.6`) review through an isolated Antigravity sub-agent only if `agy models` lists Opus 5.6; otherwise this review waits for the `Claude Code` quota reset, and no other model replaces it. Neither the `Architect` reviewer nor the `Systems`/`Creative` verifier may be the writer's or companion's session.
+  On 2026-12-22 Antigravity offered only Opus 5.5 and Sonnet 5.5, which are no longer allowed.
   This guarantees both the mandatory `Architect` (`Claude Opus 5.6`) gate and independent verification across at least two model
   families for every slice. An incomplete or failed review does not pass. Reviews report findings ranked by
   severity with file, line, trigger, consequence and evidence, separating introduced defects from existing debt.

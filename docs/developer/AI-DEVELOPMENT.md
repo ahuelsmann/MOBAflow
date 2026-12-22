@@ -26,7 +26,7 @@ explicitly limited. Since 2026-11-16 MOBAflow works in small batches on `main` a
 4. While a class `H` or `M` slice grows, the companion reviewer comments read-only on every pushed commit on the
    PR. At Ready every slice (`H`, `M` and `L`) receives a separate fresh `Architect` Claude review (`Claude Opus 5.6` — exact required tier and ceiling)
    plus independent cross-family `Systems`/`Creative` verification on the exact head and base (neither may be the writer's or
-   companion's session); during a `Claude Code` `Quota Pause`, the isolated `Claude Opus 5.6` review runs via Antigravity's built-in Opus pool. Antigravity offered only Opus 5.5 on 2026-12-22; until it lists Opus 5.6, that review waits for the `Claude Code` quota reset. With a clean review and all gates green, the COO (or Acting COO) arms head-bound auto-merge.
+   companion's session); during a `Claude Code` `Quota Pause`, the isolated `Claude Opus 5.6` review runs via Antigravity only if `agy models` lists Opus 5.6. It did not on 2026-12-22 (only Opus 5.5 and Sonnet 5.5); until it does, that review waits for the `Claude Code` quota reset. With a clean review and all gates green, the COO (or Acting COO) arms head-bound auto-merge.
 5. Two failed fix attempts on the same finding (in companion or final review) or more than ten agent messages on
    one topic stop the loop and go to the user.
 
@@ -44,10 +44,10 @@ assigns tasks by capability profile (`Architect`, `Systems`, `Creative`, `Builde
 
 | Profile | Active models and clients | Strengths and typical assignments |
 | --- | --- | --- |
-| `Architect` Depth, Architecture & Safety | **Claude Opus 5.6** (`Claude Code`, CLI model `claude-opus-5-6`, or `Antigravity` multi-model failover; maximum Claude tier) | Deep architecture, concurrency (`async/await`, `UiThreadEventBusDecorator`), Z21 protocol safety, COO steering, companion/final independent review |
+| `Architect` Depth, Architecture & Safety | **Claude Opus 5.6** (`Claude Code`, CLI model `claude-opus-5-6`, or `Antigravity` failover once `agy models` lists it; maximum Claude tier) | Deep architecture, concurrency (`async/await`, `UiThreadEventBusDecorator`), Z21 protocol safety, COO steering, companion/final independent review |
 | `Systems` Repo, Build & Fact Precision | **Sol 6.2 / GPT-6 Astra** (`ChatGPT Codex`, or **GPT-OSS 120B** failover in `Antigravity`) | Solution/build graph (`Moba.slnx`), Spec Kit consistency, CI/Sonar/mutation verification, CPM/TD steering, cross-model companion/final review, non-GitHub Sites publication |
 | `Creative` System Context, Product & UI/UX | **Gemini 4 Carbon / Neon** (`Antigravity`, CLI model `gemini-4-carbon-high`; `Gemini 4 Argon` leaves Antigravity on 2026-11-30) | Large multi-file context, WinUI 3 and MAUI UX/interaction, Light/Dark themes, TrackPlan visuals, reader-focused copy (`MOBAnews` and `docs/wiki/`) |
-| `Builder` Cadence, Triage & Fast Delivery | **Claude Sonnet 5.6** (`Claude Code` / `Antigravity`; `Claude Fable 5.2` prohibited), **Gemini 4 Hydrogen** (`Antigravity` desktop selector) | Fast routine slices, portable/doc tasks, triage, pre-checks, status and timer monitoring (verify actual runtime model ID in review records) |
+| `Builder` Cadence, Triage & Fast Delivery | **Claude Sonnet 5.6** (`Claude Code`, or `Antigravity` once `agy models` lists it; `Claude Fable 5.2` prohibited), **Gemini 4 Hydrogen** (`Antigravity` desktop selector) | Fast routine slices, portable/doc tasks, triage, pre-checks, status and timer monitoring (verify actual runtime model ID in review records) |
 
 ## Start in the correct checkout
 Use Git, PowerShell 7 (`pwsh`), Python 3.11+ and `rg` for development checks.

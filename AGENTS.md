@@ -33,7 +33,7 @@ Since 2026-11-16 every agent (Claude Code, ChatGPT Codex, Antigravity) follows t
 
 - **Role != single model.** Roles define domain responsibilities and draw on four capability profiles across Claude
   Code (`Architect` Opus 5.6 ceiling, `Builder` Sonnet 5.6; `Fable 5.2` prohibited), ChatGPT Codex (`Systems` Sol 6.2 / GPT-6 Astra) and Antigravity (`Creative` Gemini 4 Carbon / Neon,
-  `Builder` Hydrogen, plus built-in failover models `Architect` `Claude Opus 5.6`, `Builder` `Claude Sonnet 5.6`, `Systems` `GPT-OSS 120B`). Slices are classified by risk (`H` safety/runtime/protocol, `M` features/UI/audio, `L` docs/small
+  `Builder` Hydrogen, plus the built-in `Systems` failover model `GPT-OSS 120B`; `Claude Opus 5.6` and `Claude Sonnet 5.6` serve as failover there only once `agy models` lists them, which it did not on 2026-12-22). Slices are classified by risk (`H` safety/runtime/protocol, `M` features/UI/audio, `L` docs/small
   non-behavioral fixes); review-fix rounds retain their slice's risk class and dependency updates take the class of
   the affected area.
 - **Small slices.** Work is cut into slices of one concern, about 25 files or 400 changed lines at most, each developed in an isolated worktree and task branch that lands on its own via coordinated Master merge onto `main`. An issue may need several slices; no long-running branches.
