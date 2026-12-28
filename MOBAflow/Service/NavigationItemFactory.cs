@@ -11,8 +11,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 
-using Moba.MOBAflow.View;
-
 /// <summary>
 /// Factory for creating NavigationViewItems from PageMetadata.
 /// Handles icon creation, badge rendering, and Feature Toggle visibility binding.
@@ -156,53 +154,49 @@ internal sealed class NavigationItemFactory
         return panel;
     }
 
+    internal const string PreviewBadgeBorderStyleKey = "NavigationPreviewBadgeStyle";
+    internal const string PreviewBadgeTextStyleKey = "NavigationPreviewBadgeTextStyle";
+    internal const string CautionBadgeBorderStyleKey = "NavigationCautionBadgeStyle";
+    internal const string CautionBadgeTextStyleKey = "NavigationCautionBadgeTextStyle";
+
     /// <summary>
-    /// Creates a badge Border element.
+    /// Resolves the XAML style resource keys for a navigation badge so its background and text
+    /// bind via <c>ThemeResource</c> and follow Light, Dark, and High Contrast theme switches live.
+    /// </summary>
+    internal static (string BorderStyleKey, string TextStyleKey) ResolveBadgeStyleKeys(string label)
+    {
+        var isPreviewBadge = label.Equals("Preview", StringComparison.OrdinalIgnoreCase);
+        return isPreviewBadge
+            ? (PreviewBadgeBorderStyleKey, PreviewBadgeTextStyleKey)
+            : (CautionBadgeBorderStyleKey, CautionBadgeTextStyleKey);
+    }
+
+    /// <summary>
+    /// Creates a badge Border element styled with theme-aware XAML styles.
     /// </summary>
     private static Border CreateBadge(string label)
     {
-        var isPreviewBadge = label.Equals("Preview", StringComparison.OrdinalIgnoreCase);
-
-        Brush backgroundColor;
-        Brush foregroundColor;
-
-        var themeRoot = ThemeResourceResolver.GetDefaultThemeRoot();
-
-        if (isPreviewBadge)
-        {
-            backgroundColor = ThemeResourceResolver.ResolveBrush(themeRoot, "AccentFillColorDefaultBrush", Microsoft.UI.Colors.Blue);
-            foregroundColor = ThemeResourceResolver.ResolveBrush(themeRoot, "TextFillColorInverseBrush", Microsoft.UI.Colors.White);
-        }
-        else
-        {
-            backgroundColor = ThemeResourceResolver.ResolveBrush(themeRoot, "SystemFillColorCautionBackgroundBrush", Microsoft.UI.Colors.Orange);
-            foregroundColor = ThemeResourceResolver.ResolveBrush(themeRoot, "SystemFillColorCautionBrush", Microsoft.UI.Colors.Orange);
-        }
+        var (borderStyleKey, textStyleKey) = ResolveBadgeStyleKeys(label);
 
         var badge = new Border
         {
-            Padding = new Thickness(3),
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = backgroundColor,
-            CornerRadius = new CornerRadius(3)
+            Style = TryGetResourceStyle(borderStyleKey)
         };
 
         var badgeText = new TextBlock
         {
             Text = label,
-            FontSize = 9,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = foregroundColor
+            Style = TryGetResourceStyle(textStyleKey)
         };
-
-        if (!isPreviewBadge)
-        {
-            badgeText.Opacity = 0.7;
-        }
 
         badge.Child = badgeText;
         return badge;
     }
+
+    private static Style? TryGetResourceStyle(string resourceKey) =>
+        Application.Current?.Resources.TryGetValue(resourceKey, out var value) == true && value is Style style
+            ? style
+            : null;
 
     /// <summary>
     /// Gets the badge label of a feature-toggle page from settings.

@@ -289,6 +289,33 @@
         <Setter Property="CharacterSpacing" Value="20" />
     </Style>
 
+    <!--  Navigation pane badges (#598): ThemeResource setters keep contrast >= 4.5:1 across Light, Dark, and High Contrast switches.  -->
+    <Style x:Key="NavigationPreviewBadgeStyle" TargetType="Border">
+        <Setter Property="Padding" Value="3" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+    </Style>
+
+    <Style x:Key="NavigationPreviewBadgeTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="9" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="NavigationCautionBadgeStyle" TargetType="Border">
+        <Setter Property="Padding" Value="3" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
+    </Style>
+
+    <Style x:Key="NavigationCautionBadgeTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="9" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+    </Style>
+
     <!--  "Simulated" tag (#476): marks the simulated Z21 wherever a Z21 is shown. Theme brushes keep it readable in  -->
     <!--  Light, Dark and High Contrast; the text, not the color, carries the meaning.  -->
     <Style x:Key="SimulatedTagStyle" TargetType="Border">
